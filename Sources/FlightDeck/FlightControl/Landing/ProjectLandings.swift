@@ -37,6 +37,8 @@ final class ProjectLandings {
     var updating: Set<String> = []
     /// Branch → the two tips that conflicted, so that nobody asks again until one moves.
     var conflicted: [String: [String]] = [:]
+    /// Branch → what each stopped agent was told about why main did not come in, so that each cause is told once.
+    var toldStopped: [String: Set<String>] = [:]
     /// What the log of a test run said, by run and pattern.
     var readings: [String: GateResult] = [:]
     /// Lane and main → whether the lane has commits that main lacks.

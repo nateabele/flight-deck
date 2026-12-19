@@ -731,6 +731,61 @@ final class LandingServiceTests: XCTestCase {
         XCTAssertEqual(sent, [WorkWait.text(.landed(["a1"]), task: "b1", isForWork: false)])
     }
 
+    /// An agent that stopped for a person, and names no task and has none that its own waits for, is no reason to
+    /// change the code under the others of its lane.
+    func testAnAgentBlockedOnAPersonDoesNotLetMainIn() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b)
+        let agent = try XCTUnwrap(swarm.agents.first { $0.task == "b1" })
+        r.lane.service.recordSignals([.blocked("which of the two colours do you want?")], session: agent.session)
+        try await commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertNil(r.read("a1.swift", in: swarm.checkout), "main is not in the lane")
+    }
+
+    /// While another agent of the lane works, main waits for a quiet moment, though one agent waits for it.
+    func testMainWaitsForAQuietLaneWhileAnotherAgentWorks() async throws {
+        let (_, b) = try await r.two(b: ["b1"])
+        r.lane.open("b3"); r.lane.intakes[1].idMap["n-b3"] = "b3"
+        await r.pass()
+        let swarm = try r.lane.swarm(b)
+        let waiting = try XCTUnwrap(swarm.agents.first { $0.task == "b1" }), other = try XCTUnwrap(swarm.agents.first { $0.task == "b3" })
+        r.lane.rig.backend.dependsOn["b1"] = ["a1"]
+        r.lane.service.recordSignals([.blocked("needs what a1 builds")], session: waiting.session)
+        r.lane.rig.host.busy = [other.session]
+        try await commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertNil(r.read("a1.swift", in: swarm.checkout), "main is not in the lane while b3 works")
+        r.lane.rig.host.busy = []
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "a1", "at the next quiet moment")
+    }
+
+    /// The stopped agent is told once why main, which has what it waits for, did not come in.
+    func testAStoppedAgentIsToldOnceWhyMainDidNotComeIn() async throws {
+        var sent: [String] = []
+        r.lane.service.sendText = { text, _ in sent.append(text); return nil }
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b)
+        let agent = try XCTUnwrap(swarm.agents.first { $0.task == "b1" })
+        r.lane.rig.backend.dependsOn["b1"] = ["a1"]
+        r.lane.service.recordSignals([.blocked("needs what a1 builds")], session: agent.session)
+        try await commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        // Its own edit of a file that main changed.
+        try r.write("mine", to: "a1.swift", in: swarm.checkout)
+        for _ in 0..<5 { await r.pass() }
+        XCTAssertEqual(sent, [LandingText.mainDidNotCome(.changedHere(["a1.swift"]))])
+        XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "mine")
+        // Committed, it conflicts with main's: a second cause, and it is told once more.
+        try await r.lane.git("add", "a1.swift", in: swarm.checkout)
+        try await r.lane.git("commit", "-q", "-m", "mine", in: swarm.checkout)
+        for _ in 0..<5 { await r.pass() }
+        XCTAssertEqual(sent, [LandingText.mainDidNotCome(.changedHere(["a1.swift"])), LandingText.mainDidNotCome(.conflicts(["a1.swift"]))])
+    }
+
     // MARK: Settings
 
     func testAChangedGateCommandIsNotRunUntilApproved() async throws {

@@ -127,6 +127,26 @@ final class LandingTextTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("git restore --source=HEAD --staged --worktree -- a.txt"), text)
     }
 
+    /// A lock and no file: there is nothing to put back, and nothing offered.
+    func testALockAloneHasNoFilesAndNoCommand() {
+        let text = LandingText.halfway(.init(lock: "/p/repo/.git/index.lock"), branch: "fc/x")
+        XCTAssertEqual(text, "git stopped halfway in the main checkout, and nothing lands while it holds the lock. git left .git/index.lock behind, and no git command works in the main checkout until it is removed. Flight Deck does not remove it: when no git runs there, remove it yourself")
+    }
+
+    func testGitsOwnWordsAreOnTheCardWhenItCannotLook() {
+        XCTAssertEqual(LandingText.halfwayUnread("fatal: f.flt: clean filter 'up' failed"),
+                       "git stopped halfway in the main checkout, and it cannot say which files it left, so nothing lands. Git says: fatal: f.flt: clean filter 'up' failed")
+    }
+
+    func testAStoppedAgentIsToldWhyMainDidNotComeIn() {
+        XCTAssertEqual(LandingText.mainDidNotCome(.changedHere(["a.swift"])),
+                       "Flight Deck: main has the code you wait for, and it did not come into your branch: a.swift has changes in your branch's folder that are not committed, and main changed it too. Commit them as soon as they are whole (git commit -m '…' -- <your files>), and main comes in at the next quiet moment.")
+        XCTAssertEqual(LandingText.mainDidNotCome(.held(["a.swift", "b.swift"])),
+                       "Flight Deck: main has the code you wait for, and it did not come into your branch: another agent has a.swift and b.swift open, and main changed them. Main comes in when that agent is done.")
+        XCTAssertEqual(LandingText.mainDidNotCome(.conflicts(["a.swift"])),
+                       "Flight Deck: main has the code you wait for, and it did not come into your branch: main and your branch changed a.swift in different ways. The landing of your branch settles that, so go on with what you can do without it.")
+    }
+
     func testTerminalCodesAreTakenOut() {
         for (text, left) in [("\u{1B}[32mok\u{1B}[0m", "|ok|"), ("a\u{1B}]8;;http://x\u{07}b", "a|b"), ("\u{1B}[1;38;5;9mx\u{1B}[K", "|x|"), ("a\tb\nc", "a\tb\nc"), ("\u{1B}(Bx", "|x")] {
             XCTAssertEqual(LandingText.withoutCodes(text, mark: "|"), left)

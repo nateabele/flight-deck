@@ -109,6 +109,24 @@ final class SecretRedactionTests: XCTestCase {
         }
     }
 
+    /// A PGP key ends in "BLOCK", and so does the line before the end of one whose start was cut off.
+    func testAPGPPrivateKeyBlockIsRedacted() {
+        let body = String(repeating: "lQdGBF8x", count: 10)
+        let key = "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n\(body)\n\(body)\n-----END PGP PRIVATE KEY BLOCK-----"
+        XCTAssertEqual(SecretRedaction.redact("a\n\(key)\nb"), "a\n[redacted]\nb")
+        XCTAssertEqual(SecretRedaction.redact(String(key.dropFirst(40))), "[redacted]")
+        XCTAssertEqual(SecretRedaction.redact(String(key.dropLast(40))), "[redacted]")
+    }
+
+    /// The end of a key whose start was cut off looks back over lines of base64: it must not do that from each one.
+    func testManyLinesOfBase64CostAboutAsMuchAsTheirLength() {
+        let line = String(repeating: "aB3+/xYz", count: 9) + "aB3+\n"
+        let text = String(repeating: line, count: 400_000 / line.count)
+        let start = ProcessInfo.processInfo.systemUptime
+        XCTAssertEqual(SecretRedaction.redact(text), text)
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1.5)
+    }
+
     func testTheKeysOfMoreServicesAndAWholeQuotedValueAreRedacted() {
         let key = String(repeating: "aB3d", count: 10)
         for prefix in ["whsec_", "hf_", "SG.", "shpat_", "gsk_", "dop_v1_", "pypi-", "lin_api_", "glpat-", "github_pat_", "npm_", "xai-", "sk_live_"] {

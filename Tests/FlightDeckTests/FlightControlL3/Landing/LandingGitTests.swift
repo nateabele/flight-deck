@@ -1408,7 +1408,7 @@ final class LandingGitTests: XCTestCase {
         try files.createSymbolicLink(atPath: r.lane.path + "/new link", withDestinationPath: "nowhere")
         let commit = try r.commit("lane", in: r.lane)
         let all = ["shared.swift", "a b/new.swift", "other.swift", "edited.swift", "gone.swift", "run.sh", "link", "new link"]
-        var left = await git.left(all, of: commit, in: main)
+        var left = await git.left(all, of: commit, in: main).list
         XCTAssertEqual(left, LandingLeft(), "nothing was written")
 
         try r.write("lane\n", to: "shared.swift")
@@ -1420,10 +1420,55 @@ final class LandingGitTests: XCTestCase {
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: main + "/run.sh")
         try files.removeItem(atPath: main + "/link")
         try files.createSymbolicLink(atPath: main + "/link", withDestinationPath: "elsewhere")
-        left = await git.left(all, of: commit, in: main)
+        left = await git.left(all, of: commit, in: main).list
         XCTAssertEqual(left, LandingLeft(copies: ["a b/new.swift", "new link"], mains: ["shared.swift", "gone.swift", "run.sh"], edited: ["other.swift", "edited.swift", "link"]))
+        // Git's own words, not a wait.
         let unknown = await git.left(all, of: "nothing", in: main)
-        XCTAssertNil(unknown)
+        guard case .failed(let words) = unknown else { return XCTFail("\(unknown)") }
+        XCTAssertTrue(words.contains("nothing"), words)
+    }
+
+    /// A filter that is required and cannot run makes `git status` fail. The landing is told git's words, and does not wait.
+    func testAFilterThatCannotRunIsGitsOwnWords() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        try r.git("config", "filter.up.clean", "cat")
+        try r.git("config", "filter.up.smudge", "cat")
+        try r.write("main\n", to: "f.flt")
+        try r.write("*.flt filter=up\n", to: ".gitattributes")
+        try r.commit("before", in: r.main)
+        try r.git("merge", "-q", "main", in: r.lane)
+        try r.write("lane\n", to: "f.flt", in: r.lane)
+        let commit = try r.commit("lane", in: r.lane)
+        try r.git("config", "filter.up.clean", "/nonexistent/program")
+        try r.git("config", "filter.up.required", "true")
+        let looked = await git.left(["f.flt"], of: commit, in: r.main.path)
+        guard case .failed(let words) = looked else { return XCTFail("\(looked)") }
+        XCTAssertTrue(words.contains("filter"), words)
+    }
+
+    /// A look is a question, and writes nothing in the person's repository: no shared index file of a split
+    /// index, and no hook of the project runs.
+    func testALookRunsNoHookAndLeavesNoSharedIndex() async throws {
+        let r = try LandingRig()
+        defer { try? FileManager.default.removeItem(at: r.root) }
+        let git = LandingGit(environment: { [environment = r.environment] in environment })
+        try r.git("config", "core.splitIndex", "true")
+        try r.hook("post-index-change", "touch '\(r.root.path)/hooked'")
+        try r.write("main\n", to: "f.txt")
+        try r.commit("before", in: r.main)
+        try r.git("merge", "-q", "main", in: r.lane)
+        try r.write("lane\n", to: "f.txt", in: r.lane)
+        let commit = try r.commit("lane", in: r.lane)
+        try? FileManager.default.removeItem(at: r.root.appendingPathComponent("hooked"))
+        let shared = { (try? FileManager.default.contentsOfDirectory(atPath: r.main.path + "/.git").filter { $0.hasPrefix("sharedindex.") }) ?? [] }
+        let before = shared()
+        try r.write("lane\n", to: "f.txt")
+        let left = await git.left(["f.txt"], of: commit, in: r.main.path).list
+        XCTAssertEqual(left, LandingLeft(mains: ["f.txt"]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: r.root.path + "/hooked"), "the project's hook ran")
+        XCTAssertEqual(shared(), before, "a shared index was left in .git")
     }
 
     /// An untouched main is as main has it, whatever the branch did to the names.
@@ -1446,7 +1491,7 @@ final class LandingGitTests: XCTestCase {
         try r.git("mv", "foo.tmp", "foo.swift", in: r.lane)
         let commit = try r.commit("lane", in: r.lane)
         let all = ["Foo.swift", "foo.swift", "x", "x/a", "y", "y/b"]
-        let left = await git.left(all, of: commit, in: main)
+        let left = await git.left(all, of: commit, in: main).list
         XCTAssertEqual(left, LandingLeft(), "nothing was written")
     }
 
@@ -1463,7 +1508,7 @@ final class LandingGitTests: XCTestCase {
         let commit = try r.commit("lane", in: r.lane)
         try FileManager.default.removeItem(atPath: r.main.path + "/x")
         try r.write("file\n", to: "x")
-        let left = await git.left(["x", "x/a"], of: commit, in: r.main.path)
+        let left = await git.left(["x", "x/a"], of: commit, in: r.main.path).list
         XCTAssertEqual(left, LandingLeft(copies: ["x"], mains: ["x/a"]))
     }
 
@@ -1480,7 +1525,7 @@ final class LandingGitTests: XCTestCase {
         try r.write("lane\n", to: "f.txt")
         try r.git("add", "f.txt", in: r.main)
         try r.write("main\n", to: "f.txt")
-        let left = await git.left(["f.txt"], of: commit, in: r.main.path)
+        let left = await git.left(["f.txt"], of: commit, in: r.main.path).list
         XCTAssertEqual(left, LandingLeft(mains: ["f.txt"]))
     }
 
@@ -1497,7 +1542,7 @@ final class LandingGitTests: XCTestCase {
         let commit = try r.commit("lane", in: r.lane)
         try r.git("update-index", "--skip-worktree", "f.txt", in: r.main)
         try r.delete("f.txt")
-        let left = await git.left(["f.txt", "g.txt"], of: commit, in: r.main.path)
+        let left = await git.left(["f.txt", "g.txt"], of: commit, in: r.main.path).list
         XCTAssertEqual(left, LandingLeft())
     }
 
@@ -1514,6 +1559,8 @@ final class LandingGitTests: XCTestCase {
         var left = LandingLeft()
         var needsCase = false
         var setUp: (LandingRig) throws -> Void = { _ in }
+        /// After main's own commit of `before`, and before the branch begins: what main commits next.
+        var late: (LandingRig) throws -> Void = { _ in }
     }
 
     private static func put(_ r: LandingRig, _ text: String, _ path: String, in dir: URL? = nil) throws {
@@ -1525,6 +1572,17 @@ final class LandingGitTests: XCTestCase {
         } else {
             try Data(text.utf8).write(to: url)
         }
+    }
+
+    /// Main commits its attributes alone, after its files were refreshed in the index a second later: their times then
+    /// say they are clean, whatever git's filters would make of them. (An entry written in the same second as the
+    /// index is looked at again by content, as long as it is not refreshed.)
+    private static func attribute(_ r: LandingRig, _ text: String) throws {
+        Thread.sleep(forTimeInterval: 1.1)
+        try r.git("update-index", "--refresh")
+        try put(r, text, ".gitattributes")
+        try r.git("add", ".gitattributes")
+        try r.git("commit", "-q", "-m", "attributes", "--", ".gitattributes")
     }
 
     private static let halfRows: [HalfRow] = [
@@ -1561,6 +1619,11 @@ final class LandingGitTests: XCTestCase {
         HalfRow(name: "folder renamed by case", before: ["Fd/a": "main\n"],
                 change: { try $0.git("mv", "Fd", "tmp", in: $0.lane); try $0.git("mv", "tmp", "fd", in: $0.lane) }, files: ["Fd/a", "fd/a"],
                 needsCase: true),
+        // Git wrote the branch's `fo.swift` where main had `Fo.swift`: the volume says it is the same file.
+        HalfRow(name: "file renamed by case, with other text", before: ["Fo.swift": "main\n"],
+                change: { try $0.git("mv", "Fo.swift", "tmp.swift", in: $0.lane); try $0.git("mv", "tmp.swift", "fo.swift", in: $0.lane); try put($0, "lane\n", "fo.swift", in: $0.lane) },
+                files: ["Fo.swift", "fo.swift"], half: { try $0.delete("Fo.swift"); try put($0, "lane\n", "fo.swift") }, left: LandingLeft(mains: ["Fo.swift"]),
+                needsCase: true),
         HalfRow(name: "ignored file", change: { try put($0, "new\n", "i.log", in: $0.lane); try $0.git("add", "-f", "i.log", in: $0.lane) }, files: ["i.log"],
                 half: { try put($0, "new\n", "i.log") }, left: LandingLeft(copies: ["i.log"])),
         HalfRow(name: "spaces and other letters", before: ["a b/ünï cödé.txt": "main\n"], change: { try put($0, "lane\n", "a b/ünï cödé.txt", in: $0.lane); try put($0, "new\n", "sp ace ñ.txt", in: $0.lane) },
@@ -1569,6 +1632,19 @@ final class LandingGitTests: XCTestCase {
         HalfRow(name: "a file with a clean and smudge filter", before: [".gitattributes": "*.flt filter=up\n", "f.flt": "hello\n"],
                 change: { try put($0, "world\n", "f.flt", in: $0.lane) }, files: ["f.flt"], half: { try put($0, "world\n", "f.flt") }, left: LandingLeft(mains: ["f.flt"]),
                 setUp: { try $0.git("config", "filter.up.clean", "tr a-z A-Z"); try $0.git("config", "filter.up.smudge", "cat") }),
+        // Main ignores a folder that holds other files, and the branch adds a file there with `-f`.
+        HalfRow(name: "a file in an ignored folder that has other files", before: [".gitignore": "*.log\nbuild/\n", "build/out.o": "o\n"],
+                change: { try put($0, "new\n", "build/new.txt", in: $0.lane); try $0.git("add", "-f", "build/new.txt", in: $0.lane) }, files: ["build/new.txt"],
+                half: { try put($0, "new\n", "build/new.txt") }, left: LandingLeft(copies: ["build/new.txt"])),
+        // Main's own files that git would write in another way (the well-known LFS and line ending cases): `git status` is
+        // silent about them in main, and the card has nothing to put right.
+        HalfRow(name: "a CRLF file under a text attribute", before: ["w.txt": "main\r\n"],
+                change: { try put($0, "lane\r\n", "w.txt", in: $0.lane) }, files: ["w.txt"],
+                late: { try attribute($0, "*.txt text\n") }),
+        HalfRow(name: "a raw file under a filter pattern", before: ["f.dat": "raw\n"],
+                change: { try put($0, "lane\n", "f.dat", in: $0.lane) }, files: ["f.dat"],
+                setUp: { try $0.git("config", "filter.up.clean", "tr a-z A-Z"); try $0.git("config", "filter.up.smudge", "cat") },
+                late: { try attribute($0, "*.dat filter=up\n") }),
     ]
 
     /// For each change: an untouched main has nothing left (a), what git can leave is named (b), and what the card
@@ -1582,22 +1658,24 @@ final class LandingGitTests: XCTestCase {
             try row.setUp(r)
             for (path, text) in row.before { try Self.put(r, text, path) }
             if !row.before.isEmpty { try r.commit("before", in: r.main) }
+            try row.late(r)
+            XCTAssertEqual(try r.git("status", "--porcelain", "--untracked-files=all"), "", "\(row.name): main is clean to begin with")
             try r.git("merge", "-q", "main", in: r.lane)
             try row.change(r)
             let commit = try r.commit("lane", in: r.lane)
             let main = r.main.path
 
-            let untouched = await git.left(row.files, of: commit, in: main)
+            let untouched = await git.left(row.files, of: commit, in: main).list
             XCTAssertEqual(untouched, LandingLeft(), "\(row.name): an untouched main")
             try row.half(r)
-            let half = await git.left(row.files, of: commit, in: main)
+            let half = await git.left(row.files, of: commit, in: main).list
             XCTAssertEqual(half, row.left, "\(row.name): what git left")
 
             // What the card says, in its order.
             for file in row.left.copies { try? r.delete(file) }
             for file in row.left.staged { try r.git("restore", "--staged", "--", file) }
             for file in row.left.mains { try r.git("restore", "--source=HEAD", "--staged", "--worktree", "--", file) }
-            let after = await git.left(row.files, of: commit, in: main)
+            let after = await git.left(row.files, of: commit, in: main).list
             XCTAssertEqual(after, LandingLeft(), "\(row.name): after the card")
             let dirty = try r.git("status", "--porcelain", "--untracked-files=all")
             XCTAssertEqual(dirty, "", "\(row.name): main's own files are all as they were")
@@ -1620,7 +1698,7 @@ final class LandingGitTests: XCTestCase {
         var times: [Double] = []
         for _ in 0..<3 {
             let start = ProcessInfo.processInfo.systemUptime
-            let left = await git.left(files, of: commit, in: r.main.path)
+            let left = await git.left(files, of: commit, in: r.main.path).list
             times.append(ProcessInfo.processInfo.systemUptime - start)
             XCTAssertEqual(left, LandingLeft())
         }

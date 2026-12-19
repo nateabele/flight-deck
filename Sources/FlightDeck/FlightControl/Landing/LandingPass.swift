@@ -71,12 +71,24 @@ extension ProjectLandings {
         guard !service.inputs.isInUse(project) else { return wait(LandingText.gitStillWrites) }
         guard let has = await git.contains(moving.merge, in: "HEAD", checkout: project) else { return wait(LandingText.gitIsSilentThere) }
         if !has {
-            guard let left = await git.left(moving.files, of: moving.merge, in: project) else { return wait(LandingText.gitIsSilentThere) }
-            if !left.isEmpty {
-                moving.left = left
-                if moving.isFixed != true { (moving.files, moving.isFixed) = (left.files, true) }
-                // No git works there (`isInUse`), so a lock is a dead git's.
-                moving.left?.lock = await git.indexLock(in: project)
+            var left: LandingLeft
+            switch await git.left(moving.files, of: moving.merge, in: project) {
+            case .left(let found): left = found
+            case .silent: return wait(LandingText.gitIsSilentThere)
+            case .failed(let words):
+                // Git's own words, not a wait that nobody hears of.
+                (moving.left, moving.unread) = (nil, LandingText.halfwayUnread(words))
+                book.moving = moving
+                stopHalfway()
+                return false
+            }
+            // No git works there (`isInUse`), so a lock is a dead git's. One alone is believed after a while: a
+            // git that took it before it wrote a file leaves nothing else.
+            left.lock = await git.indexLock(in: project, olderThan: left.isEmpty ? Self.deadLockAge : 0)
+            if !left.isEmpty || left.lock != nil {
+                // What is not as main has it now. A file that was put back is not watched on, and an agent's own
+                // edit of a file that git never reached is its own.
+                (moving.left, moving.unread, moving.files) = (left, nil, left.files)
                 book.moving = moving
                 stopHalfway()
                 return false
@@ -86,7 +98,12 @@ extension ProjectLandings {
         return true
     }
 
-    var halfwayText: String? { book.moving.flatMap { moving in moving.left.map { LandingText.halfway($0, branch: moving.branch) } } }
+    /// How long a lock with no file beside it has been there before it is taken for a dead git's.
+    private static let deadLockAge: TimeInterval = 30
+
+    var halfwayText: String? {
+        book.moving.flatMap { moving in moving.unread ?? moving.left.map { LandingText.halfway($0, branch: moving.branch) } }
+    }
 
     /// Each landing of the project stands, and says so. The person is told once.
     private func stopHalfway() {

@@ -193,7 +193,8 @@ public enum LandingText {
             let names = shown.count < 2 ? shown.joined() : shown.dropLast().joined(separator: ", ") + " and " + shown[shown.count - 1]
             return (names, more == 0 ? "" : ", then \(more) more")
         }
-        var parts = ["git stopped halfway in the main checkout, and nothing lands until these files are there as main has them"]
+        var parts = [left.files.isEmpty ? "git stopped halfway in the main checkout, and nothing lands while it holds the lock"
+                     : "git stopped halfway in the main checkout, and nothing lands until these files are there as main has them"]
         // Before the command, which fails while it is there.
         if let lock = left.lock {
             let name = lock.hasSuffix("/.git/index.lock") ? ".git/index.lock" : LockText.shown((lock as NSString).lastPathComponent)
@@ -218,6 +219,10 @@ public enum LandingText {
                 + files.map(LockText.argument).joined(separator: " "))
         }
         return parts.joined(separator: ". ")
+    }
+    /// Git cannot say which files an update that stopped halfway left. Nothing lands until it can.
+    public static func halfwayUnread(_ words: String) -> String {
+        "git stopped halfway in the main checkout, and it cannot say which files it left, so nothing lands. Git says: " + plain(words)
     }
     /// After an app swap, the git of the app before may still be at it.
     public static let gitStillWrites = "git still writes the files of a landing in the main checkout"
@@ -325,6 +330,30 @@ public enum LandingText {
     public static let goesOn = "The branch lands as it is. You are finished."
 
     // MARK: To an agent of main
+
+    /// Why main, which has the code that a stopped agent waits for, did not come into its branch.
+    public enum MainStays: Equatable, Sendable {
+        /// The agent has changes of its own in files that main changed too.
+        case changedHere([String])
+        /// Another agent has files open that main changed.
+        case held([String])
+        /// Main's changes and the branch's meet in these files.
+        case conflicts([String])
+    }
+
+    /// Typed at the stopped agent, once for each cause.
+    public static func mainDidNotCome(_ why: MainStays) -> String {
+        let start = "Flight Deck: main has the code you wait for, and it did not come into your branch: "
+        switch why {
+        case .changedHere(let files):
+            return start + "\(names(files)) \(files.count == 1 ? "has" : "have") changes in your branch's folder that are not committed, and main changed \(files.count == 1 ? "it" : "them") too. "
+                + "Commit them as soon as they are whole (git commit -m '…' -- <your files>), and main comes in at the next quiet moment."
+        case .held(let files):
+            return start + "another agent has \(names(files)) open, and main changed \(files.count == 1 ? "it" : "them"). Main comes in when that agent is done."
+        case .conflicts(let files):
+            return start + "main and your branch changed \(names(files)) in different ways. The landing of your branch settles that, so go on with what you can do without it."
+        }
+    }
 
     /// Asks the holder of files that a landing waits for to commit them. Never a way around: the landing
     /// waits for as long as it takes.

@@ -591,20 +591,51 @@ struct LandingGit: Sendable {
         return await isMidMerge(top) ? .inTheWay(Self.words(out)) : .failed(Self.words(out))
     }
 
-    /// The `index.lock` of the checkout, if it is there. Nil when it is not, or when git could not say.
-    func indexLock(in checkout: String) async -> String? {
+    /// What a look at the files of a half landing found.
+    enum Looked: Equatable {
+        case left(LandingLeft)
+        /// Git did not answer in time.
+        case silent
+        /// Git answered with an error, in its own words.
+        case failed(String)
+        var list: LandingLeft? { if case .left(let left) = self { left } else { nil } }
+    }
+
+    /// The `index.lock` of the checkout, if it is there and has been for `age` seconds (an agent's own git takes it
+    /// for a moment). Nil when it is not, or when git could not say.
+    func indexLock(in checkout: String, olderThan age: TimeInterval = 0) async -> String? {
         guard let path = await place("index.lock", in: checkout)?.path, FileManager.default.fileExists(atPath: path) else { return nil }
+        if let made = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date, Date().timeIntervalSince(made) < age { return nil }
         return path
     }
 
     /// Which of `files` are not in `checkout` as its commit has them, after an update to `merge` stopped halfway,
     /// sorted into what to do with each. Git says which are not (`halfState`); only those are compared with the
-    /// branch's text, so that case, links in a path, modes and filters are git's to decide. Nil when git could not say.
-    func left(_ files: [String], of merge: String, in checkout: String) async -> LandingLeft? {
-        guard let mains = await entries(files, of: "HEAD", in: checkout), let branches = await entries(files, of: merge, in: checkout),
-              let state = await halfState(files, in: checkout) else { return nil }
+    /// branch's text, so that case, links in a path, modes and filters are git's to decide. When git cannot say, its
+    /// own words if it gave any.
+    func left(_ files: [String], of merge: String, in checkout: String) async -> Looked {
+        do { return .left(try await look(files, of: merge, in: checkout)) } catch Unsaid.failed(let words) { return .failed(words) } catch { return .silent }
+    }
+
+    /// Git gave no answer in time, or an error.
+    private enum Unsaid: Error { case silent, failed(String) }
+
+    /// A question that has to have an answer: git's, when it exits well.
+    private func asked(_ arguments: [String], in checkout: String, index: String? = nil, within seconds: TimeInterval = patience) async throws -> CommandResult {
+        guard let out = await git(arguments, in: checkout, index: index, within: seconds) else { throw Unsaid.silent }
+        guard out.exitCode == 0 else { throw Unsaid.failed(Self.words(out)) }
+        return out
+    }
+
+    private func look(_ files: [String], of merge: String, in checkout: String) async throws -> LandingLeft {
+        let mains = try await entries(files, of: "HEAD", in: checkout), branches = try await entries(files, of: merge, in: checkout)
+        let state = try await halfState(files, in: checkout)
+        // An ignored folder is named whole, whether or not the file is in it.
+        func isOther(_ file: String) -> Bool { state.isOther(file) && Self.kind(checkout + "/" + file) != nil }
+        // A volume that ignores case says that `Foo.swift` is there when git wrote `foo.swift`.
+        let folded = CheckoutPath.ignoresCase(checkout) ? Dictionary(branches.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first }) : [:]
         // What is there now, for the paths that git named.
-        let present = files.filter { file in state.changed[file].map { $0 != "D" } ?? state.isOther(file) }
+        let present = files.filter { file in state.changed[file].map { $0 != "D" } ?? isOther(file) }
         let regular = present.filter { Self.kind(checkout + "/" + $0) == S_IFREG }
         var ids: [String: Set<String>] = [:]
         // Either id will do: some files differ from their commit after git's filters, and some before them.
@@ -613,24 +644,31 @@ struct LandingGit: Sendable {
                 for (file, id) in zip(some, await contentIDs(some, filtered: filtered, in: checkout)) { if let id { ids[file, default: []].insert(id) } }
             }
         }
-        func isAs(_ entry: Entry?, _ file: String) async -> Bool? {
+        func isAs(_ entry: Entry?, _ file: String) async throws -> Bool {
             guard let entry else { return false }
             switch Self.kind(checkout + "/" + file) {
             case S_IFREG:
                 return entry.mode.hasPrefix("100") && ids[file]?.contains(entry.id) == true
             case S_IFLNK:
                 guard entry.mode == Change.link else { return false }
-                guard let blob = await git(["cat-file", "blob", entry.id], in: checkout), blob.exitCode == 0 else { return nil }
+                let blob = try await asked(["cat-file", "blob", entry.id], in: checkout)
                 return (try? FileManager.default.destinationOfSymbolicLink(atPath: checkout + "/" + file)).map { Data($0.utf8) == blob.stdout } ?? false
             default: return false
             }
         }
+        /// What the file is on disk is main's own, bar what git's filters make of it: a status that has no file times
+        /// names it, and the checkout's own index, which has them, does not.
+        func hasMainsMode(_ entry: Entry?, _ file: String) -> Bool {
+            var info = stat()
+            guard let entry, lstat(checkout + "/" + file, &info) == 0 else { return false }
+            return entry.mode == Change.link || (info.st_mode & 0o111 != 0) == (entry.mode == "100755")
+        }
         var left = LandingLeft()
         for file in files {
-            let main = mains[file], branch = branches[file]
+            let main = mains[file], branch = branches[file] ?? folded[file.lowercased()]
             if main?.mode == Change.submodule || (main == nil && branch?.mode == Change.submodule) {
                 // A folder of its own, which only git can compare. Git makes an empty one for a new submodule.
-                guard let out = await git(["--literal-pathspecs", "status", "--porcelain", "--ignore-submodules=none", "--", file], in: checkout), out.exitCode == 0 else { return nil }
+                let out = try await asked(["--literal-pathspecs", "status", "--porcelain", "--ignore-submodules=none", "--", file], in: checkout)
                 if !Self.line(out).isEmpty { left.edited.append(file) }
                 continue
             }
@@ -640,13 +678,14 @@ struct LandingGit: Sendable {
                 if change == "D" {
                     if !state.skipped.contains(file) { left.mains.append(file) }
                 } else {
-                    guard let isMains = await isAs(main, file), let isBranchs = await isAs(branch, file) else { return nil }
-                    if isMains || isBranchs { left.mains.append(file) } else { left.edited.append(file); isEdit = true }
+                    let isMains = try await isAs(main, file), isBranchs = try await isAs(branch, file)
+                    if isMains, hasMainsMode(main, file) {
+                        // Main's own file, which git's filters would write in another way: nothing was left here.
+                    } else if isMains || isBranchs { left.mains.append(file) } else { left.edited.append(file); isEdit = true }
                 }
-            } else if state.isOther(file) {
+            } else if isOther(file) {
                 // Main has no such path, though git may have written one there.
-                guard let isBranchs = await isAs(branch, file) else { return nil }
-                if isBranchs { left.copies.append(file) } else { left.edited.append(file); isEdit = true }
+                if try await isAs(branch, file) { left.copies.append(file) } else { left.edited.append(file); isEdit = true }
             }
             // The index, which a commit goes by, whatever is on disk.
             if state.staged[file] != nil {
@@ -674,16 +713,17 @@ struct LandingGit: Sendable {
     /// Git's own answers, none of which writes the checkout's index or takes a lock of it: the disk against an index
     /// that is made from the commit in a temporary place (`status`, which then sees case, links in a path, modes and
     /// filters as git does, and ignored files with `--ignored`), and the checkout's index against the commit.
-    private func halfState(_ files: [String], in checkout: String) async -> HalfState? {
+    private func halfState(_ files: [String], in checkout: String) async throws -> HalfState {
         let aside = FileManager.default.temporaryDirectory.appendingPathComponent("landing-\(UUID().uuidString)")
-        guard (try? FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)) != nil else { return nil }
+        guard (try? FileManager.default.createDirectory(at: aside, withIntermediateDirectories: true)) != nil else { throw Unsaid.silent }
         defer { try? FileManager.default.removeItem(at: aside) }
         let index = aside.appendingPathComponent("index").path
-        guard let read = await git(["read-tree", "HEAD"], in: checkout, index: index), read.exitCode == 0 else { return nil }
+        _ = try await asked(["read-tree", "HEAD"], in: checkout, index: index)
         var state = HalfState()
         for some in Self.batches(files) {
-            guard let status = await git(["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--"] + some,
-                                         in: checkout, index: index), status.exitCode == 0 else { return nil }
+            // It runs the clean filter of every file, which can be slow: as long as a hash of the same files may take.
+            let status = try await asked(["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--"] + some,
+                                         in: checkout, index: index, within: limit)
             for record in Self.records(status) where record.count > 3 {
                 let kind = record.prefix(2), path = String(record.dropFirst(3))
                 if kind == "??" || kind == "!!" {
@@ -692,10 +732,9 @@ struct LandingGit: Sendable {
                     state.changed[path] = change
                 }
             }
-            guard let staged = await git(["--literal-pathspecs", "diff-index", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--"] + some, in: checkout),
-                  staged.exitCode == 0 else { return nil }
+            let staged = try await asked(["--literal-pathspecs", "diff-index", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--"] + some, in: checkout)
             for change in Self.changes(staged) { state.staged[change.path] = change.status.first }
-            guard let flags = await git(["--literal-pathspecs", "ls-files", "-t", "-z", "--"] + some, in: checkout), flags.exitCode == 0 else { return nil }
+            let flags = try await asked(["--literal-pathspecs", "ls-files", "-t", "-z", "--"] + some, in: checkout)
             for record in Self.records(flags) where record.hasPrefix("S ") { state.skipped.insert(String(record.dropFirst(2))) }
         }
         return state
@@ -704,10 +743,10 @@ struct LandingGit: Sendable {
     private struct Entry: Equatable { var mode: String; var id: String }
 
     /// What a commit has at these paths.
-    private func entries(_ files: [String], of commit: String, in checkout: String) async -> [String: Entry]? {
+    private func entries(_ files: [String], of commit: String, in checkout: String) async throws -> [String: Entry] {
         var entries: [String: Entry] = [:]
         for some in Self.batches(files) {
-            guard let out = await git(["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit, "--"] + some, in: checkout), out.exitCode == 0 else { return nil }
+            let out = try await asked(["--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", commit, "--"] + some, in: checkout)
             for record in Self.records(out) {
                 guard let tab = record.firstIndex(of: "\t") else { continue }
                 let fields = record[..<tab].split(separator: " ")
@@ -946,6 +985,9 @@ struct LandingGit: Sendable {
         environment["GIT_OPTIONAL_LOCKS"] = "0"
         environment["GIT_INDEX_FILE"] = index
         if offline { (environment["GIT_NO_LAZY_FETCH"], environment["GIT_ALLOW_PROTOCOL"]) = ("1", "file") }
+        // An index of its own is a question: it leaves no shared index file in the repository, and runs no hook of the person's.
+        var config = config
+        if index != nil { config["core.splitIndex"] = "false"; config["core.hooksPath"] = "/dev/null" }
         if !config.isEmpty { environment["GIT_CONFIG_COUNT"] = String(config.count) }
         for (number, setting) in config.enumerated() {
             environment["GIT_CONFIG_KEY_\(number)"] = setting.key
