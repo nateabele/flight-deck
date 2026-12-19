@@ -60,7 +60,7 @@ final class PeerMessagingService {
     private var lastNotice: [UUID: Task<Bool, Never>] = [:]
     /// How long `notify` listens for a Claude inbox to refuse a notice. It answers at once.
     var noticeReceiptWait: Duration = .seconds(1)
-    private let sends = PeerSendDeduper()
+    private let sends: PeerSendDeduper
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "peer")
 
     static func bundledHelper(bundle: Bundle = .main) -> URL? {
@@ -71,6 +71,7 @@ final class PeerMessagingService {
     init(store: SessionStore, preferences: PreferencesStore, executable: URL, stateDirectory: URL,
          quitting: NotificationCenter = .default) {
         self.store = store; self.preferences = preferences; self.executable = executable; self.stateDirectory = stateDirectory
+        sends = PeerSendDeduper(journal: PeerSendJournal(directory: stateDirectory))
         swept = Task.detached {
             await PeerOrphans.sweep(stateDirectory: stateDirectory, socketDirectory: Self.socketDirectory) {
                 Self.logger.notice("\($0, privacy: .public)")

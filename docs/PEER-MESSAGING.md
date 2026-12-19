@@ -35,9 +35,10 @@ closed socket; the relay journal still holds an answer that came by the native r
 
 A reply to a plain `send` wakes the sending tab by itself (Claude's native inbox, or the
 relay's forwarding). `receive` reads only the Flight Deck relay's journal, which a Claude
-tab's native inbox never passes through, so polling it for a reply does not work. A native `uds:` reply address works as a target. The sender comes from the
-tab's existing authenticated control token, not text supplied by the model.
-From a human shell, use `--from TAB_UUID` to select a sending tab.
+tab's native inbox never passes through, so polling it for a reply does not work. A native
+`uds:` reply address works as a target. The sender comes from the tab's existing authenticated
+control token, not text supplied by the model. From a human shell, use `--from TAB_UUID` to
+select a sending tab.
 
 Claude can continue to use native `ListAgents` and `SendMessage`; non-Claude Flight
 Deck tabs appear as native peers. Other agents use the CLI. A bundled Claude skill
@@ -81,10 +82,21 @@ it stays unknown until one is confirmed or 2 minutes pass: a repeat that fails s
 the first.
 
 That makes a repeat safe in one case, and the error text says so only then: a `send` to a helper,
-with the app running all the time. The app makes the id and forgets it when it ends; a command
-cannot know that it repeats an earlier one. A helper takes an id once, and its journal remembers it.
-Claude's inbox does not: 2.1.348 dropped a repeat after 4 s and took one after 114 s. `ask` has no
-such guard. In every other case look at the target's timeline first.
+where the app could keep the ids. The app makes the id; a command cannot know that it repeats an
+earlier one. It keeps the ids of an unknown send in `sends.json` (with `sends.lock`) in its peer
+state folder, so the same command after a quit, a crash or an install goes out under them too. A
+helper takes an id once, and its own journal remembers it across its restarts.
+
+The promise does not hold, and the text then says that the message can arrive twice, when:
+- the target is a Claude tab: its inbox forgets an id (2.1.348 dropped a repeat after 4 s and took
+  one after 114 s);
+- the app could not write `sends.json`;
+- the app went away while the command waited ("Flight Deck closed the connection"): the ids are
+  written when the send ends unknown, so one that was cut off has none;
+- more than 2 minutes have passed;
+- it is an `ask`, which has no such guard.
+
+In all of these look at the target's timeline first.
 
 ### A helper and its app
 

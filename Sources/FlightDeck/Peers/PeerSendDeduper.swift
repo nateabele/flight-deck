@@ -12,7 +12,9 @@ import Foundation
 /// is sent again under the same ids: a helper takes an id once, so the message arrives once whether
 /// or not the first did, and the repeat is never called a duplicate of one that was lost.
 /// It stays unknown until one is confirmed or the window ends: a repeat that fails says nothing
-/// about the first. The ids live in this process only, so a restart of the app forgets them.
+/// about the first. The ids of an unknown send are kept in `PeerSendJournal`, so the same command
+/// after a restart of the app still goes out under them; where that cannot be written, the failure
+/// says that it does not take ids once.
 /// The delivery runs in its own task, so a caller that disconnects mid-send does not cancel it.
 @MainActor
 final class PeerSendDeduper {
@@ -21,7 +23,10 @@ final class PeerSendDeduper {
     }
     /// The ids the message and its idle subscription go out under.
     struct IDs: Equatable {
-        let message = UUID().uuidString.lowercased(), subscription = UUID().uuidString.lowercased()
+        let message: String, subscription: String
+        init(message: String = UUID().uuidString.lowercased(), subscription: String = UUID().uuidString.lowercased()) {
+            self.message = message; self.subscription = subscription
+        }
     }
     private enum Outcome { case sent(Any), unknown(takesIDsOnce: Bool) }
     private struct Entry {
@@ -37,9 +42,17 @@ final class PeerSendDeduper {
     private static let capacity = 512
 
     private let now: () -> Date
+    private let journal: PeerSendJournal?
     private var entries: [Key: Entry] = [:]
+    /// Unknown sends of an app that ended, until the same send comes again. Also what is on disk.
+    private var restored: [String: PeerSendJournal.Record]
+    private var onDisk: Set<String>
 
-    init(now: @escaping () -> Date = Date.init) { self.now = now }
+    init(now: @escaping () -> Date = Date.init, journal: PeerSendJournal? = nil) {
+        self.now = now; self.journal = journal
+        restored = journal?.load(since: now().addingTimeInterval(-Self.window)) ?? [:]
+        onDisk = Set(restored.keys)
+    }
 
     func send(_ key: Key, deliver: @escaping (IDs) async throws -> Any) async throws -> Any {
         prune()
@@ -53,20 +66,23 @@ final class PeerSendDeduper {
                 return Self.duplicate(result, secondsAgo: now().timeIntervalSince(entry.started))
             case .unknown(let once): ids = entry.ids; unsettled = once
             }
+        } else if let record = restored[PeerSendJournal.digest(key)], record.at > now().addingTimeInterval(-Self.window) {
+            ids = IDs(message: record.message, subscription: record.subscription); unsettled = record.once
         }
+        restored[PeerSendJournal.digest(key)] = nil
         let id = UUID()
         let task = Task { @MainActor [weak self, ids, unsettled] () throws -> Any in
             do {
                 let result = try await deliver(ids)
-                self?.finish(key, id, .sent(result))
+                self?.finish(key, id, .sent(result), ids)
                 return result
             } catch {
-                if case PeerFailure.unknown(_, let once) = error {
-                    self?.finish(key, id, .unknown(takesIDsOnce: once)); throw error
+                if case PeerFailure.unknown(let why, let once) = error {
+                    throw PeerFailure.unknown(why, takesIDsOnce: self?.finish(key, id, .unknown(takesIDsOnce: once), ids) ?? once)
                 }
-                guard let unsettled else { self?.finish(key, id, nil); throw error }
-                self?.finish(key, id, .unknown(takesIDsOnce: unsettled))
-                throw PeerFailure.unknown("an earlier copy may still arrive; this time: \(error)", takesIDsOnce: unsettled)
+                guard let unsettled else { self?.finish(key, id, nil, ids); throw error }
+                throw PeerFailure.unknown("an earlier copy may still arrive; this time: \(error)",
+                                          takesIDsOnce: self?.finish(key, id, .unknown(takesIDsOnce: unsettled), ids) ?? unsettled)
             }
         }
         entries[key] = Entry(id: id, ids: ids, started: now(), task: task)
@@ -74,10 +90,25 @@ final class PeerSendDeduper {
     }
 
     /// Records how a send ended, or forgets a failure so the retry is delivered. `id` keeps a task
-    /// that outlived its entry (pruned, or replaced) from touching a newer one.
-    private func finish(_ key: Key, _ id: UUID, _ outcome: Outcome?) {
-        guard entries[key]?.id == id else { return }
+    /// that outlived its entry (pruned, or replaced) from touching a newer one. Returns whether an
+    /// unknown send takes ids once: not if the journal could not keep them.
+    @discardableResult
+    private func finish(_ key: Key, _ id: UUID, _ outcome: Outcome?, _ ids: IDs) -> Bool {
+        guard entries[key]?.id == id else { return true }
+        var outcome = outcome
+        if let journal {
+            let digest = PeerSendJournal.digest(key)
+            if case .unknown(let once) = outcome {
+                let kept = journal.update(digest, to: .init(key: digest, message: ids.message, subscription: ids.subscription,
+                                                            at: now(), once: once), since: now().addingTimeInterval(-Self.window))
+                if kept { onDisk.insert(digest) } else { outcome = .unknown(takesIDsOnce: false) }
+            } else if onDisk.remove(digest) != nil {
+                _ = journal.update(digest, to: nil, since: now().addingTimeInterval(-Self.window))
+            }
+        }
         if let outcome { entries[key]?.ended = (now(), outcome) } else { entries[key] = nil }
+        if case .unknown(let once)? = outcome { return once }
+        return true
     }
 
     private func prune() {

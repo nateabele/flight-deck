@@ -302,6 +302,81 @@ final class PeerSendDeduperTests: XCTestCase {
         XCTAssertNil(again["duplicate"])
         XCTAssertNotEqual(used.first, used.last)
     }
+    // MARK: - the ids of an unknown send survive a restart of the app
+    private func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("fd-send-journal-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+    /// A send that ended unknown, in an app that then ended.
+    private func unknownThenRestart(_ directory: URL, once: Bool = true, key: PeerSendDeduper.Key? = nil)
+        async -> (first: PeerSendDeduper.IDs, restarted: PeerSendDeduper) {
+        let before = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory))
+        var used: [PeerSendDeduper.IDs] = []
+        _ = try? await before.send(key ?? self.key) { used.append($0); throw PeerFailure.unknown("no answer", takesIDsOnce: once) }
+        clock += 30
+        return (used[0], PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory)))
+    }
+    func testAnUnknownSendGoesOutUnderTheSameIDsAfterARestart() async throws {
+        let (first, restarted) = await unknownThenRestart(try folder())
+        var used: [PeerSendDeduper.IDs] = []
+        let sent = try fields(try await restarted.send(key) { used.append($0); return try await self.deliver() })
+        XCTAssertEqual(used, [first])
+        XCTAssertNil(sent["duplicate"])
+    }
+    func testARefusedResendAfterARestartIsStillUnknown() async throws {
+        let (first, restarted) = await unknownThenRestart(try folder())
+        do { _ = try await restarted.send(key) { _ in throw PeerFailure.invalid("no room") }; XCTFail("nothing was confirmed") }
+        catch PeerFailure.unknown(_, let once) { XCTAssertTrue(once) }
+        var used: [PeerSendDeduper.IDs] = []
+        _ = try await restarted.send(key) { used.append($0); return try await self.deliver() }
+        XCTAssertEqual(used, [first])
+    }
+    func testARestartAfterTheWindowStartsAnewMessage() async throws {
+        let directory = try folder()
+        let (first, _) = await unknownThenRestart(directory)
+        clock += PeerSendDeduper.window
+        let restarted = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory))
+        var used: [PeerSendDeduper.IDs] = []
+        _ = try await restarted.send(key) { used.append($0); return try await self.deliver() }
+        XCTAssertNotEqual(used, [first])
+    }
+    func testAConfirmedSendIsForgottenByTheJournal() async throws {
+        let directory = try folder()
+        let (first, restarted) = await unknownThenRestart(directory)
+        _ = try await restarted.send(key) { _ in try await self.deliver() }
+        let later = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory))
+        var used: [PeerSendDeduper.IDs] = []
+        _ = try await later.send(key) { used.append($0); return try await self.deliver() }
+        XCTAssertNotEqual(used, [first], "it was confirmed: this is a new message")
+    }
+    func testTwoAppsKeepEachOthersRecords() async throws {
+        let directory = try folder()
+        let other = PeerSendDeduper.Key(source: key.source, target: "tab-c", message: "other", notifyWhenIdle: false)
+        let one = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory))
+        let two = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory))
+        var first: [PeerSendDeduper.IDs] = [], second: [PeerSendDeduper.IDs] = []
+        _ = try? await one.send(key) { first.append($0); throw PeerFailure.unknown("no answer", takesIDsOnce: true) }
+        _ = try? await two.send(other) { second.append($0); throw PeerFailure.unknown("no answer", takesIDsOnce: true) }
+        let restarted = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: directory))
+        var again: [PeerSendDeduper.IDs] = []
+        _ = try await restarted.send(key) { again.append($0); return try await self.deliver() }
+        _ = try await restarted.send(other) { again.append($0); return try await self.deliver() }
+        XCTAssertEqual(again, first + second)
+    }
+    func testAJournalThatCannotBeWrittenDoesNotPromiseOnce() async throws {
+        let file = try folder().appendingPathComponent("not-a-folder")
+        try Data().write(to: file)
+        let deduper = PeerSendDeduper(now: { self.clock }, journal: PeerSendJournal(directory: file))
+        do { _ = try await deduper.send(key) { _ in throw PeerFailure.unknown("no answer", takesIDsOnce: true) }; XCTFail("unknown") }
+        catch PeerFailure.unknown(_, let once) { XCTAssertFalse(once, "a restart would forget the ids") }
+    }
+    func testAReceiverThatTakesNoIDOnceIsNotPromisedOnceAfterARestart() async throws {
+        let (_, restarted) = await unknownThenRestart(try folder(), once: false)
+        do { _ = try await restarted.send(key) { _ in throw PeerFailure.invalid("no room") }; XCTFail("unknown") }
+        catch PeerFailure.unknown(_, let once) { XCTAssertFalse(once) }
+    }
     func testRepeatAfterTheWindowIsDelivered() async throws {
         let deduper = makeDeduper()
         _ = try await deduper.send(key) { _ in try await self.deliver() }

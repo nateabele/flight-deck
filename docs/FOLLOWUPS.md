@@ -5383,8 +5383,8 @@ A to E are the five projects that had Flight Control on. Left:
   - Claude's own inbox confirms nothing, so `sent` to a Claude tab still means only "written"; the answer says so with
     `"confirmed":false`. When it drops a message it sends a `peer_message_status` receipt with status `dropped`, and
     `PeerEndpoint.handle` ignores that status: it knows only held, denied, expired and delivered.
-  - The ids that make a repeated send safe are in the app's memory, so a restart of the app forgets them. Kept on disk
-    they would hold over a restart, and the text could promise more.
+  - The ids that make a repeated send safe are kept on disk (`sends.json`), so they hold over a restart. A send that
+    the app was cut off from has none, and a repeat of it can arrive twice: the CLI's text says so.
   - A helper of a build before 2026-12-16 can outlive its app. The next start of the app stops those that are certainly
     its own and logs the rest (`PeerOrphans`). Until then one can confirm a message that nobody hands on.
 - **An edit made by a shell command takes no lock** (`sed`, a generator). Only the guard sees it, at the commit.

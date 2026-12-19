@@ -27,7 +27,7 @@ final class PeerDeadlineTests: XCTestCase {
         XCTAssertTrue(outcome.message.contains("flightdeck timeline t. Running the command again can deliver it twice."))
     }
 
-    /// A repeat is safe only for a send to a helper, and only while the app that knows its id runs.
+    /// A repeat is safe only for a send to a helper whose ids the app has kept; the app keeps them across a restart.
     /// Every other text says that it can arrive twice.
     func testTheTextPromisesOneArrivalOnlyWhereTheAppSaysSo() {
         let send = WirePeerRequest(operation: "send", target: "The Plan", message: "m")
@@ -35,7 +35,8 @@ final class PeerDeadlineTests: XCTestCase {
         let safe = PeerDeadline.refusal(code: WirePeerRequest.unknownOutcomeOnce, message: "outcome unknown: x", for: send)
         XCTAssertEqual(safe.exitCode, 3)
         XCTAssertTrue(safe.message.hasPrefix("peer send outcome unknown: x."), safe.message)
-        XCTAssertTrue(safe.message.contains("does not deliver it twice, unless Flight Deck restarts"), safe.message)
+        XCTAssertTrue(safe.message.contains("does not deliver it twice, also after Flight Deck restarts"), safe.message)
+        XCTAssertFalse(safe.message.contains("unless"), safe.message)
         for outcome in [PeerDeadline.connectionLost(for: send), PeerDeadline.timeoutOutcome(for: send),
                         PeerDeadline.refusal(code: WirePeerRequest.unknownOutcome, message: "outcome unknown: x", for: send),
                         PeerDeadline.refusal(code: WirePeerRequest.unknownOutcomeOnce, message: "outcome unknown: x", for: ask)] {

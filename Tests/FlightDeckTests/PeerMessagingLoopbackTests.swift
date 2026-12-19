@@ -323,7 +323,7 @@ final class PeerMessagingLoopbackTests: XCTestCase {
         try await waitFor(seconds: 60) { !waiting.isRunning }
         XCTAssertEqual(waiting.terminationStatus, 3)
         let said = output()
-        XCTAssertTrue(said.contains("outcome unknown") && said.contains("does not deliver it twice, unless Flight Deck restarts"), said)
+        XCTAssertTrue(said.contains("outcome unknown") && said.contains("does not deliver it twice, also after Flight Deck restarts"), said)
     }
     func testTheCommandExitsThreeWhenFlightDeckGoesAway() async throws {
         let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
