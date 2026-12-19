@@ -4773,6 +4773,9 @@ agent's tab, `flightdeck peer ask` asks a question, and `flightdeck peer send` a
   same way, free the slot, and stop the lease's clocks.
 - `BlockedAgentWaker` looks once a minute at each stopped agent that holds a task, in every swarm not stopped.
   It reads `br list --all` once a project and `br show` once an agent, and nothing when no agent has stopped.
+- In a project with branch lanes, closed is not enough: a task that an agent on another branch closed counts as
+  still open for a lane agent until its code is in that agent's checkout (`LaneVisibility.absent`), or git cannot say.
+  A project with no lane asks git nothing.
 - A dependency that was closed all along is no news: only one seen open first wakes the agent. A task named in a
   `WAITING:` line counts even if it is closed at the first look, since it may have landed while the agent wrote.
 - "Look again" comes after 15 and 30 minutes, then 1, 2 and 4 hours. It starts afresh when something lands. It never
@@ -4786,7 +4789,10 @@ agent's tab, `flightdeck peer ask` asks a question, and `flightdeck peer send` a
 Quitting never pauses or stops a swarm. Each comes back in the state it was saved in, and its agents work on in
 their tabs meanwhile. A running swarm starts no *new* work until its cut-off claims are settled and the reconciler's
 first pass has said which intake owns what (`SwarmController.Dependencies.mayStart`,
-`SwarmService.releaseRestored`); it is not shown, or logged, as paused for that.
+`SwarmService.releaseRestored`); it is not shown, or logged, as paused for that. A swarm that paused itself on purpose,
+over its lane or its landing, comes back paused with its banner; only the banner of the older restart pause
+(`SwarmStore.restartBanner`) turns back into running. A restored lane swarm makes its worktree once that first pass
+is done, and reads what is in it on the pass after.
 
 ### Launches that fail (`SwarmController`, `FlywheelProcessRunner`)
 
