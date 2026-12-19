@@ -53,8 +53,8 @@ enum SecretRedaction {
         // A test's name often ends in "Token", and "Unexpected token: }" is no secret: after a colon, a short word
         // with no digit stays.
         (try! NSRegularExpression(pattern: "(?i)(token[\"']?\\s*+(?:=|:(?!\\s*+[^\\s0-9]{1,15}(?!\\S)))\\s*+)(?!\\[redacted\\])(?:\"(?:[^\"\\\\\\n]++|\\\\.)*+(?:\"|(?=\\n)|\\z)|'[^'\\n]*+(?:'|(?=\\n)|\\z)|\\S+)"), "$1[redacted]"),
-        // More services whose keys have a prefix of their own: xAI, Shopify, Groq, Linear, Supabase, Docker, age.
-        (try! NSRegularExpression(pattern: #"(?=xai-|shp|gsk_|lin_|sbp_|dckr_|AGE-)"# + edge + #"(?:xai-[A-Za-z0-9]{20,}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|lin_(?:api|oauth)_[A-Za-z0-9]{16,}|sbp_[A-Za-z0-9]{16,}|dckr_(?:pat|oat)_[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-[A-Za-z0-9]{16,})"#), "[redacted]"),
+        // More services whose keys have a prefix of their own: xAI, Shopify, Groq, Linear, Supabase, Docker, age, and DigitalOcean keys that are not hex.
+        (try! NSRegularExpression(pattern: #"(?=xai-|shp|gsk_|lin_|sbp_|dckr_|AGE-|do[opr]_)"# + edge + #"(?:do[opr]_v1_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|lin_(?:api|oauth)_[A-Za-z0-9]{16,}|sbp_[A-Za-z0-9]{16,}|dckr_(?:pat|oat)_[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-[A-Za-z0-9]{16,})"#), "[redacted]"),
     ]
 
     static func redact(_ text: String) -> String {

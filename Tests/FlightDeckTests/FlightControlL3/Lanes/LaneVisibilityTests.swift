@@ -215,7 +215,9 @@ final class LaneVisibilityTests: XCTestCase {
         runner.fail { _ in true }
         waits = await hidden(in: rig.main)
         XCTAssertEqual(waits, unsure)
-        // It is asked again, since nothing was learnt.
+        // It is asked again, since nothing was learnt. A read that the failing git left under way must be over first, or
+        // a loaded Mac hands its answer to the next look.
+        await visibility.settle()
         runner.work()
         waits = await hidden(in: rig.main)
         XCTAssertEqual(waits, ["a1": HiddenCode(prerequisite: "p1")])
