@@ -380,7 +380,7 @@ As for §2. Where the plan and these differ, these are what was built.
 16. **A test run says something only about the files it ran on.** If tracked files changed meanwhile, or a tab was
     at work in the landing folder, it is run again, once, and the second time the landing halts and says who was
     there. A run that an app swap left unwatched is run again with no limit.
-17. **A landing that stops says why, and says what to do.** Four stops end by themselves (settings approved
+17. **A landing that stops says why, and says what to do.** Four causes end by themselves (settings approved
     again, swarm running again, branch back, files put right). The others wait for Retry.
 
 #### The landing

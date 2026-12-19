@@ -5334,8 +5334,9 @@ first needs judgment, so most landings open none, and closes when the last branc
     Flight Deck does not remove it. With files beside it, at once; alone, once it is 30 seconds old (an agent's own
     git holds it for a moment).
   - **If git cannot say** which files it left, because a filter that must run fails or git answers with an error,
-    the landing stops, once, with git's own words (the answer to Retry says the same). If git does not answer in
-    time, the landing waits and looks again.
+    the landing stops with git's own words, and the person is told once (the answer to Retry says the same). Each
+    pass looks again, every 20 s, so the stop ends by itself once git answers. If git does not answer in time, the
+    landing waits and looks again.
   - **What no command can see:** a rename by case, or a link, that git left half done on a volume that ignores case.
     git itself sees main's file there. A file inside an untracked nested repository is not named either; it cannot
     get into main that way, because `land` then says it is in the way.
@@ -5364,7 +5365,7 @@ means". A halt names its reason, and the person is told once.
 
 **What each stop means for the user.** The card and `flightdeck landing status` give the reason. A landing that
 *waits for you* is not stopped: it goes on by itself once the cause is gone. One that *stopped* needs Retry, except
-the four that end by themselves (marked).
+the five that end by themselves (marked).
 
 | The card says | What it means | What to do |
 |---|---|---|
@@ -5376,9 +5377,9 @@ the four that end by themselves (marked).
 | Landing waits for you: <task> closed with work that is not on <branch> | A commit that closed a task is on another branch only | Bring the work onto the branch, or press Retry if nothing is missing |
 | Landing waits for you, or stopped: the branch <branch> is gone (ends by itself once it is back) | Nothing of it lands until it is there again | Put the branch back |
 | Landing stopped: the setup and test commands changed and wait for your approval, or separate branches are no longer set up (ends by itself) | The settings are no longer approved as they are | Approve them in Settings. It goes on by itself |
-| Landing stopped: its agents were stopped (ends by itself, once the swarm runs again) | A person stopped the swarm | Start the swarm, or press Retry to land what it finished |
+| Landing stopped: its agents were stopped (ends by itself, once the swarm runs again). Before the landing began it reads "Landing waits for you: its agents were stopped. Retry lands what they finished" | A person stopped the swarm | Start the swarm, or press Retry to land what it finished |
 | Landing stopped: git stopped halfway in the main checkout (ends by itself) | The files are not yet as main has them, or `.git/index.lock` is there | Do what the card says for each file. Remove the lock yourself when no git runs there |
-| Landing stopped: git stopped halfway, and it cannot say which files it left. Git says: … | A filter that must run failed, or git answered with an error | Fix what git says, then Retry |
+| Landing stopped: git stopped halfway, and it cannot say which files it left. Git says: … (ends by itself once git answers) | A filter that must run failed, or git answered with an error | Fix what git says. It goes on by itself; Retry only repeats the reason |
 | Landing stopped: the branch still fails its tests after 5 fixes | Fixes did not turn the tests green | Look at the log (`flightdeck landing log`), fix by hand, Retry |
 | Landing stopped: main and the branch conflicted 3 times | Main keeps moving into the same files | Retry once main has settled |
 | Landing stopped: main changed the same files 3 times, or moved on 3 times after the tests | As above, for a main that never rests | Retry |
