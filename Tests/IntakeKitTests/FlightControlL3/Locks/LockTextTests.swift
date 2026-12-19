@@ -119,6 +119,13 @@ final class LockTextTests: XCTestCase {
         """)
     }
 
+    /// What git left of a landing is named, and no way around it.
+    func testACommitOfWhatALandingLeftIsRefusedInPlainWords() {
+        XCTAssertEqual(LockText.halfLanding(["a.txt"]), "Flight Deck refused this commit: a.txt comes from a landing that stopped halfway in the main checkout, and nobody has tested it there.\nCommit only your own files: git commit -m '…' -- <your files>")
+        let many = LockText.halfLanding((0..<12).map { "f\($0).txt" })
+        XCTAssertTrue(many.contains("come from a landing") && many.contains("+2 more"), many)
+    }
+
     func testRefusedCommitListsAtMostTenThenTheRest() {
         let held = (0..<12).map { entry("f\($0).swift") }
         let lines = LockText.refusedCommit(held).components(separatedBy: "\n")

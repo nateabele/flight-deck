@@ -110,13 +110,21 @@ final class LandingTextTests: XCTestCase {
 
     /// The command brings back the named file and no other, whatever its name is.
     func testTheCommandNamesOnlyItsFiles() {
-        func command(_ file: String) -> String { String(LandingText.halfway(.init(mains: [file]), branch: "fc/x").components(separatedBy: "restore -- ")[1]) }
+        func command(_ file: String) -> String { String(LandingText.halfway(.init(mains: [file]), branch: "fc/x").components(separatedBy: "--worktree -- ")[1]) }
         XCTAssertEqual(command("a/B-1.swift"), "a/B-1.swift")
         XCTAssertEqual(command("it's $HOME"), "'it'\\''s $HOME'")
         XCTAssertEqual(command("a*.txt"), "':(literal)a*.txt'")
         XCTAssertEqual(command("a[1].txt"), "':(literal)a[1].txt'")
         XCTAssertEqual(command(":x"), "':(literal):x'")
         XCTAssertEqual(command("a\nrm"), "':(literal)a?rm'", "one line, and it finds nothing")
+    }
+
+    /// A lock that a dead git left makes the command fail. The card names it, and does not offer to remove it.
+    func testALeftLockIsNamedBeforeTheCommand() {
+        let text = LandingText.halfway(.init(mains: ["a.txt"], lock: "/p/repo/.git/index.lock"), branch: "fc/x")
+        XCTAssertTrue(text.contains("git left .git/index.lock behind"), text)
+        XCTAssertFalse(text.contains("/p/repo"), text)
+        XCTAssertTrue(text.hasSuffix("git restore --source=HEAD --staged --worktree -- a.txt"), text)
     }
 
     func testTerminalCodesAreTakenOut() {
