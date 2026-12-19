@@ -44,9 +44,7 @@ struct LiveLandings {
                 alert: { [weak store] id, project, title, body in
                     store?.notifier?.notify(sessionID: id, title: title, subtitle: URL(fileURLWithPath: project).lastPathComponent, body: body)
                 },
-                environment: { [weak store] in
-                    GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: store?.controlSocket?.path ?? "", shims: nil)
-                },
+                environment: { GateRunner.environment(base: await LandingGit.loginEnvironment(), shims: nil) },
                 mayManage: { [weak store] in Self.mayManage($0, $1, in: store, level: ControlScope.flightControlLevel()) },
                 path: { [weak store] in store?.projectPath($0) },
                 home: { [weak store] id in store.flatMap { store in store.projectID(ofSession: id).flatMap(store.projectPath) } },

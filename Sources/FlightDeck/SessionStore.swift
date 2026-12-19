@@ -3306,9 +3306,7 @@ final class SessionStore: ObservableObject {
         worktrees: LaneWorktree(), git: landingGit,
         settings: { [weak self] project in self?.laneReadiness(project) ?? .notSetUp },
         setup: .live(gates: GateRunner(root: resolvedSwarmsRoot.appendingPathComponent("lane-setup", isDirectory: true), limit: 3_600),
-                     environment: { [weak self] in
-                         GateRunner.environment(base: await LandingGit.loginEnvironment(), socket: self?.controlSocket?.path ?? "", shims: nil)
-                     }),
+                     environment: { GateRunner.environment(base: await LandingGit.loginEnvironment(), shims: nil) }),
         laneStarted: { [weak self] in self?.laneVisibility.laneStarted(project: $0) },
         isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true },
         hasOwnWorktrees: { [weak self] in self?.ownWorktrees.holdsBack($0, self?.preferences?.projectSettings($0)) == true },
