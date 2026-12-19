@@ -261,7 +261,10 @@ extension ProjectLandings {
         case nil, .gone?: return
         case .noMain(let why)?:
             let open = Set(progress.open.keys)
-            guard isDue("", open) else { return }
+            // A landing that stopped is not replaced by one that stops again at once: it already told the person, it
+            // may have stopped for another reason, and one that stopped for the settings goes on by itself when they
+            // are ready (`goOn`). Only a lane with no landing begins one here, to say why it cannot.
+            guard halted == nil, isDue("", open) else { return }
             var isReady = false
             if case .ready = readiness(of: record.laneRef?.branch ?? "") { isReady = true }
             begin(record, open, after: halted).map { fail($0, why, until: isReady ? nil : .settings) }

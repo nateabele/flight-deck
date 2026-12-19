@@ -155,4 +155,65 @@ final class LandingApprovedMainTests: XCTestCase {
         XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "a1", "main's commit came in")
         XCTAssertNil(r.read("tagged.swift", in: swarm.checkout), "not the tag's")
     }
+
+    // MARK: One cause is told once
+
+    /// A landing in its tests, with the tip taken, while a gate that waits for `go` runs.
+    private func testing() async throws -> (b: ReleasedIntakeRef, project: ProjectLandings) {
+        try r.gate("while [ ! -e '\(r.root)/go' ]; do sleep 0.05; done")
+        let (_, b) = try await r.two(b: ["b1"])
+        try await r.finish("b1", in: b)
+        try await r.passes(until: "the tests run") { try r.stage(b) == "testing" && !r.ran.isEmpty }
+        return (b, try XCTUnwrap(r.landing.projects.values.first))
+    }
+
+    private func stoppedForTheSettings(_ gone: LaneReadiness) async throws {
+        let (b, project) = try await testing()
+        let id = try XCTUnwrap(project.book.runs.first?.id)
+        // The settings go while the tests run: the run is judged when they end, and stops there.
+        r.lane.readiness = gone
+        try r.write("", to: "go", in: r.root)
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
+        let told = r.alerts.count, reason = project.book.runs.first?.reason
+        XCTAssertEqual(told, 1, "\(r.alerts)")
+        for _ in 0..<6 { await r.pass() }
+        XCTAssertEqual(project.book.runs.map(\.id), [id], "the landing that stopped is not replaced by one that stops again")
+        XCTAssertEqual(r.alerts.count, told, "one cause is told once: \(r.alerts)")
+        XCTAssertEqual(project.book.runs.first?.reason, reason)
+        // Approved again: it was halted for that alone, so it goes on.
+        r.lane.readiness = .ready(r.settings)
+        try await r.landed(b, "b1.swift")
+    }
+
+    func testALandingThatStoppedForSettingsThatWaitForApprovalIsToldOnce() async throws {
+        try await stoppedForTheSettings(.needsApproval(other))
+    }
+
+    func testALandingThatStoppedForSettingsThatAreGoneIsToldOnce() async throws {
+        try await stoppedForTheSettings(.notSetUp)
+    }
+
+    /// Halted for another reason, it keeps that reason, and the approval going and coming back does not restart it.
+    func testALandingThatStoppedForAnotherReasonKeepsItWhenTheSettingsGoAndComeBack() async throws {
+        let (b, project) = try await testing()
+        let reason = "the branch still fails its tests after 5 fixes"
+        let id = try XCTUnwrap(project.book.runs.first?.id)
+        r.lane.readiness = .needsApproval(other)
+        try r.write("", to: "go", in: r.root)
+        try await r.passes(until: "it stops") { try r.stage(b) == "halted" }
+        // Say that it had stopped for its own reason, as `fail` records it.
+        let i = try XCTUnwrap(project.book.runs.firstIndex { $0.id == id })
+        project.book.runs[i].reason = reason
+        project.book[notes: id].goesOnWith = nil
+        let told = r.alerts.count
+        for _ in 0..<4 { await r.pass() }
+        XCTAssertEqual(project.book.runs.map(\.id), [id])
+        XCTAssertEqual(project.book.runs.first?.reason, reason)
+        r.lane.readiness = .ready(r.settings)
+        for _ in 0..<6 { await r.pass() }
+        XCTAssertEqual(project.book.runs.map(\.id), [id], "no restart by itself")
+        XCTAssertEqual(project.book.runs.first?.stage, .halted)
+        XCTAssertEqual(project.book.runs.first?.reason, reason)
+        XCTAssertEqual(r.alerts.count, told)
+    }
 }
