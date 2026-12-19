@@ -5,7 +5,9 @@ import Foundation
 enum PeerDeadline {
     /// The app keeps working after the CLI quits, so this must outlast its inner timeouts:
     /// helper ready 10 s, then status 8 s, pending 8 s and send 8 s (PeerHelperProcess), which
-    /// is 34 s, plus margin for a loaded machine. Giving up earlier reports "unknown" for a
+    /// is 34 s, and the first helper start also waits for the sweep of old helpers, up to 5 s
+    /// (`PeerOrphans.sweep`: 3 s, then SIGKILL, then a little more): 39 s, plus margin for a
+    /// loaded machine. Giving up earlier reports "unknown" for a
     /// message whose outcome the app would have known.
     static let appWorkSeconds = 45
 

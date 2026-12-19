@@ -23,6 +23,11 @@ final class PeerHelperProcess {
     private var reader: PeerPipeReader?
     private var source: DispatchSourceRead?
     private var stopping = false
+    /// What the helper said before it exited without being asked to.
+    private var failure: String?
+    /// Test seams: run before each read of the helper's output, and counts a read of a closed descriptor.
+    nonisolated(unsafe) static var beforeRead: (() -> Void)?
+    nonisolated(unsafe) static var strayReads = 0
     private(set) var address: String?
     var onEvent: (([String: Any]) -> Void)?
     var onExit: (() -> Void)?
@@ -54,18 +59,24 @@ final class PeerHelperProcess {
             let fd = output.fileHandleForReading.fileDescriptor
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .userInitiated))
             source.setEventHandler { [weak source] in
+                Self.beforeRead?()
+                if fcntl(fd, F_GETFD) == -1 { Self.strayReads += 1; source?.cancel(); return }
                 var bytes = [UInt8](repeating: 0, count: 65536)
                 let count = Darwin.read(fd, &bytes, bytes.count)
                 if count < 0, errno == EINTR || errno == EAGAIN { return }
                 reader.accept(Data(bytes.prefix(max(0, count))))
                 if count <= 0 { source?.cancel() }
             }
+            // The pipe closes its descriptor when it goes, so it goes only when the source is done: a
+            // read that is running while the helper's object is released must not meet a closed number.
+            let pipe = output
+            source.setCancelHandler { _ = pipe }
             self.source = source
             source.resume()
             process.terminationHandler = { [weak self] process in
                 Task { @MainActor in
                     guard let self else { return }
-                    self.failed(PeerFailure.invalid("peer helper exited (\(process.terminationStatus))"))
+                    self.failed(PeerFailure.invalid("peer helper exited (\(process.terminationStatus))" + (self.failure.map { ": \($0)" } ?? "")))
                     if !self.stopping { self.onExit?() }
                 }
             }
@@ -95,8 +106,11 @@ final class PeerHelperProcess {
             readyContinuation?.resume(); readyContinuation = nil
         } else if let id = object["id"] as? Int, let call = pending.removeValue(forKey: id) {
             if let why = object["unknown"] as? String { call.continuation.resume(throwing: PeerFailure.unknown(why, takesIDsOnce: object["once"] as? Bool ?? false)) }
-            else if let error = object["error"] as? String { call.continuation.resume(throwing: PeerFailure.invalid(error)) }
+            else if let error = object["error"] as? String {
+                call.continuation.resume(throwing: object["denied"] as? Bool == true ? PeerFailure.denied(error) : PeerFailure.invalid(error))
+            }
             else { call.continuation.resume(returning: object["result"] ?? [:]) }
+        } else if object["type"] as? String == "failed" { failure = object["message"] as? String
         } else { onEvent?(object) }
     }
     private func failed(_ error: Error) {

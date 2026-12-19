@@ -43,6 +43,7 @@ do {
                     case .failure(let error):
                         var reply: [String: Any] = ["id": id, "error": String(describing: error)]
                         if case PeerFailure.unknown(let why, let once) = error { reply["unknown"] = why; reply["once"] = once }
+                        if case PeerFailure.denied = error { reply["denied"] = true }
                         output(reply)
                     }
                 }
@@ -65,5 +66,7 @@ do {
     if parent == 1 || getppid() != parent { input.cancel(); endpoint.stop { exit(0) } }
     withExtendedLifetime((endpoint, input, signals, app)) { dispatchMain() }
 } catch {
+    // The app logs this: its own view of the exit is only a status.
+    output(["type": "failed", "message": "\(error)"])
     FileHandle.standardError.write(Data("flightdeck-peer: \(error)\n".utf8)); exit(1)
 }

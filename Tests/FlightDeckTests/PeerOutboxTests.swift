@@ -120,6 +120,26 @@ final class PeerOutboxTests: XCTestCase {
         assertFailed(await post(outbox, to: "uds:" + root.path + "/none.sock"), "unsafe peer socket")
     }
 
+    func testARefusalByAPersonIsDenied() async throws {
+        let denied = try receiver { fd in Self.say(["type": PeerSocket.refused, "code": "denied"], on: fd) }
+        guard case .failure(.denied(let why)) = await post(outbox(), to: denied) else { return XCTFail("a person said no") }
+        XCTAssertTrue(why.contains("denied"), why)
+    }
+    /// The descriptor closes after its sources have finished cancelling, or its number can be in use
+    /// again while one of them still reads or writes.
+    func testADescriptorIsClosedOnlyAfterItsSourcesAreDone() async throws {
+        let silent = try receiver { receiver, _ in receiver.waitUntilStopped() }
+        let outbox = outbox(limit: 0.5, helper: false)
+        var closed: [(fd: Int32, open: Int)] = []
+        outbox.closing = { closed.append(($0, $1)) }
+        let big = String(repeating: "x", count: 900_000)
+        let result: Result<Bool, PeerFailure> = await withCheckedContinuation { done in
+            outbox.post(to: silent, frames: [["msg_id": "m1", "type": "user", "text": big]]) { done.resume(returning: $0) }
+        }
+        assertFailed(result, "timed out")
+        while closed.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(closed.map(\.open), [0], "it was closed while a source was still cancelling")
+    }
     /// An answer is one short line. More than that is no answer.
     func testAnAnswerWithoutEndIsCut() async throws {
         let flood = try receiver { fd in

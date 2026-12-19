@@ -1,9 +1,10 @@
 import Darwin
 import Foundation
 
-/// Helpers that outlived their app. Those of builds before 2026-12-16 did: the app's tabs inherited
-/// their pipes, so a quit or a crash did not end them. Each still answers at its old address, for an
-/// app that is gone, and writes the journal of a tab that now has another helper.
+/// Helpers that outlived their app. Those from before the fix that gave their pipes close-on-exec
+/// did: the app's tabs inherited the pipes, so a quit or a crash did not end them. Each still answers
+/// at its old address, for an app that is gone, and writes the journal of a tab that now has another
+/// helper.
 enum PeerOrphans {
     static let defaultSocketDirectory = "/tmp/cc-socks"
 

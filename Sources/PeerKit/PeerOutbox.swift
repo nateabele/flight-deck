@@ -30,6 +30,8 @@ final class PeerOutbox {
         var fd: Int32 = -1
         var bytes = Data(), written = 0
         var confirms = false, told = false
+        /// Sources that have not finished cancelling.
+        var openSources = 0
         var reading: DispatchSourceRead?, writing: DispatchSourceWrite?, timer: DispatchWorkItem?
         var answer = PeerFrameDecoder(), answered = 0
         /// Leaves once for each source that has finished. The descriptor must not be closed before
@@ -39,9 +41,9 @@ final class PeerOutbox {
             self.address = address; self.frames = frames; self.completion = completion
         }
         func watch(_ source: DispatchSourceProtocol, _ handler: @escaping () -> Void) {
-            sources.enter()
+            sources.enter(); openSources += 1
             source.setEventHandler(handler: handler)
-            source.setCancelHandler { [sources] in sources.leave() }
+            source.setCancelHandler { [self] in openSources -= 1; sources.leave() }
             source.resume()
         }
         func tell(_ result: Result<Bool, PeerFailure>) {
@@ -55,6 +57,8 @@ final class PeerOutbox {
     /// For each receiver, first the delivery under way and then those that wait for it.
     private var queues: [String: [Delivery]] = [:]
     private var whenEmpty: (() -> Void)?
+    /// Test seam: called just before a descriptor is closed, with the sources that were still cancelling.
+    var closing: ((Int32, Int) -> Void)?
 
     init(configs: [String], limit: TimeInterval = PeerOutbox.limit, confirms: @escaping (Int32) -> Bool = PeerSocket.isHelper) {
         self.configs = configs; self.limit = limit; self.confirms = confirms
@@ -146,7 +150,8 @@ final class PeerOutbox {
                     return end(delivery, all ? .success(true) : .failure(.invalid("not delivered: the receiver could not use the message")))
                 case PeerSocket.refused:
                     let refusal = (frame["code"] as? String).flatMap(PeerRefusal.init(rawValue:))
-                    return end(delivery, .failure(.invalid("not delivered: \(refusal?.sentence ?? "the receiver refused it")")))
+                    let why = "not delivered: \(refusal?.sentence ?? "the receiver refused it")"
+                    return end(delivery, .failure(refusal == .denied ? .denied(why) : .invalid(why)))
                 default: break
                 }
             }
@@ -172,7 +177,7 @@ final class PeerOutbox {
         delivery.fd = -1
         delivery.reading?.cancel(); delivery.reading = nil
         delivery.writing?.cancel(); delivery.writing = nil
-        if fd >= 0 { delivery.sources.notify(queue: .main) { close(fd) } }
+        if fd >= 0 { delivery.sources.notify(queue: .main) { [weak self] in self?.closing?(fd, delivery.openSources); close(fd) } }
         delivery.tell(result)
         next(after: delivery)
     }

@@ -5775,7 +5775,7 @@ A to E are the five projects that had Flight Control on. Left:
 - **For whoever pushes: the leak hook refuses this branch on a false positive.** It reads a social network's name
   in the name of the test in `HookShapeTests` about a hooks folder linked into the tree. The name is in history
   (from `ef31b4aa7`), so renaming the test is not enough: the pre-push scrub must rewrite it.
-- **A peer message could be lost while the sender was told "sent". Fixed 2026-12-15** (docs/PEER-MESSAGING.md,
+- **A peer message could be lost while the sender was told "sent". Fixed on `fix/peer-send-loss`, not on master yet** (docs/PEER-MESSAGING.md,
   "Delivery and permissions"). The sender closed as soon as it had written, and a receiver that was busy then could not
   read the sender's pid (`LOCAL_PEERPID` fails with `ENOTCONN`), so it dropped the message. Now the receiver confirms.
   Left:
@@ -5784,7 +5784,7 @@ A to E are the five projects that had Flight Control on. Left:
     `PeerEndpoint.handle` ignores that status: it knows only held, denied, expired and delivered.
   - The ids that make a repeated send safe are kept on disk (`sends.json`), so they hold over a restart. A send that
     the app was cut off from has none, and a repeat of it can arrive twice: the CLI's text says so.
-  - A helper of a build before 2026-12-16 can outlive its app. The next start of the app stops those that are certainly
+  - A helper from before this change can outlive its app. The next start of the app stops those that are certainly
     its own and logs the rest (`PeerOrphans`). Until then one can confirm a message that nobody hands on.
 - **An edit made by a shell command takes no lock** (`sed`, a generator). Only the guard sees it, at the commit.
 - **OpenCode has no edit hook, and the guard does not see its commits either.** The plan counted on the guard. But

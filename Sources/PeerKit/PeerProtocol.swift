@@ -7,9 +7,11 @@ enum PeerFailure: Error, CustomStringConvertible {
     /// same id then arrives once. Claude's inbox forgets an id within two minutes (2.1.348 dropped a
     /// repeat after 4 s and took one after 114 s).
     case unknown(String, takesIDsOnce: Bool = false)
+    /// The receiver has the message and a person turned it down: certain, and the end of that message.
+    case denied(String)
     var description: String {
         switch self {
-        case .invalid(let text): return text
+        case .invalid(let text), .denied(let text): return text
         case .unknown(let why, _): return "outcome unknown: \(why)"
         }
     }

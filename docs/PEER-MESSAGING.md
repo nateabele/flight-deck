@@ -90,7 +90,9 @@ helper takes an id once, and its own journal remembers it across its restarts.
 The promise does not hold, and the text then says that the message can arrive twice, when:
 - the target is a Claude tab: its inbox forgets an id (2.1.348 dropped a repeat after 4 s and took
   one after 114 s);
-- the app could not write `sends.json`;
+- the app could not write `sends.json`, or could not take `sends.lock` within a few tries because
+  another process holds it (the app never waits for it: it logs one line and goes on without the
+  journal, and uses it again when the lock is free);
 - the app went away while the command waited ("Flight Deck closed the connection"): the ids are
   written when the send ends unknown, so one that was cut off has none;
 - more than 2 minutes have passed;
@@ -104,13 +106,13 @@ A helper ends when its app ends, by a quit, a crash or an install. It watches th
 the app stops it on a quit, and no tab inherits its pipes. One helper at a time has a tab's journal
 (`lock` beside it).
 
-In builds before 2026-12-16 the tabs inherited the pipes, so a helper could live on for as long as a
-tab did, confirm messages that nobody handed on, and write the journal that a new helper used. At
-its start the app stops such a helper when it is certainly its own (`PeerOrphans`): this user's, its
+In helpers from before this change the tabs inherited the pipes, so a helper could live on for as
+long as a tab did, confirm messages that nobody handed on, and write the journal that a new helper
+used. At its start the app stops such a helper when it is certainly its own (`PeerOrphans`): this user's, its
 parent gone, its tab in this app's state folder and its socket in this app's socket folder. It
 leaves every other one alone and logs why.
 
-A helper from before 2026-12-15 confirms nothing, so a send to one arrives but ends as "outcome
+A helper from before this change confirms nothing, so a send to one arrives but ends as "outcome
 unknown". One that sends still closes at once; if the receiver is too late to identify it, the
 message is lost. Claude's `SendMessage` keeps its connection open until the receiver closes
 (observed for a receipt), but gives up after some seconds. Every connection that is dropped gives

@@ -224,8 +224,10 @@ final class PeerEndpoint {
         reply(from, PeerJSON.control("peer_idle_notice", ["from": address, "from_mode": mode,
             "orig_msg_id": id, "state": state, "finished_at": finishedAt]))
     }
+    /// Test seam: how long a message waits for a person.
+    var heldExpiry: TimeInterval = 300
     private func scheduleHeldExpiry(_ id: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + heldExpiry) { [weak self] in
             guard let self, let frame = self.held.removeValue(forKey: id) else { return }
             self.seen.remove(id)
             self.log("expired", ["frame": frame]); self.receipt(frame, "expired")
@@ -282,7 +284,10 @@ final class PeerEndpoint {
                 completion(.success(result))
             case .failure(let error):
                 // After "unknown" it can still arrive, and its receipts must still find it.
-                if case .invalid = error { for id in new { self?.outgoing[id] = nil; self?.subscriptions[id] = nil } }
+                switch error {
+                case .invalid, .denied: for id in new { self?.outgoing[id] = nil; self?.subscriptions[id] = nil }
+                case .unknown: break
+                }
                 completion(.failure(error))
             }
         }

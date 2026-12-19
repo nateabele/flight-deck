@@ -206,21 +206,49 @@ final class PeerSendConfirmationTests: XCTestCase {
         addTeardownBlock { @MainActor in endpoint.stop {} }
         return (endpoint, { box.events })
     }
+    /// This endpoint is no helper, so the sender closes at once, and a busy machine can make the
+    /// endpoint miss who sent (the limit that `PeerOutbox` describes). Send the same message again
+    /// until `arrived` holds; the id makes a second copy harmless.
+    private func sendUntil(_ from: Helper, to here: PeerEndpoint, id: String = UUID().uuidString.lowercased(),
+                           _ arrived: () -> Bool) async throws {
+        for _ in 0..<10 where !arrived() {
+            _ = try await from.process.call("send", ["to": here.address, "message": "hello", "msg_id": id])
+            for _ in 0..<50 where !arrived() { try await Task.sleep(for: .milliseconds(20)) }
+        }
+    }
     /// The record is written, so a restarted helper would hand it on. This one does too.
     func testAMessageIsHandedOnWhenOnlyTheFlushFails() async throws {
         let (here, events) = try endpoint()
         here.flush = { _ in throw PeerFailure.invalid("no flush") }
         let a = try await helper("a")
-        _ = try await a.process.call("send", ["to": here.address, "message": "hello"])
+        try await sendUntil(a, to: here) { events().contains { $0["type"] as? String == "message" } }
         try await waitFor("it is in the journal and nobody saw it") { events().contains { $0["type"] as? String == "message" } }
         XCTAssertTrue(events().contains { ($0["message"] as? String)?.contains("no flush") == true }, "and the failure is logged")
+    }
+    /// Nobody answered in time, so the message is gone. Sent again, it is a new request that waits for
+    /// a person again: it is not confirmed as if the first one were still there.
+    func testAMessageThatExpiredIsHeldAgainWhenItIsSentAgain() async throws {
+        let (here, events) = try endpoint()
+        here.heldExpiry = 0.2
+        let a = try await helper("a", mode: "bypass")
+        let id = UUID().uuidString.lowercased()
+        func count(_ type: String) -> Int { events().filter { $0["type"] as? String == type }.count }
+        func sendUntilHeld(_ times: Int) async throws {
+            try await sendUntil(a, to: here, id: id) { count("held") >= times }
+            XCTAssertEqual(count("held"), times)
+        }
+        try await sendUntilHeld(1)
+        try await waitFor("it expired") { count("expired") == 1 }
+        here.heldExpiry = 300
+        try await sendUntilHeld(2)
+        XCTAssertEqual(count("message"), 0, "nobody approved it")
     }
     func testAnApprovedMessageThatCannotBeWrittenStaysHeld() async throws {
         let (here, events) = try endpoint()
         let a = try await helper("a", mode: "bypass")
-        _ = try await a.process.call("send", ["to": here.address, "message": "hello"])
         func held() -> [[String: Any]] { events().filter { $0["type"] as? String == "held" } }
-        try await waitFor("it is held") { held().count == 1 }
+        try await sendUntil(a, to: here) { held().count >= 1 }
+        try await waitFor("it is held: \(events().map { ($0["type"] as? String ?? "?") + ":" + ($0["message"] as? String ?? "") })") { held().count == 1 }
         let id = try XCTUnwrap(held()[0]["message_id"] as? String)
         func approve() -> Result<Any, Error> {
             var result: Result<Any, Error> = .failure(PeerFailure.invalid("no answer"))

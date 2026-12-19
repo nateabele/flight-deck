@@ -82,7 +82,7 @@ final class PeerHelperLifetimeTests: XCTestCase {
     }
 
     /// The app is killed. A tab process that it started lives on and holds the helper's pipe, as the
-    /// tabs of every build before 2026-12-16 do, so the pipe never closes.
+    /// tabs of helpers from before this change do, so the pipe never closes.
     func testAHelperEndsWhenItsAppIsKilledWhileATabLivesOn() async throws {
         let app = Process()
         app.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -106,6 +106,52 @@ final class PeerHelperLifetimeTests: XCTestCase {
         XCTAssertEqual(sockets, [], "nobody can send to it any more")
     }
 
+    /// Reading the output after the descriptor was closed would take bytes of whatever has its number.
+    /// The read is held at its start while the helper ends and its object goes; only then may it go on.
+    func testTheOutputIsNeverReadAfterItIsClosed() async throws {
+        PeerHelperProcess.strayReads = 0
+        final class Gate: @unchecked Sendable { var entered = false }
+        let gate = Gate(), released = DispatchSemaphore(value: 0)
+        var helper: PeerHelperProcess? = PeerHelperProcess(executable: executable, arguments: arguments(state: "r"), directory: root.path)
+        try await helper?.start()
+        nonisolated(unsafe) var first = true
+        PeerHelperProcess.beforeRead = {
+            guard first else { return }
+            first = false
+            gate.entered = true
+            _ = released.wait(timeout: .now() + 10)
+        }
+        defer { PeerHelperProcess.beforeRead = nil; released.signal() }
+        Task { [weak helper] in _ = try? await helper?.call("status") }
+        try await waitFor("the helper's answer is being read") { gate.entered }
+        helper?.stop()
+        helper = nil
+        try await Task.sleep(for: .milliseconds(500))
+        released.signal()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(PeerHelperProcess.strayReads, 0, "the descriptor was closed under the reader")
+    }
+
+    /// The same with a 3 ms gap before every read and 200 helpers that end, as a review measured it
+    /// (5 stray reads in 200 before the descriptor was closed by the source's own cancel handler).
+    func testManyHelpersEndWithoutAStrayRead() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["PEER_LOSS_LONG"] == "1" || env["TEST_RUNNER_PEER_LOSS_LONG"] == "1" else { throw XCTSkip("set PEER_LOSS_LONG=1") }
+        PeerHelperProcess.strayReads = 0
+        PeerHelperProcess.beforeRead = { usleep(3_000) }
+        defer { PeerHelperProcess.beforeRead = nil }
+        for index in 0..<200 {
+            var helper: PeerHelperProcess? = PeerHelperProcess(executable: executable, arguments: arguments(state: "m\(index % 4)"), directory: root.path)
+            try await helper?.start()
+            helper?.stop()
+            helper = nil
+            // The next one waits for this one's journal lock, which goes when the process does.
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(PeerHelperProcess.strayReads, 0, "of 200")
+    }
+
     // MARK: - One journal, one helper
 
     func testASecondHelperForATabDoesNotStart() async throws {
@@ -114,7 +160,7 @@ final class PeerHelperLifetimeTests: XCTestCase {
         do {
             try await second.start()
             XCTFail("two helpers write one journal")
-        } catch {}
+        } catch { XCTAssertTrue("\(error)".contains("another helper already serves this tab"), "the app logs this: \(error)") }
         XCTAssertTrue(first.process.isRunning)
         let third = helper(state: "b")
         try await third.start()
