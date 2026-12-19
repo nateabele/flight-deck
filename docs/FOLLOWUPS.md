@@ -5894,8 +5894,10 @@ A second intake works on its own branch, and its waves land on main through the 
 - **Not tried with a real agent or in a real project, and no landing has run against the real `br`.** Every git
   test uses real git in a temporary repository. The first real run should look at these: which wave counts as closed, whether the test
   command finds its tools, what the Integrator is told, and the Trash (no test calls the real `trashItem`).
-- **Owed on the UI-test Mac, which was offline:** the full app suite, and every UI test. The repairs to `SwarmUITests`
-  (a covered menu or Launch button now fails and names the window) have been compiled, not run.
+- **Owed on the UI-test Mac, which was offline again:** the full app suite and the UI suite on the merged branch.
+  `SwarmUITests` passed there after its repairs (above), but master has moved since, and its new Tower, Guide, Bug
+  Report and Stage classes were not run with this branch, since they open windows. The landing service's classes
+  were run only as window-free classes here.
 - **Owed on a phone:** MOBILE.md item 107. The new VoiceOver announcement of a stopped landing was never heard.
 - **For whoever merges: a fault that master has too is fixed only here.** claude 2.1.347 prints the footer of its dialogs in
   lower case ("esc to cancel"), and a prompt could be typed into its folder-trust screen. Commits `a2af53407`, `8567024ea`
@@ -5930,6 +5932,24 @@ A second intake works on its own branch, and its waves land on main through the 
     its code: the record is gone. Fix: forget a record only when every branch has its commit.
   - After a branch is squashed into main by hand and deleted, its closes hold nothing anywhere, also for a branch that
     has not taken main in.
+  - **A squash made by hand with the branch kept** still holds a dependent task. `git cherry` sees a copy or a rebase of
+    each commit, not one commit that holds several. A task in another checkout that depends on it stays hidden, with
+    its reason on the task, until the code arrives or the branch is gone, and nothing lets a person say that
+    nothing is missing there. (A landing's card has Retry for that.) Fix idea: ask `git merge-tree --write-tree <main> <commit>`
+    whether merging the commit changes nothing. It said yes for a squash, and it needs no limit of 200 commits. It
+    says no when main changed the same lines later, so keep `git cherry` for that.
+  - **`git cherry` can take near-identical commits for the same, in three narrow cases.** The copy on main differs
+    only in white space, since git's patch id leaves it out; a commit that changes only a file's mode; and main took
+    the change and reverted it later (a real merge gives the same answer, so this one is not counted). Each needs a
+    commit on main that is nearly the same. The harm is a wave noted as landed too early, or a dependent task that
+    begins without its code. Nothing is deleted on that answer: removing a branch goes by `contains`. Above 200
+    commits the answer is no, which is the safe side.
+  - **A wait that no task stands for is not woken by a landing.** `BlockedAgentWaker` wakes an agent for a task that it
+    names or that its own task depends on, and in a lane only once the code is in its checkout (so a rebase or an
+    amend of the branch that closed the task is followed). An agent that stopped for a commit, a branch or a
+    person's merge, with no task id, stays stopped until a person answers. This is what is left of the old item
+    "a BLOCKED agent is not looked at again after a landing" (seen: days, for commits that reached main under new ids
+    after a rebase). The two entries in "Swarm agents that wait for each other" cover the rest.
   - `closes/` has no writer lock, unlike `locks/`. Two app instances that overlap in a swap could overwrite each other's
     records.
 - **Locks:**
@@ -5948,6 +5968,19 @@ A second intake works on its own branch, and its waves land on main through the 
   - A rename that changes only letter case is not seen on this file system, and the old spelling comes back.
   - Where `.beads` is neither tracked nor ignored, the cleaning of `_landing` removes its empty `.beads`. A test command
     that runs `br` there can then use another store.
+- **Projects whose agents use their own worktrees:**
+  - The rule is a guess from names and dates. A project that names its worktrees by the end of a task id only
+    (`app-lt-3x9`) is not recognised, and is offered branches. One with two old leftovers used lately can be held back
+    wrongly. Either costs one decision in Settings (Set Up Anyway, or Stop Using Branches).
+  - A swarm that started on main for this reason stays there while it runs, whatever the person sets up later.
+  - The card of an intake that shares main for this reason offers no Set Up. The settings do.
+- **Tests that fail without this branch:**
+  - **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation`** fails when it runs alone
+    (20 re-diffs for 20 updates, not 0), 3 of 3 on this branch and 3 of 3 on plain master, and passes in the whole
+    phone suite. It depends on what ran before it, and it needs an owner on master. See "A closed project is one line".
+  - **The two `IntakeThreadServiceTests` that see the thread runner started twice** fail the same way on master. The
+    service starts it on its first tick, and the test's `pollTapes` starts it again. The app is not affected:
+    `IntakeRunnerController.ensureRunning` returns at once for a runner that lives. Fix the tests to count runners.
 - **Status and screens:**
   - The phone and the command line say "Waiting on gate" when only code is missing. The Mac says what it waits for.
   - A swarm in a branch that paused itself alerts after 30 minutes, as every system pause does.

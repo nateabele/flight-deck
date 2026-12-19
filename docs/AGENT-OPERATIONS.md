@@ -586,11 +586,25 @@ Flight Deck makes and removes everything in `<repo>.fc/`, the folder beside the 
 - **Never delete, move, rename or prune these folders, and never delete an `fc/` branch.** To see what one
   waits for, run `flightdeck landing status`. Once main has all of its work, Flight Deck moves the folder to
   the Trash and deletes the branch itself.
+- **A release swap during a landing is safe.** The tests run in a session of their own, so they go on while the
+  app is replaced, and the new app reads the result. It runs a test again when files in `_landing` changed while no
+  app watched, and it does not count that against the landing. Swaps do not halt a landing, however often they
+  happen.
 - **If your tab works in one, commit there, on its branch.** Work on another branch never lands, and the swarm
   pauses. Do not merge main into it or it into main: Flight Deck does both.
 - **Never copy `.beads` into a worktree.** A `beads.db` there silently becomes a second task store. `br` uses
   the main checkout's from any of these folders.
 - **Leave the main checkout on its main branch.** A landing waits while it is on another one.
+- **Your own worktrees can switch branches off.** If two worktrees that were used in the last 7 days each name a
+  different task of the project (by folder or branch name), Flight Deck takes it that the project's agents use
+  worktrees of their own, and a second intake shares main there. Worktrees in `<repo>.fc/` and branches `fc/…`
+  are Flight Deck's and never count, so put any tooling of your own that makes worktrees there too. In Settings →
+  Flight Control → Routing, "Set Up Anyway" overrides this.
+- **When a landing stopped halfway in the main checkout** (the card says so, and `flightdeck landing status`
+  shows it), the files it wrote are untested code. Do not commit them and do not `git add -A`: Flight Deck refuses
+  a commit that contains them. Do what the card says for each file. It gives a `git restore --source=HEAD --staged
+  --worktree -- <files>` command for the ones that main has, and it names a `.git/index.lock` that a dead git left,
+  which only you remove, when no git runs there. Nothing lands in that project until they are as main has them.
 
 ## 7. Shared checkout
 

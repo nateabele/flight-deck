@@ -279,6 +279,24 @@ build and are given here as ruled and built. They win over the rest of this docu
     kind of work. The disk space comes back when the Trash is emptied.
 12. **The *selected lanes* stack is left out.** Shared and one for each lane are built. The shared stack is
     used in turns only if the settings give it a name.
+13. **A project whose agents use worktrees of their own gets no branches,** unless the person sets them up
+    anyway. Two worktrees used in the last 7 days, each naming a different task of the project, are the sign.
+    Flight Deck's own worktrees (`<repo>.fc/`, branches `fc/…`) never count. A branch of ours there would go
+    round the merge that the agents do themselves. The rule is a guess, and it errs to the safe side: a project
+    that is not recognised is offered branches, which a person must approve. The agents' prompt then says that
+    the locks cover the main checkout only.
+14. **The person can stop using branches** (Stop Using Branches). New intakes share main again. Intakes that have
+    a branch, or are getting one, keep an approval of their own, so that their work still lands. After a stop,
+    a changed command can be approved for those branches only, and never makes a new one.
+15. **Set Up Anyway and Withdraw Approval.** The first approves branches in a project that is held back by the
+    rule in 13. The second takes back an approval made before the agents had worktrees of their own, so that it
+    does not serve again the day they stop.
+16. **A stopped agent that waits is woken only when the code it waits for is in its own checkout** (`WAITING:` and
+    `BLOCKED:`). `br` calls a task closed the moment any agent closes it, on whatever branch, so in a lane that
+    is not enough: until the work has landed, or been merged into the lane, the agent keeps waiting. A project
+    with no lane asks git nothing.
+17. **A swarm that paused itself over its lane or its landing stays paused after a restart,** with its banner.
+    Only the pause that an older restart made turns back to running.
 
 #### The lanes
 
@@ -338,7 +356,9 @@ As for §2. Where the plan and these differ, these are what was built.
    time awake.
 8. **A landing never refuses an agent's commit.** As written, it would wait for an agent to commit a file
    while its own lock refused that commit. It stops only *new* edits of its files, in the main checkout, for
-   at most 30 minutes.
+   at most 30 minutes. The one exception is not the landing's hold but its leftover: when git stops halfway
+   while it updates main's checkout (the app quits, git is killed), nothing lands in the project until each
+   file is as main has it, and a commit that contains one of those files is refused. They are untested code. See 15.
 9. **Safer git options than a plain `--ff-only`,** which can overwrite an ignored file, leave conflict markers
    in a file somebody is editing (with git's autostash on), or move the wrong branch.
 10. **If main moves during the tests, the merge is made again, and tested again only if main changed the
@@ -352,6 +372,15 @@ As for §2. Where the plan and these differ, these are what was built.
     if there is none. The landing does not wait for it.
 14. **`landing retry` obeys the setting "Agents in tabs may manage Flight Control".** The Integrator's answers
     do not, but they count only from that project's Integrator tab, or from a person.
+15. **A landing that git stopped halfway in main's checkout waits for people, not for itself.** Before git begins,
+    the landing saves the files it will change. If it is cut short, each of them is compared with main until all
+    are as main has them, and Flight Deck changes none of them. The card says what to do for each kind of file,
+    and never to commit them. It goes on by itself afterwards.
+16. **A test run says something only about the files it ran on.** If tracked files changed meanwhile, or a tab was
+    at work in the landing folder, it is run again, once, and the second time the landing halts and says who was
+    there. A run that an app swap left unwatched is run again with no limit.
+17. **A landing that stops says why, and says what to do.** Four stops end by themselves (settings approved
+    again, swarm running again, branch back, files put right). The others wait for Retry.
 
 #### The landing
 
