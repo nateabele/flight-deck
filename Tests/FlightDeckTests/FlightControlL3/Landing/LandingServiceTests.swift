@@ -707,6 +707,30 @@ final class LandingServiceTests: XCTestCase {
         XCTAssertTrue(r.lane.claimed.contains("b9"), r.lane.why("b9"))
     }
 
+    /// An agent that stopped to wait for the code of a task that main has holds its lane busy, so main goes in
+    /// by the landing's own step, and the waker then wakes it (real git, both parts).
+    func testAnAgentWaitingForCodeThatMainHasIsWokenOnceMainIsInItsLane() async throws {
+        var sent: [String] = []
+        r.lane.service.sendText = { text, _ in sent.append(text); return nil }
+        let (_, b) = try await r.two(b: ["b1"])
+        let swarm = try r.lane.swarm(b)
+        let agent = try XCTUnwrap(swarm.agents.first { $0.task == "b1" })
+        r.lane.rig.backend.dependsOn["b1"] = ["a1"]
+        r.lane.service.recordSignals([.blocked("needs what a1 builds")], session: agent.session)
+        // It is seen to wait while a1 is open.
+        await r.lane.service.waker.pass()
+        XCTAssertEqual(sent, [])
+        try await commitOnMain("a1.swift", "a1")
+        await r.close("a1")
+        for _ in 0..<4 {
+            await r.pass()
+            await r.lane.service.waker.pass()
+            await r.settle()
+        }
+        XCTAssertEqual(r.read("a1.swift", in: swarm.checkout), "a1", "main is in the lane")
+        XCTAssertEqual(sent, [WorkWait.text(.landed(["a1"]), task: "b1", isForWork: false)])
+    }
+
     // MARK: Settings
 
     func testAChangedGateCommandIsNotRunUntilApproved() async throws {

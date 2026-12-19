@@ -31,7 +31,13 @@ extension ProjectLandings {
     /// Whether a task here waits for code that main has and this lane does not. Code that is still on another
     /// lane is no reason: main would be merged in at each of its commits, for nothing.
     private func waitsForMain(_ record: SwarmRecord) async -> Bool {
-        let hidden = (swarms?.code[project]?.hidden[record.id] ?? [:]).values.filter { !$0.unsure }.map(\.prerequisite)
+        var hidden = (swarms?.code[project]?.hidden[record.id] ?? [:]).values.filter { !$0.unsure }.map(\.prerequisite)
+        // An agent that stopped for work that is not done holds its lane busy, so main would never come in by the
+        // other way, and the waker wakes it only once the code is there. Which task it waits for is the waker's
+        // to say; any closed task whose code this lane lacks is asked for, and only main's commits count below.
+        if let swarms, record.agents.contains(where: { $0.state == .working && swarms.isStopped($0.session) }) {
+            hidden += await swarms.codeNotThere(Set(inputs.closed(project).map(\.task)), swarm: record)
+        }
         guard !hidden.isEmpty, case .branch(let main)? = await swarms?.laneKeeper?.mainBranch(of: project) else { return false }
         let commits = inputs.closed(project).filter { hidden.contains($0.task) }.map(\.commit)
         for commit in Set(commits) {

@@ -106,6 +106,8 @@ final class LandingAgent: LandingIntegrator {
         var nudged = false
         /// What it said after `BLOCKED:`.
         var blocked: String?
+        /// What it said after `WAITING:`. Not a block: its limits are the silent one's.
+        var waits: String?
         /// `LandingPrompt.over`, from when it was asked: the landing can be gone once that is needed.
         var over: String?
     }
@@ -367,11 +369,13 @@ final class LandingAgent: LandingIntegrator {
         guard let project = tabs.first(where: { $0.value.session == session })?.key, var question = tabs[project]?.question else { return }
         for signal in signals {
             switch signal {
-            // One line on the intake's card. A WAITING: line too: the Integrator is not woken for other work
-            // (`BlockedAgentWaker` wakes swarm agents only), so a person has to look at it.
-            case .blocked(let why), .waiting(let why): question.blocked = LockText.shown(String(why.prefix(400)))
+            // One line on the intake's card.
+            case .blocked(let why): question.blocked = LockText.shown(String(why.prefix(400)))
+            // The Integrator is not woken for other work (`BlockedAgentWaker` wakes swarm agents only), so it is
+            // no reason to give up at once, and the card says it when the limits are over.
+            case .waiting(let why): question.waits = LockText.shown(String(why.prefix(400)))
             // It went on past it.
-            case .spoke: question.blocked = nil
+            case .spoke: question.blocked = nil; question.waits = nil
             case .guardBlock, .blockerForm, .need: break
             }
         }
@@ -474,7 +478,8 @@ final class LandingAgent: LandingIntegrator {
         if let blocked { return blocked }
         if asksForTrust(session) { return Self.trust }
         guard isQuiet(project, for: Self.giveUpAfter) else { return nil }
-        return status?.activity == .waiting ? "the Integrator's tab has waited 30 minutes for you" : "the Integrator gave no answer for 30 minutes"
+        let waits = question.waits.map { ". It said that it waits: \($0)" } ?? ""
+        return (status?.activity == .waiting ? "the Integrator's tab has waited 30 minutes for you" : "the Integrator gave no answer for 30 minutes") + waits
     }
 
     private func isQuiet(_ project: String, for time: TimeInterval) -> Bool {
@@ -524,7 +529,8 @@ extension LandingAgent.Question {
         }
         self.init(run: run, about: about, askedAt: try c.decodeIfPresent(Date.self, forKey: .askedAt) ?? Date(),
                   nudged: try c.decodeIfPresent(Bool.self, forKey: .nudged) ?? false,
-                  blocked: try c.decodeIfPresent(String.self, forKey: .blocked), over: try c.decodeIfPresent(String.self, forKey: .over))
+                  blocked: try c.decodeIfPresent(String.self, forKey: .blocked), waits: try c.decodeIfPresent(String.self, forKey: .waits),
+                  over: try c.decodeIfPresent(String.self, forKey: .over))
     }
 }
 
