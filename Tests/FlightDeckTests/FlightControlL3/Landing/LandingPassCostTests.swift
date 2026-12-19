@@ -23,6 +23,45 @@ final class LandingPassCostTests: XCTestCase {
         await r.remove()
     }
 
+    /// Every git of the project for a minute: three passes of the reconciler and the landings, and the swarms'
+    /// twelve beats. A project with lanes may start 12 of them at most, while it waits for nobody.
+    private func gitsInAMinute(_ r: LandingServiceRig) async -> [[String]] {
+        r.lane.runner.forget()
+        for _ in 0..<3 {
+            await r.pass(after: 20)
+            for _ in 0..<4 { await r.lane.tick() }
+        }
+        return r.lane.runner.calls
+    }
+
+    func testAnIdleProjectWithLanesStartsFewGits() async throws {
+        let r = try LandingServiceRig()
+        try await r.start()
+        _ = try await r.two(b: ["b1"])
+        _ = r.lane.release(["c1"], title: "Export"); _ = r.lane.release(["d1"], title: "Import")
+        await r.pass(); await r.pass()
+        XCTAssertEqual(r.lane.service.allRecords.filter(\.keepsLane).count, 3)
+        _ = await gitsInAMinute(r)
+        let calls = await gitsInAMinute(r)
+        print("IDLE GITS A MINUTE, 3 lanes with open work: \(calls.count) \(calls)")
+        XCTAssertLessThanOrEqual(calls.count, 12, "\(calls)")
+        await r.remove()
+    }
+
+    func testAProjectWhoseLaneHasLandedStartsFewGitsToo() async throws {
+        let r = try LandingServiceRig()
+        try await r.start()
+        let (_, b) = try await r.two(b: ["b1", "b2"])
+        try await r.finish("b1", in: b)
+        try await r.landed(b, "b1.swift")
+        await r.pass(); await r.pass()
+        _ = await gitsInAMinute(r)
+        let calls = await gitsInAMinute(r)
+        print("IDLE GITS A MINUTE, a lane after its landing: \(calls.count) \(calls)")
+        XCTAssertLessThanOrEqual(calls.count, 12, "\(calls)")
+        await r.remove()
+    }
+
     func testAPassOverTwoThousandTasksAndThreeBranches() async throws {
         let r = try LandingServiceRig()
         try await r.start()
