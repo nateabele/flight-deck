@@ -5894,7 +5894,7 @@ A to E are the five projects that had Flight Control on. Left:
 ## Flight Control parallel intakes, phase 3 (2026-12-15)
 
 A second intake works on its own branch, and its waves land on main through the project's tests (ARCHITECTURE.md,
-"Lanes and landing"). Built on `feat/fc-lanes`. Not merged, not installed. Left:
+"Lanes and landing"). Built on `feat/fc-lanes`, merged to master, not yet installed; the live trial with real agents is still to come. Left:
 
 - **Not tried with a real agent or in a real project, and no landing has run against the real `br`.** Every git
   test uses real git in a temporary repository. The first real run should look at these: which wave counts as closed, whether the test
