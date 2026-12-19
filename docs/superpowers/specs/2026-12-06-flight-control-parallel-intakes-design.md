@@ -259,7 +259,10 @@ build and are given here as ruled and built. They win over the rest of this docu
    `setup`, `gate`, `failurePattern` and `main`. The pattern decides whether a red branch is let through (a group
    that is the same text for every failure turns a branch's failure into main's), and `main` where branches
    are cut and land. The approval screen shows all four, and says that the commands run with the user's own
-   rights, outside an agent's sandbox, by themselves after each wave. The tests get no control socket.
+   rights, outside an agent's sandbox, by themselves after each wave. The tests' environment leaves the control socket
+   variable out; that does not close the socket (`flightdeck` finds the default one), which is in FOLLOWUPS. Only an
+   approved `main` is acted on: while the settings wait for approval nothing is merged into a lane from it, noted as
+   landed on it or retired because of it. With no `main` in the file, the screen says which branch Landing updates now.
 3. **Files are copied, never linked,** as clones that take no space until they change. git shows a link to an
    ignored folder as untracked. `.beads` and `.git` are never copied. The proposal comes from what git ignores
    and from the project's scripts, not from earlier build failures.
@@ -303,7 +306,10 @@ build and are given here as ruled and built. They win over the rest of this docu
     depends on, and not while another agent of the lane works), and never once the lane's tip is taken. When
     every agent that is left has stopped and one of them waits for an open task of this same lane, the landing is
     taken back so that claims go on, and does not begin again while that holds. When every agent left has stopped,
-    the wait rings once after 30 minutes and says who waits for what, also across two branches.
+    the wait rings after 30 minutes and says who waits for what, also across two branches. For a `WAITING:` agent the
+    first ring is later, at about 75 minutes: each look-again that the agent is asked for (15, 30 minutes, then 1, 2 and
+    4 hours) is a new report and starts the 30 minutes afresh, so it can ring again after a later look. A branch with no
+    landing rings once for each standstill.
 17. **A swarm that paused itself over its lane or its landing stays paused after a restart,** with its banner.
     Only the pause that an older restart made turns back to running.
 

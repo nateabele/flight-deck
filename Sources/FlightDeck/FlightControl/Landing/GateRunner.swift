@@ -338,9 +338,11 @@ final class GateRunner {
 
     /// `base` without anything that ties the run to a tab or to the task store. A tab can close
     /// while the tests run, and tests that find `BEADS_DIR` would write to the project's real tasks.
-    /// Unlike `onOnlineEnvironment`, it does not name this app's control socket: the tests are the
-    /// repository's text, started by themselves each wave, and a process of theirs that outlives the
-    /// run would act on the socket as a person. `flightdeck` is still on `PATH`; the route shims go before it.
+    /// Unlike `onOnlineEnvironment`, it leaves this app's control socket variable out: the tests are the
+    /// repository's text, started by themselves each wave. That does NOT keep them from the socket: `flightdeck`
+    /// is still on `PATH`, and with no variable it finds the default state folder's `control.sock`, where a caller
+    /// with no token counts as a person (docs/FOLLOWUPS.md, "The tests can still reach the control socket").
+    /// The route shims go before it.
     static func environment(base: [String: String], shims: String?, cli: URL? = RouteShims.bundledCLI(),
                             integration: URL? = RouteShims.bundledScript()?.deletingLastPathComponent()) -> [String: String] {
         let dropped: Set = ["AGENT_NAME", "CODEX_THREAD_ID", DelegationBootstrap.shimDirVariable,

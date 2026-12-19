@@ -5077,7 +5077,7 @@ live intake pays nothing for this: no git call, no new file. Spec:
   has it, nothing derived: the pattern decides whether a red branch is let through (a group that is the same text
   for every failure turns a branch's failure into one that main has too), and `main` decides where branches are cut
   and land. The review shows both beside the commands. A change of any of the four withdraws the approval, also
-  while a landing runs (the run stops with "the setup and test commands changed and wait for your approval").
+  while a landing runs (the run stops with "the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval").
   `copy` runs nothing and is not in it.
 - `LaneProposal` suggests what to copy and the test command, from what git ignores and what the project
   tracks. The person sees and changes it in Settings → Flight Control → Routing, in the section "Parallel
@@ -5234,10 +5234,18 @@ claims again after a close. One landing at a time in each project uses the landi
    one waits for an open task of this same lane**, the landing is taken back (`drop`, logged as "was taken back"),
    because its hold stops that task from being claimed, and it does not begin again while that holds
    (`LandingLanes.standstill`; the card says who waits for what); and when every agent left is stopped, the wait
-   (`LandingWait.stopped`) rings once after `LandingWait.long`, naming each agent and what it waits for, also the
-   agents of another branch that wait for a task of this one that is closed and not landed (a circle across two
-   branches only a person can end). A stopped agent's dependencies are read from `br` once a minute at most, and
-   again when its report changes.
+   (`LandingWait.stopped`) rings after `LandingWait.long`, naming each agent and what it waits for (a closed task
+   only when its code has not reached the agent's checkout), also the agents of another branch that wait for a task of
+   this one that is closed and not landed (a circle across two branches only a person can end), and the files where
+   main and the branch did not merge. **When the first ring comes:** the wait's 30 minutes start when the wait does,
+   and an agent that wrote `WAITING:` is asked to look again after 15 and 30 minutes, then after 1, 2 and 4 hours
+   (`WorkWait.recheckWaits`): each look that a pass sees is a new report and starts the 30 minutes afresh, so the first
+   ring for such an agent is at about 75 minutes, and it can ring again after a later look. A `BLOCKED:` agent is not
+   asked to look again: it rings at 30 minutes, once. A branch with no landing rings once for each standstill: the
+   note is cleared when the standstill ends. A landing does not begin while the agent that takes the freed task is
+   being started and every other agent left is stopped on a task of the lane, and a step back keeps the branch's
+   rounds of fixes (`LandingBook.steppedBack`). A stopped agent's dependencies are read from `br` once a minute at
+   most, and again when its report changes; no answer is kept for the minute too, as "not known".
 3. **`queued`, `merging`.** When it has the turn, `_landing` gets main's tip and the branch merged (`LandingGit.build`).
    The folder is made once, with the project's copies and setup command, and again when those change.
 4. **`conflict`.** If git cannot merge, the Integrator settles the files and runs `flightdeck landing resolved`.
@@ -5281,8 +5289,9 @@ session, so it goes on while the app is replaced, and any later app reads its re
 - The login shell only sets up the environment. The command itself is always `/bin/sh` syntax, whatever the
   user's shell is, because the file is shared. It gets no variable that names a tab or a task store, and not the
   app's control socket (`FLIGHT_DECK_CONTROL_SOCKET`): it runs the repository's text with the user's own rights,
-  outside any agent's sandbox, by itself after each wave, so a process of it that outlived the run could otherwise
-  act on the socket as a person. The approval screen says so.
+  outside any agent's sandbox, by itself after each wave. The variable is only left out: `flightdeck` is on `PATH` and
+  can still find the default state folder's socket, where a caller with no token counts as a person (docs/FOLLOWUPS.md).
+  The approval screen says what the commands run with.
 - **An exit code of 0 counts only if the command surely started, in the right folder.** A startup file that
   does `cd`, ends the shell or ignores SIGTERM could otherwise pass a merge that nobody tested.
 - A script that stops its helpers with `kill 0` passes only when it is the whole command. Otherwise the run
@@ -5403,7 +5412,7 @@ the five that end by themselves (marked).
 | Landing waits for you: it has waited 30 minutes for <files> | The agents of main have had them open all that time | Ask them to commit, or commit |
 | Landing waits for you: <task> closed with work that is not on <branch> | A commit that closed a task is on another branch only | Bring the work onto the branch, or press Retry if nothing is missing |
 | Landing waits for you, or stopped: the branch <branch> is gone (ends by itself once it is back) | Nothing of it lands until it is there again | Put the branch back |
-| Landing stopped: the setup and test commands changed and wait for your approval, or separate branches are no longer set up (ends by itself) | The settings are no longer approved as they are | Approve them in Settings. It goes on by itself |
+| Landing stopped: the setup, the test command, the failure pattern or the branch that Landing updates changed and wait for your approval, or separate branches are no longer set up (ends by itself) | The settings are no longer approved as they are | Approve them in Settings. It goes on by itself |
 | Landing stopped: its agents were stopped (ends by itself, once the swarm runs again). Before the landing began it reads "Landing waits for you: its agents were stopped. Retry lands what they finished" | A person stopped the swarm | Start the swarm, or press Retry to land what it finished |
 | Landing stopped: git stopped halfway in the main checkout (ends by itself) | The files are not yet as main has them, or `.git/index.lock` is there | Do what the card says for each file. Remove the lock yourself when no git runs there |
 | Landing stopped: git stopped halfway, and it cannot say which files it left. Git says: … (ends by itself once git answers) | A filter that must run failed, or git answered with an error | Fix what git says. It goes on by itself; Retry only repeats the reason |
