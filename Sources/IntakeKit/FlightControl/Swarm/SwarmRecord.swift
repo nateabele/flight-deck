@@ -2,9 +2,8 @@ import Foundation
 
 /// One swarm's lifecycle. `paused`, `idle` and `draining` all stop new claims; `draining`
 /// additionally becomes `stopped` when the last working agent goes idle. `idle` is a swarm that
-/// has nothing to claim for now and holds its identity until work arrives. A swarm saved as
-/// `running` comes back `paused` after a relaunch (`SwarmStore.restore`) until its restart
-/// reconcile has handed back the claims the restart cut off; `SwarmService` then resumes it.
+/// has nothing to claim for now and holds its identity until work arrives.
+/// A relaunch changes none of these (`SwarmStore.restore`).
 public enum SwarmState: String, Codable, Sendable, Equatable { case running, paused, draining, idle, stopped }
 
 /// Why a swarm stopped: the user stopped it, its work ran out, or Turn Off ended it.
@@ -58,11 +57,11 @@ public struct SwarmHold: Codable, Equatable, Sendable {
         }
     }
     public var kind: Kind
-    /// As a person reads it: "making its worktree", "landing wave 2".
+    /// As a person reads it: "making its branch", "landing wave 2".
     public var reason: String
     public init(kind: Kind, reason: String) { self.kind = kind; self.reason = reason }
 
-    public static let preparing = SwarmHold(kind: .preparing, reason: "making its worktree")
+    public static let preparing = SwarmHold(kind: .preparing, reason: "making its branch")
     /// Set by the swarm itself when only landing is left. It lifts this one itself too, when there is
     /// work again or nothing left to land; any other landing hold is the landing's own.
     public static let lastWave = SwarmHold(kind: .landing, reason: "landing its last wave")
@@ -222,9 +221,15 @@ public struct SwarmAgentRecord: Codable, Equatable, Sendable {
     /// The conversations it has had in a branch lane, so that one opened again later goes back there. Nil
     /// for an agent of the main checkout.
     public var conversations: [UUID]? = nil
+    /// The agent said WAITING: and waits for other work. Like `waitsOnPerson`, it fills no slot.
+    public var waitsOnWork: Bool? = nil
+    /// What it waits to see finished, since it last stopped (`BlockedAgentWaker`).
+    public var workWait: WorkWait? = nil
 
+    /// It stopped, for a person or for other work.
+    public var isStopped: Bool { waitsOnPerson == true || waitsOnWork == true }
     /// A blocked agent may wait for days; the swarm goes on without its slot meanwhile.
-    public var fillsSlot: Bool { state == .starting || (state == .working && waitsOnPerson != true) }
+    public var fillsSlot: Bool { state == .starting || (state == .working && !isStopped) }
 
     public init(session: UUID, agentName: String, block: ExecutionBlock, lease: AccountLease?,
                 task: String?, state: SwarmAgentState, stateSince: Date) {
@@ -330,6 +335,8 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     /// have worked on its branch, so it is kept, also when somebody deletes its folder. Read it through
     /// `isLaneMade`: an older build keeps `lane` and drops this, and a lane it saved must not read as removed.
     public var laneMade: Bool? = nil
+    /// Why the lane was not removed after its work landed.
+    public var keptBecause: String? = nil
     /// The run of the lane's setup command (`GateRunner`), which goes on while the app restarts.
     public var setupRun: UUID? = nil
     public var hold: SwarmHold? = nil
@@ -395,6 +402,7 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         laneIndex = try c.decodeIfPresent(Int.self, forKey: .laneIndex)
         laneNote = try c.decodeIfPresent(String.self, forKey: .laneNote)
         laneMade = try c.decodeIfPresent(Bool.self, forKey: .laneMade)
+        keptBecause = try c.decodeIfPresent(String.self, forKey: .keptBecause)
         setupRun = try c.decodeIfPresent(UUID.self, forKey: .setupRun)
         hold = try c.decodeIfPresent(SwarmHold.self, forKey: .hold)
         waitingOn = try c.decodeIfPresent([String].self, forKey: .waitingOn) ?? []
@@ -427,11 +435,13 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
 
     /// Agents on a task that wait on a person.
     public var blockedCount: Int { agents.filter { $0.state == .working && $0.waitsOnPerson == true }.count }
+    /// Agents on a task that wait for other work.
+    public var waitingOnWorkCount: Int { agents.filter { $0.state == .working && $0.waitsOnWork == true }.count }
 
     /// Slots in use: the free-slot count is `cap` minus this. At most `cap` blocked agents go
     /// uncounted, so one cause that blocks every agent (an expired login) does not open a tab for
     /// each ready task.
-    public var slotsUsed: Int { activeCount - min(blockedCount, cap) }
+    public var slotsUsed: Int { activeCount - min(blockedCount + waitingOnWorkCount, cap) }
 
     public func load(of pool: PoolID) -> Int { agents.filter { $0.fillsSlot && $0.block.block.pool == pool }.count }
 
@@ -458,6 +468,8 @@ public struct SwarmLogEntry: Codable, Equatable, Sendable {
         case reclaim
         /// The swarm's branch and worktree: made, kept or removed.
         case lane
+        /// An agent that had stopped was told that what it waits for landed, or to look again.
+        case wakeAgent
     }
     public var at: Date
     public var kind: Kind

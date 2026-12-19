@@ -126,19 +126,17 @@ final class SwarmUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertFalse(popoverTexts(app).contains { $0.hasPrefix("swarm paused") })
 
-        // Relaunch: the restored swarm is held paused only until the reconciler's first pass,
-        // which (no intake is released here) resumes it. The restart banner may show for a moment;
-        // the end state is the swarm back on, banner gone.
+        // Relaunch: quitting never pauses a swarm, so it is on from the first look.
         app.terminate()
         app = launch(fixture)
         XCTAssertTrue(header(app).waitForExistence(timeout: 20))
         var texts: [String] = []
         XCTAssertTrue(waitUntil(30) {
             texts = popoverTexts(app)
-            return !texts.contains("Swarm paused after restart · Resume") && !texts.contains { $0.hasPrefix("swarm paused") }
+            return texts.contains { $0.hasPrefix("swarm ") }
         }, "popover: \(texts)")
-        XCTAssertTrue(texts.contains { $0.hasPrefix("swarm ") }, "popover: \(texts)")
-        shot(app, "6-restart-resumed")
+        XCTAssertFalse(texts.contains { $0.lowercased().hasPrefix("swarm paused") }, "popover: \(texts)")
+        shot(app, "6-restart-running")
     }
 
     func testHandOffMarkerFromASeededSwarm() throws {

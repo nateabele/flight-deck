@@ -1,0 +1,18 @@
+{
+  "captured": "2026-12-15",
+  "grok": "1.0.30 (grok -p)",
+  "model": "a scripted OpenAI-compatible server on 127.0.0.1, so no account and no tokens; GROK_HOME and HOME were scratch folders and other network access was blocked",
+  "tool-calls.captured.jsonl": "the tool_call records of updates.jsonl for one call of each tool, as grok wrote them; the last is an MCP server's `write`, which reaches the file only inside `use_tool`",
+  "schemas": {
+    "run_terminal_command": "command*, description*, timeout (integer|null), background (boolean)",
+    "read_file": "target_file*, offset, limit (integer), pages, format (string|null)",
+    "list_dir": "target_directory*",
+    "grep": "pattern*, path, glob, type (string|null), -A, -B, -C, head_limit (integer), -i, multiline (boolean)",
+    "write": "file_path*, content*",
+    "search_replace": "file_path*, old_string*, new_string*, replace_all (boolean)"
+  },
+  "schemas-source": "the `tools` array of the same runs' requests; * is required",
+  "shell-folder": "2026-12-15, same method, `cd inner && export X=1` and then `pwd; echo $X`: run_terminal_command starts each command in the session's folder with a clean environment, in 1.0.30, 1.0.77 and 1.0.106 in the TUI and in 1.0.30 with -p, and there under agent_type grok-build-plan (what the model catalog gives every model), grok-build, grok-build-concise, grok-build-orchestrator, codex, opencode and an unknown one. Only agent_type cursor keeps both, and its tool is named `Shell`",
+  "grep-hidden": "2026-12-15, same method, 1.0.30: without `glob` hidden, ignored and .git files are skipped, but not prod.env or an unignored node_modules; with `glob` `*` all of them are read",
+  "path-scrub": "the scratch project is /proj; session, event and prompt ids are replaced"
+}

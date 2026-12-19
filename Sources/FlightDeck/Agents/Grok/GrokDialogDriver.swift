@@ -41,7 +41,11 @@ struct GrokDialogDriver: AgentKeyedQuestionDriver, AgentQuestionDismisser {
     /// that is right for one card kind is a durable grant on another.
     let allowRow = 2
 
-    func deny(_ injector: TextInjecting) { injector.sendControlKey("c") }
+    @discardableResult
+    func deny(_ injector: TextInjecting) -> Bool {
+        injector.sendControlKey("c")
+        return true
+    }
 
     /// A card's plain, one-time allow label: an edit card prints `Yes`, a command card
     /// (run_terminal_command, seen live on 1.0.30) prints `Yes, proceed`. Neither outlives the

@@ -27,6 +27,8 @@ public struct SessionSignals: Equatable, Sendable {
     public var blockerForm: BlockerForm?
     /// The outside input that `blocked` names, when it is a need and not a question.
     public var need: NeedSignal?
+    /// `blocked` came from a `WAITING:` line: the agent waits for other work, not for a person.
+    public var isForWork = false
     public init(guardBlock: GuardBlock? = nil, guardBlockAt: Date? = nil, blocked: String? = nil, blockedAt: Date? = nil,
                 blockerForm: BlockerForm? = nil, need: NeedSignal? = nil) {
         self.guardBlock = guardBlock; self.guardBlockAt = guardBlockAt; self.blocked = blocked; self.blockedAt = blockedAt

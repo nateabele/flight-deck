@@ -116,6 +116,10 @@ protocol SearchIndex: AnyObject {
     /// `origin == .cloud` and their session's repo, branch and state.
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit]
 
+    /// `search`, scoped to the conversations in `ids` before LIMIT, so one conversation's hits
+    /// are never crowded out by everyone else's. For the tower's per-session search.
+    func search(_ query: String, conversations ids: [String], projects: [String], limit: Int) throws -> [TranscriptHit]
+
     /// Conversation id → its name and project, for rows and for name matching over
     /// conversations that have no open tab.
     func conversationNames() throws -> [String: IndexedConversation]
@@ -222,6 +226,11 @@ protocol SearchIndex: AnyObject {
 /// still conforms. A stub that answers nil here makes `SessionStore.openConversation` fall
 /// back to the result's own transcript path, which is what it did before moves were tracked.
 extension SearchIndex {
+    /// For stubs only: filtering after LIMIT is exactly the crowding the real index avoids in
+    /// SQL (`SQLiteSearchIndex.searchSQL`).
+    func search(_ query: String, conversations ids: [String], projects: [String], limit: Int) throws -> [TranscriptHit] {
+        try search(query, projects: projects, limit: limit).filter { ids.contains($0.conversationID) }
+    }
     func currentTranscript(forConversation id: String) throws -> IndexedTranscript? { nil }
     func recordMove(_ move: TranscriptMove, files: [MovedTranscript]) throws {}
     func moves(forConversation id: String) throws -> [TranscriptMove] { [] }

@@ -17,6 +17,16 @@ final class FlightControlTabIntegrationTests: XCTestCase {
         XCTAssertFalse(raw.contains("capacity"))
     }
 
+    /// Parallel intakes have no section of their own: Set Up… on an intake names the project, and the first
+    /// pane opens them.
+    func testSetUpNamesTheProject() {
+        let prefs = PreferencesStore(persistence: nil)
+        XCTAssertNil(prefs.laneSettingsProject)
+        PreferencesOpener.selectLaneSettings(prefs, project: "/tmp/a/../b/")
+        XCTAssertEqual(prefs.laneSettingsProject, "/tmp/b")
+        XCTAssertEqual(prefs.selectedTab, .flightControl)
+    }
+
     func testFlightControlTabRendersEverySectionWithNoTools() throws {
         // The store has no capability index service here, so that section shows its fallback text.
         let prefs = PreferencesStore(persistence: nil)

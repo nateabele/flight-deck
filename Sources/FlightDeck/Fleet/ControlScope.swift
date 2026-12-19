@@ -142,7 +142,7 @@ enum ControlScope {
         case .handoffConfirm(let session), .handoffDecline(let session):
             return .session(session)
         case .markRead, .markUnread, .closeSession, .renameSession, .prompt, .answerPrompt, .annotatePlan, .resolvePlan,
-             .abortPrompt, .interruptSession, .viewing, .reportLostMessage, .newSession, .reopenClosed, .setProjectCollapsed:
+             .abortPrompt, .interruptSession, .viewing, .reportLostMessage, .newSession, .reopenClosed, .setProjectCollapsed, .bookmark:
             return nil
         }
     }
@@ -221,7 +221,7 @@ enum ControlScope {
         case .swarmPause, .swarmResume, .swarmStart, .swarmStop, .handoffConfirm, .handoffDecline:
             // A swarm and its hand-offs are a project's, not the asking session's.
             return false
-        case .newSession, .reopenClosed, .setProjectCollapsed:
+        case .newSession, .reopenClosed, .setProjectCollapsed, .bookmark:
             // Fleet-wide effects with no single session to scope to: opening or reopening a
             // tab, or collapsing a project's list, reach beyond whatever tab is asking.
             return false
@@ -235,8 +235,8 @@ enum ControlScope {
         switch request {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .landing, .slashCommands, .imageUpload:
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .bookmarkRead, .bookmarkAdd, .hostList, .hostInfo, .delegate,
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .landing, .bugReportOpen, .bugReportStatus, .slashCommands, .imageUpload, .guideConfirmBrief, .guideStage, .tower:
             // `.lock` and `.landing` included: a planning runner holds no locks and lands nothing.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
@@ -278,7 +278,7 @@ enum ControlScope {
             // `.intakeTasks` reads; with `fresh` it may start the intake's watcher, which costs a
             // `br` read and changes nothing. `.intakeArchived` lists the archive markers.
             return true
-        case .fileRead:
+        case .fileRead, .bookmarkRead:
             // A read, and of nothing a local caller cannot already `cat` from its own shell.
             return true
         case .swarmOptions, .swarmWhy:
@@ -312,6 +312,26 @@ enum ControlScope {
                 return level != .readOnly && flightControl != .readOnly
             case .invalid, .intakeRunner: return false
             }
+        case .bugReportOpen(let report):
+            // Puts a notice in the app, so it is a write, and the asking tab's own: allowed wherever
+            // a tab may write to itself, about that tab. It sends nothing (there is no request that
+            // does). `.invalid` is refused at every level, `.full` included: a caller that is no
+            // tab would escape the limit on how often one tab may ask.
+            switch caller {
+            case .human: return true
+            case .session(let me):
+                return level == .full || (level == .ownSession && (report.session ?? me) == me)
+            case .invalid, .intakeRunner: return false
+            }
+        case .bookmarkAdd(let request):
+            // Adds a row naming the tab it came from, so it is scoped like a tab's write to itself.
+            // Removing one is the fleet-wide `bookmark` command: it can take away another tab's.
+            if level == .full || caller == .human { return true }
+            guard case .session(let me) = caller, level == .ownSession else { return false }
+            return (request.session ?? me) == me
+        case .bugReportStatus:
+            // Reads; the app answers a tab about its own drafts only. `.invalid` is no tab.
+            return caller != .invalid
         case .hostList, .hostInfo:
             // Reads too: `host.info` crosses to the host, but asks it only for facts and
             // changes nothing there or here. An agent in any tab may need the toolchain.
@@ -334,6 +354,25 @@ enum ControlScope {
             return session == me
         case .openConversation:
             return level == .full || caller == .human
+        case .tower:
+            // Ruling R4: the tower closes, answers, allows and opens across the whole fleet, and
+            // which session it touches is the model's choice, not the request's, so there is no
+            // own-session form to allow. Fleet-wide like `openConversation`: `.full` or a human
+            // shell only.
+            return level == .full || caller == .human
+        case .guideConfirmBrief:
+            // Puts a window in front of the person and leads to a write, so `.readOnly` refuses it. It
+            // names a project, not a tab: that `.ownSession` reaches only the caller's own project is
+            // checked where projects are known (`SessionStore.briefProject`).
+            if level == .full || caller == .human { return true }
+            guard case .session = caller else { return false }
+            return level == .ownSession
+        case .guideStage:
+            // Puts words on keys the person presses, so `.readOnly` refuses it. The app takes the tab from
+            // the token, and a caller without one has no stage to change.
+            if level == .full || caller == .human { return true }
+            guard case .session = caller else { return false }
+            return level == .ownSession
         case .delegate(let delegate):
             // `ps`, `logs`, `diff`, `recipe ls` and `host ls --disk` only read. Every other delegation request
             // starts, stops or applies work, so it is a write — but one that belongs to the

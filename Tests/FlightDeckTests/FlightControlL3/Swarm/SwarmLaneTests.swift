@@ -102,7 +102,15 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(r.claimed, ["a1", "b1"])
         XCTAssertNil(try r.swarm(a).laneNote)
         XCTAssertEqual(try r.swarm(b).lane, .main)
-        XCTAssertEqual(try r.swarm(b).laneNote, "separate branches are not set up for this project")
+        XCTAssertEqual(try r.swarm(b).laneNote, "separate branches are not set up")
+        // What the release bar of a third one says beforehand.
+        XCTAssertEqual(r.service.laneChoice(project: r.project, intake: UUID()), .main(note: "separate branches are not set up"))
+        r.readiness = .ready(LaneSettings(gate: "true"))
+        guard case .branch? = r.service.laneChoice(project: r.project, intake: UUID()) else { return XCTFail("it gets a branch") }
+        r.service.isEnabled = { _ in false }
+        XCTAssertNil(r.service.laneChoice(project: r.project, intake: UUID()), "nothing starts by itself")
+        r.service.isEnabled = { _ in true }
+        r.readiness = .notSetUp
         r.close("a1"); r.close("b1")
         await r.observe()
         await r.pass()
@@ -170,10 +178,10 @@ final class SwarmLaneTests: XCTestCase {
         await r.reconciler.pass()
         XCTAssertEqual(r.claimed, ["a1"])
         XCTAssertEqual(try r.swarm(b).hold, .preparing)
-        XCTAssertEqual(r.why("b1"), "waiting: making its worktree")
+        XCTAssertEqual(r.why("b1"), "waiting: making its branch")
         XCTAssertEqual(r.reconciler.plans.values.first?.unstaffed[b.id], [])
         XCTAssertEqual(r.service.lanes(project: r.project), [])
-        XCTAssertTrue(r.service.summary(swarm: swarm.id)?.text.contains("making its worktree") == true)
+        XCTAssertTrue(r.service.summary(swarm: swarm.id)?.text.contains("making its branch") == true)
         r.setup.states[r.setup.runs[0]] = .finished(0)
         await r.settle()
         await r.pass()
@@ -193,7 +201,8 @@ final class SwarmLaneTests: XCTestCase {
         while try r.swarm(b).setupRun == nil { try await Task.sleep(nanoseconds: 2_000_000) }
         let old = r.service!
         r.relaunch()
-        XCTAssertEqual(try r.swarm(b).state, .paused)
+        // Quitting never paused it. The hold is what keeps it from claiming until its worktree is ready.
+        XCTAssertEqual(try r.swarm(b).state, .running)
         XCTAssertEqual(try r.swarm(b).hold, .preparing)
         r.rig.now += 21
         await r.reconciler.pass()
@@ -220,6 +229,27 @@ final class SwarmLaneTests: XCTestCase {
         await r.pass()
         XCTAssertEqual(try r.swarm(b).state, .paused, "a restart does not try again by itself")
         XCTAssertEqual(r.setup.runs.count, 1)
+    }
+
+    /// A pause that the swarm chose over its lane is not the old pause at launch: a person still has to put it
+    /// right, so the restart neither lifts it nor lets the swarm claim anything meanwhile.
+    func testAPauseOverTheLaneStaysPausedAfterARestartAndTheFirstPass() async throws {
+        r.readiness = .ready(LaneSettings(setup: "make deps", gate: "true"))
+        r.setup.outcome = .finished(3)
+        let (_, b) = try await r.two()
+        let before = try r.swarm(b)
+        XCTAssertEqual(before.state, .paused)
+        let banner = try XCTUnwrap(before.banner)
+
+        r.relaunch()
+        XCTAssertEqual(try r.swarm(b).state, .paused, "as saved")
+        XCTAssertEqual(try r.swarm(b).banner, banner)
+        await r.service.releaseRestored()
+        await r.settle()
+        XCTAssertEqual(try r.swarm(b).state, .paused, "the app's first pass lets running swarms go on, not this one")
+        XCTAssertEqual(try r.swarm(b).banner, banner)
+        XCTAssertEqual(r.claimed, ["a1"])
+        XCTAssertEqual(r.setup.runs.count, 1, "its setup is not run again by itself")
     }
 
     func testResumeTriesTheWorktreeAgain() async throws {
@@ -472,6 +502,8 @@ final class SwarmLaneTests: XCTestCase {
         r.service.resume(swarm: try r.swarm(b).id)
         await r.settle()
         await r.pass()
+        // The first pass after the launch lets the swarm start its worktree; the next one reads what is in it.
+        await r.pass()
         XCTAssertTrue(r.claimed.contains("b1"))
     }
 
@@ -520,10 +552,12 @@ final class SwarmLaneTests: XCTestCase {
         XCTAssertEqual(r.why("b2"), "waiting for Task a1 to reach this branch")
         XCTAssertEqual(try r.swarm(b).waiting, [WaitingTask(task: "b2", reason: "waiting for Task a1 to reach this branch")])
         XCTAssertEqual(r.reconciler.plans[key]?.unstaffed[b.id], [])
+        XCTAssertEqual(r.reconciler.view(intake: b.id)?.waitingForCode, ["b2": "Task a1"], "its status must not read Starting")
 
         try await r.git("merge", "-q", commit, in: r.swarm(b).checkout)
         await r.pass()
         XCTAssertEqual(r.claimed, ["a1", "b1", "b2"])
+        XCTAssertEqual(r.reconciler.view(intake: b.id)?.waitingForCode, [:])
     }
 
     /// The other way round: main waits until the branch has landed.
@@ -814,6 +848,20 @@ final class SwarmLaneTests: XCTestCase {
         await r.settle()
         XCTAssertFalse(r.exists(swarm.checkout))
         XCTAssertEqual(try r.swarm(b).laneMade, false)
+    }
+
+    /// The card shows the reason, and must not read the swarm's log for it.
+    func testWhyALandedBranchIsKeptIsSavedWithTheSwarm() async throws {
+        let (_, b) = try await r.two()
+        let swarm = try r.swarm(b)
+        try await r.git("worktree", "lock", swarm.checkout, in: r.project)
+        r.close("b1")
+        r.quitAfterTheEnd(of: swarm)
+        r.service.retireFinishedLanes()
+        await r.settle()
+        XCTAssertTrue(r.exists(swarm.checkout))
+        XCTAssertEqual(try r.swarm(b).keptBecause, "its worktree is locked")
+        XCTAssertEqual(r.rig.store.load().first { $0.id == swarm.id }?.keptBecause, "its worktree is locked")
     }
 
     /// Also a tab that an earlier swarm of the intake opened, which no record names any more. Right after a

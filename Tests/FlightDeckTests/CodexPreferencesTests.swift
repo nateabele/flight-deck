@@ -35,6 +35,20 @@ final class CodexPreferencesTests: XCTestCase {
         XCTAssertEqual(merged.developerInstructions, global.developerInstructions)
     }
 
+    /// Who reviews an approval is a permission: the `--remote` TUI refuses those, so it must reach
+    /// the daemon as a thread param and never ride on the command line there.
+    func testTheApprovalsReviewerTravelsWithTheOtherPermissions() throws {
+        let options = CodexThreadOptions(approvalPolicy: "on-request", approvalsReviewer: "auto_review")
+        XCTAssertEqual(options.asThreadStartParams(cwd: "/p", historyMode: nil)["approvalsReviewer"] as? String, "auto_review")
+        XCTAssertNil(CodexThreadOptions().asThreadStartParams(cwd: "/p", historyMode: nil)["approvalsReviewer"])
+        XCTAssertEqual(options.launchArguments.suffix(2), ["--config", #"'approvals_reviewer="auto_review"'"#])
+        XCTAssertEqual(options.withoutPermissions, CodexThreadOptions())
+        XCTAssertEqual(try JSONDecoder().decode(CodexThreadOptions.self, from: JSONEncoder().encode(options)), options)
+        XCTAssertEqual(CodexThreadOptions.merge(global: options, project: CodexThreadOptions()), options)
+        XCTAssertEqual(CodexThreadOptions.merge(global: options, project: .init(approvalsReviewer: "user")).approvalsReviewer, "user")
+        XCTAssertFalse(AgentOptions.codex(CodexThreadOptions(approvalsReviewer: "user")).isEmpty)
+    }
+
     func testResumeArgumentsPreservePromptTextThroughTheShell() throws {
         let instructions = "It's $(printf injected); `echo bad`\n\"quoted\" \\ path"
         let options = CodexThreadOptions(model: "custom model", sandbox: "workspace-write",

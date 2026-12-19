@@ -41,7 +41,9 @@ final class DelegationBootstrapTests: XCTestCase {
     private final class RecordingHooks: DelegationSessionHooks {
         var launched: [UUID] = []
         var closed: [UUID] = []
-        func launchEnvironment(_ environment: [String: String], session: UUID, projectRoot: URL) -> [String: String] {
+        func launchEnvironment(
+            _ environment: [String: String], session: UUID, projectRoot: URL, extraTools: [String: URL]
+        ) -> [String: String] {
             launched.append(session)
             return environment
         }
@@ -166,6 +168,37 @@ final class DelegationBootstrapTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: link), "the watcher rebuilt the tab's shims")
+    }
+
+    /// The rebuild an edit triggers makes the directory match the new routes exactly, so a tool
+    /// handed over only at launch would leave every running guided tab's `PATH` at the first
+    /// `recipe add`.
+    func testATabsExtraToolSurvivesAnEditToDelegateToml() throws {
+        let root = try project(routing: "make")
+        let hooks = bootstrap()
+        let (guided, plain) = (UUID(), UUID())
+        let tool = URL(fileURLWithPath: "/Fake.app/Contents/MacOS/fd-guide")
+        _ = hooks.launchEnvironment([:], session: guided, projectRoot: root, extraTools: ["fd-guide": tool])
+        _ = hooks.launchEnvironment([:], session: plain, projectRoot: root)
+        func entries(_ session: UUID) throws -> Set<String> {
+            Set(try FileManager.default.contentsOfDirectory(atPath: temp.appendingPathComponent("route-shims/\(session.uuidString)").path))
+        }
+        XCTAssertEqual(try entries(guided), ["make", "fd-guide"])
+
+        try """
+        [recipe.ui]
+        run = "cargo test"
+        [[route]]
+        match = "cargo test*"
+        recipe = "ui"
+        """.write(to: DelegateConfigParser.fileURL(projectRoot: root), atomically: true, encoding: .utf8)
+
+        let deadline = Date().addingTimeInterval(10)
+        while try entries(guided) != ["cargo", "fd-guide"] || entries(plain) != ["cargo"], Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(try entries(guided), ["cargo", "fd-guide"])
+        XCTAssertEqual(try entries(plain), ["cargo"], "another tab's tool is not this tab's")
     }
 
     // MARK: Plugin reload

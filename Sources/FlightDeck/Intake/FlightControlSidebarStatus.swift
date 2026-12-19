@@ -24,6 +24,8 @@ struct FlightControlSidebarStatus: Equatable {
     /// Plans waiting on the human. The glyph shows it only above one.
     var attentionCount = 0
     var workingCount = 0
+    /// The plans behind `attentionCount`, so a stopped swarm is not counted beside its own plan.
+    var attention: Set<UUID> = []
     /// Hover text, one line per plan (or one line for several plans that need you).
     var help = ""
     /// The plan a click opens: the first that needs you, else the first that is working.
@@ -34,8 +36,8 @@ struct FlightControlSidebarStatus: Equatable {
     /// `summaries` in the order the list draws them (newest first), so the click target is the
     /// plan at the top of the Intakes list among those that qualify.
     static func derive(_ summaries: [WireIntakeSummary]) -> FlightControlSidebarStatus {
-        let attention = summaries.filter(\.needsAttention)
-        let working = summaries.filter { !$0.needsAttention && isWorking($0) }
+        let attention = summaries.filter(\.needsYou)
+        let working = summaries.filter(\.isPlanning)
         guard !attention.isEmpty || !working.isEmpty else { return .idle }
 
         var lines: [String] = []
@@ -52,6 +54,7 @@ struct FlightControlSidebarStatus: Equatable {
             kind: attention.isEmpty ? .working : .needsYou,
             attentionCount: attention.count,
             workingCount: working.count,
+            attention: Set(attention.map(\.id)),
             help: lines.joined(separator: "\n"),
             target: (attention.first ?? working.first)?.id)
     }
@@ -62,16 +65,6 @@ struct FlightControlSidebarStatus: Equatable {
     }
 
     // MARK: Words
-
-    /// Working is anything alive that is not waiting on the human: triage, a release, or a plan
-    /// whose rounds are starting or running. A shaping plan whose runner stopped is `needsAttention`
-    /// already (`IntakeService.shapingNeedsAttention`), so it never reaches here.
-    private static func isWorking(_ s: WireIntakeSummary) -> Bool {
-        switch s.state {
-        case IntakeState.triaging.rawValue, IntakeState.releasing.rawValue, IntakeState.shaping.rawValue: true
-        default: false
-        }
-    }
 
     /// What a working plan is doing, in the board's own "now" words.
     private static func activity(_ s: WireIntakeSummary) -> String {
@@ -85,6 +78,7 @@ struct FlightControlSidebarStatus: Equatable {
 
     /// Why a plan needs you, as a verb phrase after the plan's name.
     private static func reason(_ s: WireIntakeSummary) -> String {
+        guard s.needsAttention else { return "answer its ask" }
         switch s.state {
         case IntakeState.needsAnswers.rawValue: return "answer questions"
         case IntakeState.awaitingChoice.rawValue, IntakeState.parked.rawValue: return "choose a fidelity"
@@ -97,7 +91,8 @@ struct FlightControlSidebarStatus: Equatable {
             case .waitingOnYou: return "answer its needs"
             case .stalled: return "it stopped making progress"
             case .unstaffed: return "no agent took its ready work"
-            case .waiting: return "waiting on a gate for a day"
+            case .landing: return "its landing stopped"
+            case .waiting: return "waiting on \(s.waitingOn ?? "a gate") for a day"
             // A pause by hand never needs you, so a paused plan that does paused itself.
             case .paused: return "its swarm paused itself, resume it"
             default: return "check its tasks"
@@ -159,6 +154,7 @@ final class FlightControlSidebarModel: ObservableObject {
         .derive(service.intakes(forProject: path)
             .filter(IntakeSummaryProjection.isListed)
             .map { IntakeSummaryProjection.summary($0, tape: service.tapes[$0.id], seats: nil, needsAttention: service.needsAttention($0),
+                                                   threadsNeedingYou: IntakeThreadProjection.needingYou(intake: $0.id, service: service),
                                                    status: service.displayStatus($0)) })
     }
 

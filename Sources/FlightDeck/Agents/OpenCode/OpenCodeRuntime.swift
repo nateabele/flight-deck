@@ -27,6 +27,10 @@ final class OpenCodeRuntime: AgentRuntime {
         /// root's own `session.status` says — OpenCode keeps reporting the blocked turn `busy`.
         var openRequests: Set<String> = []
         var busyChildren: Set<String> = []
+        /// This turn's running tools, by call id, and the calls a permission was asked for. The two
+        /// events come in either order (captured both ways), and the mirror needs only their overlap.
+        var startedCalls: [String: String] = [:]
+        var askedCalls: Set<String> = []
         var syncing = false
         var syncAgain = false
     }
@@ -178,6 +182,7 @@ final class OpenCodeRuntime: AgentRuntime {
                     if !written.open.contains(requestID) {
                         for case .prompt(_, let line) in OpenCodeEventMapper.signals(type: type, properties: request) {
                             append(line, to: source.mirror)
+                            appendCall(askedFor: line, in: &source)
                         }
                     }
                     source.openRequests.insert(requestID)
@@ -320,6 +325,8 @@ final class OpenCodeRuntime: AgentRuntime {
             // permission ends the turn, and a server-side abort drops pending requests.
             source.openRequests.removeAll()
             source.busyChildren.removeAll()
+            source.startedCalls.removeAll()
+            source.askedCalls.removeAll()
             sources[id] = source
             syncSoon(id)
             source.subscribers.emit(.subagentCount(0))
@@ -342,9 +349,12 @@ final class OpenCodeRuntime: AgentRuntime {
             return
         case .prompt(_, let line):
             record(line, in: &source)
-            sources[id] = source
             append(line, to: source.mirror)
+            appendCall(askedFor: line, in: &source)
+            sources[id] = source
             return
+        case .toolStarted(_, let call, let line):
+            started(call, line, in: &source)
         }
         sources[id] = source
     }
@@ -365,6 +375,9 @@ final class OpenCodeRuntime: AgentRuntime {
         case .prompt(_, let line):
             record(line, in: &source)
             append(line, to: source.mirror)
+            appendCall(askedFor: line, in: &source)
+        case .toolStarted(_, let call, let line):
+            started(call, line, in: &source)
         default:
             // A child's own turn ending, failing, or being titled is not the tab's.
             break
@@ -385,10 +398,25 @@ final class OpenCodeRuntime: AgentRuntime {
         }
     }
 
+    /// Writes what is known of the call a permission request is for, if it has begun.
+    private func appendCall(askedFor line: String, in source: inout Source) {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              object["type"] as? String == "prompt.asked", let call = object["call"] as? String else { return }
+        source.askedCalls.insert(call)
+        if let started = source.startedCalls[call] { append(started, to: source.mirror) }
+    }
+
+    /// Repeated for every piece of a tool's output, so only the first counts.
+    private func started(_ call: String, _ line: String, in source: inout Source) {
+        guard source.startedCalls.updateValue(line, forKey: call) == nil, source.askedCalls.contains(call) else { return }
+        append(line, to: source.mirror)
+    }
+
     private static func session(of signal: OpenCodeSignal) -> String {
         switch signal {
         case .activity(let s, _), .turnEnded(let s), .turnAborted(let s), .apiError(let s, _),
-             .title(let s, _), .created(let s, _), .messageSettled(let s), .prompt(let s, _):
+             .title(let s, _), .created(let s, _), .messageSettled(let s), .prompt(let s, _),
+             .toolStarted(let s, _, _):
             return s
         }
     }

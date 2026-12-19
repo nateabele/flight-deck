@@ -33,6 +33,14 @@ public enum AgentNames {
 
     /// Every name with no number.
     static let pairs = first.flatMap { a in second.map { a + $0 } }
+    private static let known = Set(pairs)
+
+    /// Whether `name` is one of these, with or without a number: both words of it. Either alone is a word
+    /// like any other, and can be a client's.
+    public static func isOne(_ name: String) -> Bool {
+        let pair = name.prefix { !$0.isNumber }, number = name.dropFirst(pair.count)
+        return known.contains(String(pair)) && number.count < 5 && number.allSatisfy(\.isNumber)
+    }
 
     /// Two capitalized words, not in `taken` in any case. A number is added only when every pair
     /// is taken.

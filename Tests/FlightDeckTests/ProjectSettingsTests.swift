@@ -50,6 +50,17 @@ final class ProjectSettingsTests: XCTestCase {
         XCTAssertFalse(settings.isEmpty, "an approval is a stored choice")
         let back = try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(back.laneCommandsApproved, "abc123")
+        var stopped = ProjectSettings()
+        stopped.laneCommandsFinishing = "abc123"
+        XCTAssertFalse(stopped.isEmpty, "branches that exist still need it")
+        XCTAssertEqual(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(stopped)).laneCommandsFinishing, "abc123")
         XCTAssertNil(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(ProjectSettings())).laneCommandsApproved)
+    }
+
+    func testTheChoiceOfBranchesBesideWorktreesSurvivesARoundTrip() throws {
+        let settings = ProjectSettings(lanesBesideWorktrees: true)
+        XCTAssertFalse(settings.isEmpty, "a choice is kept")
+        XCTAssertEqual(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(settings)).lanesBesideWorktrees, true)
+        XCTAssertNil(try JSONDecoder().decode(ProjectSettings.self, from: JSONEncoder().encode(ProjectSettings())).lanesBesideWorktrees)
     }
 }

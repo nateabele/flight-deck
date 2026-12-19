@@ -64,6 +64,52 @@ struct GrokOpenPromptReader: AgentOpenPromptReader {
             .lastPathComponent
     }
 
+    /// Every unanswered call of this turn, the tab's own and those of each child holding a card. grok
+    /// raises several in the same millisecond and draws a child's card in the parent's terminal, and
+    /// no file says whose is up: a Yes meant for the child's `npm test` would press the parent's push.
+    func pendingCalls(for open: OpenPrompt, inTranscriptAt url: URL, tail lines: [SourceLine]) -> [PendingToolCall]? {
+        guard var calls = Self.openCalls(in: lines) else { return nil }
+        for child in childrenHoldingPermission(url) {
+            // A child's first message is its only one, so its whole file is the turn.
+            let lines = GrokSubagents.tailLines(of: child.appendingPathComponent(GrokSessionFiles.transcriptName), maxBytes: 8 << 20)
+            // A child known to hold a card, with no call to show for it, is one that cannot be judged.
+            // It has a directory of its own, which the folder its session is in is named after.
+            guard let directory = child.deletingLastPathComponent().lastPathComponent.removingPercentEncoding, directory.hasPrefix("/"),
+                  let held = Self.openCalls(in: lines, directory: directory), !held.isEmpty else { return [] }
+            calls += held
+        }
+        guard calls.contains(where: { $0.id == open.callID }),
+              // A plan review is the person's: its overlay takes letters as commands.
+              !calls.contains(where: { $0.call.tool == GrokPlanGate.tool }) else { return [] }
+        return calls.map(\.call)
+    }
+
+    /// The toolsets grok's own tools come from, as its records name them. `write` is from its
+    /// `opencode` set (`Fixtures/Grok/tool-calls.captured.jsonl`).
+    private static let ownNamespaces: Set<String> = ["grok_build", "opencode"]
+
+    /// Nil when `lines` does not reach back to the start of the turn: a call from before them may be
+    /// the one on screen. Without the calls that only wait on a child, which raise no card.
+    private static func openCalls(in lines: [SourceLine], directory: String? = nil) -> [(id: String, call: PendingToolCall)]? {
+        let items = lines.flatMap { GrokTimelineMapper.items(inLine: $0.text, at: $0.offset) }
+        let start = items.lastIndex { $0.kind == .userTurn }
+        guard start != nil || lines.first?.offset == 0 else { return nil }
+        let answered = Set(items.filter { $0.kind == .toolResult }.compactMap(\.body.callID))
+        let open = Set(items[(start ?? 0)...].filter { $0.kind == .toolCall }.compactMap(\.body.callID)).subtracting(answered)
+        // From the record itself: the row keeps neither the input's types nor whose tool it is.
+        return lines.compactMap { line in
+            guard let record = (try? JSONSerialization.jsonObject(with: Data(line.text.utf8))) as? [String: Any],
+                  let update = (record["params"] as? [String: Any])?["update"] as? [String: Any],
+                  update["sessionUpdate"] as? String == "tool_call",
+                  let id = update["toolCallId"] as? String, open.contains(id) else { return nil }
+            let tool = GrokTimelineMapper.toolName(update) ?? ""
+            guard !GrokSubagents.waitingTools.contains(tool) else { return nil }
+            let own = (update["_meta"] as? [String: Any])?["x.ai/tool"] as? [String: Any]
+            return (id, PendingToolCall(agent: .grok, tool: tool, input: update["rawInput"] as? [String: Any] ?? [:],
+                                        isBuiltIn: ownNamespaces.contains(own?["namespace"] as? String ?? ""), directory: directory))
+        }
+    }
+
     /// A child's card, vouched for by the child's own `events.jsonl` (an unresolved
     /// `permission_requested`) rather than by a hook log, which grok tabs do not have.
     func vouchedSubagentPrompt(inTranscriptAt url: URL, agent: String) -> OpenPrompt? {

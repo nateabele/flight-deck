@@ -9,14 +9,6 @@ import SwiftUI
 struct SearchOverlayView: View {
     @ObservedObject var model: SearchModel
     var onActivate: (SearchResult) -> Void
-    var onDismiss: () -> Void
-
-    /// Past this many rows the list scrolls instead of the card growing. Eight is where the
-    /// card stops feeling like a menu and starts feeling like a window.
-    private static let maximumVisibleRows = 8
-    private static let rowHeight: CGFloat = 46
-
-    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,33 +26,13 @@ struct SearchOverlayView: View {
                 cloudFooter(cloud)
             }
         }
-        .frame(width: 680)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator.opacity(0.6)))
-        .shadow(radius: 30, y: 12)
-        // The height spring. Driven by the result *count* rather than by the array, so a
-        // rerank that returns the same number of rows does not re-animate — animating twice
-        // for one keystroke is what makes a panel like this feel cheap.
-        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: model.results.count)
-        .onAppear { fieldFocused = true }
+        .overlayCard(rows: model.results.count)
     }
 
     private var field: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search sessions and conversations", text: $model.query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 19))
-                .focused($fieldFocused)
-                .onSubmit { if let result = model.activateSelection() { onActivate(result) } }
-            if !model.query.isEmpty {
-                Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.tertiary)
-            }
+        OverlayField(prompt: "Search sessions and conversations", query: $model.query) {
+            if let result = model.activateSelection() { onActivate(result) }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
     }
 
     private var list: some View {
@@ -75,9 +47,7 @@ struct SearchOverlayView: View {
                     }
                 }
             }
-            .frame(height: min(
-                CGFloat(model.results.count), CGFloat(Self.maximumVisibleRows)
-            ) * Self.rowHeight)
+            .frame(height: OverlayStyle.listHeight(model.results.count))
             .onChange(of: model.selectedID) { id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id, anchor: .center) }
@@ -140,7 +110,7 @@ private struct SearchResultRow: View {
                 // over — the bug this grouping exists to fix.
                 if !result.isContinuation {
                     HStack(spacing: 7) {
-                        Text(highlightedTitle).font(.system(size: 13, weight: .semibold))
+                        Text(highlightedTitle).font(OverlayStyle.titleFont)
                         Text(result.locationLabel).font(.system(size: 11)).foregroundStyle(.secondary)
                         if let agentSymbolName {
                             Image(systemName: agentSymbolName)
@@ -174,14 +144,14 @@ private struct SearchResultRow: View {
             // "2025 yr ago".
             if result.recency != .distantPast {
                 Text(result.recency, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+                    .font(OverlayStyle.dateFont).foregroundStyle(.tertiary)
                     .padding(.top, 3)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        .frame(height: 46, alignment: .top)
-        .background(isSelected ? Color.accentColor.opacity(0.22) : .clear)
+        .frame(height: OverlayStyle.rowHeight, alignment: .top)
+        .background(isSelected ? OverlayStyle.selection : .clear)
     }
 
     private var symbol: String {

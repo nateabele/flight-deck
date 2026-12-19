@@ -45,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// File ▸ New … Session; built once the store exists (`installToolsMenu`).
     @MainActor
     private var newSessionMenu: NewSessionMenuController?
+    /// View ▸ Hide Plan; built with it.
+    @MainActor
+    private var stageMenu: StageMenuController?
 
     /// Watches `PreferencesStore.tools` so the menu stays in sync with edits made in the
     /// Settings window. Torn down implicitly on dealloc, same as any other `AnyCancellable`.
@@ -57,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var searchIndex: SQLiteSearchIndex?
     private var searchModel: SearchModel?
     private var searchPanel: SearchPanel?
+    private var bookmarksPanel: BookmarksPanel?
     private var searchBuildTask: Task<Void, Never>?
     /// Pulls Claude Code Web sessions into `searchIndex` every five minutes, starting once the
     /// launch backfill is done. The only part of search that touches the network.
@@ -121,6 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Stream H: the turn disks, container folders and proxy sockets of agent VMs whose
         // owner died with a crash.
         AgentMicroVM.sweepAtStartup()
+        // A collected bug report nobody sent or discarded is deleted after a week.
+        BugReportFolder.keepPruned(BugReportCollector.livePlaces().reports)
         installToolsMenu()
         installPaneMenus()
         // Same order-independent retry `installToolsMenu` gets, and for the same reason: the
@@ -230,6 +236,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if newSessionMenu == nil { newSessionMenu = NewSessionMenuController(store: store, preferences: preferences) }
+        if stageMenu == nil {
+            stageMenu = StageMenuController(stages: store.guideStages) { [weak store] in
+                store?.selectedProjectID == nil ? store?.selectedSessionID : nil
+            }
+        }
         installStoreMenus()
     }
 
@@ -243,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let mainMenu = NSApp.mainMenu {
             toolsMenu.install(in: mainMenu)
             newSessionMenu?.install(in: mainMenu)
+            stageMenu?.install(in: mainMenu)
         } else if attempt < 50 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 MainActor.assumeIsolated { self?.installStoreMenus(attempt: attempt + 1) }
@@ -403,6 +415,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // reporting into the index from its first message, rather than only sessions
         // attached after this line, is worth not leaving to that safety net.
         store.searchIndex = index
+        let bookmarks = BookmarkService(
+            directory: FlightDeckApp.stateDirectory() ?? FileSessionPersistence.defaultDirectory(),
+            preferences: { [weak store] in store?.preferences?.bookmarks ?? BookmarkPreferences() },
+            // An open tab's name first; a closed conversation's is the one search shows.
+            sessionTitle: { [weak store] id in store?.title(ofConversation: id) ?? (try? index.conversationName(id)) ?? nil },
+            publish: { [weak store] in store?.recordBookmarks($0) })
+        store.bookmarks = bookmarks
+        bookmarks.start(index: index)
+        bookmarksPanel = BookmarksPanel(
+            service: bookmarks, open: { [weak store] in store?.showBookmark($0) },
+            openSettings: { [weak store] in PreferencesOpener.open(store?.preferences, tab: .tools, section: .bookmarks) })
+        for (name, toggles) in [(Notification.Name.flightDeckToggleBookmarks, true), (.flightDeckShowBookmarks, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let panel = self?.bookmarksPanel, let host = SessionWindow.main else { return }
+                    if toggles, panel.isPresented { panel.dismiss() } else { panel.present(over: host) }
+                }
+            }
+        }
 
         // The working directories of the Claude transcripts the backfill discovered, kept from
         // its last walk so the checkout registry never rescans the disk for them.
@@ -487,6 +518,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // No new network requests once quitting has begun.
         if let cloudSync { Task { await cloudSync.stop() } }
+        // Prompts the tower holds for a busy session live only in memory: the log counts them
+        // (never quotes them), and each goes out on the tower's `news`, which the phone plan
+        // speaks. Until a listener exists, the count in the log is all that is left of them.
+        MainActor.assumeIsolated { FleetService.current?.shutdownTower() }
         // `SessionStore.current` is the second, order-independent way to find the store. The
         // notification above only arrives because `FlightDeckApp` builds the store lazily, for
         // a reason that has nothing to do with this file; a future change constructing it

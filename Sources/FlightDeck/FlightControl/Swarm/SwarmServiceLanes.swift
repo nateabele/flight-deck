@@ -30,6 +30,13 @@ extension SwarmService {
         }
     }
 
+    /// Before a swarm starts beside another one: whether the project's agents use worktrees of their own must be
+    /// known by then, as `LaneKeeper.choose` does not wait for git. Costs nothing where no other swarm is live.
+    func readOwnWorktrees(project: String, startingFor intake: UUID?) async {
+        guard let ownWorktrees, let intake, liveRecords(forProject: project).contains(where: { $0.intake != intake }) else { return }
+        await ownWorktrees.look(project)
+    }
+
     /// An older build keeps a swarm's `lane` and drops the rest. Such a lane gets the lowest free number, and
     /// one at work is made ready again: its folder is there before its copies and its setup are.
     static func numberLanes(_ records: inout [SwarmRecord]) {
@@ -145,6 +152,14 @@ extension SwarmService {
             : .waitingForCode(id: missing.prerequisite, title: title)
     }
 
+    /// Of the closed `tasks`, those that have not reached the swarm's checkout: closed on another branch, and
+    /// not merged here. A stopped agent is not woken for them (`BlockedAgentWaker`). Nothing, and no git call,
+    /// in a project with no lane.
+    func codeNotThere(_ tasks: Set<String>, swarm: SwarmRecord) async -> Set<String> {
+        guard !tasks.isEmpty, keepsLane(project: swarm.project), let laneCode else { return [] }
+        return await laneCode.absent(tasks, in: swarm)
+    }
+
     // MARK: Ending
 
     func isUnlanded(_ swarm: UUID) async -> Bool {
@@ -195,7 +210,9 @@ extension SwarmService {
         case .removed:
             text = "\(lane.branch) is on \(main), so its worktree is in the Trash and its branch is gone"
             laneRemoved(record.id)
-        case .kept(let why): text = "\(lane.branch) is kept in \(lane.worktree): \(why)"
+        case .kept(let why):
+            laneKept(record.id, because: why)
+            text = "\(lane.branch) is kept in \(lane.worktree): \(why)"
         }
         // One that is kept is tried at each start of the app, and said once.
         if store.log(swarm: record.id).last(where: { $0.kind == .lane })?.detail != text {

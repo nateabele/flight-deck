@@ -33,8 +33,8 @@ context menu, on a throwaway repo under your home directory).
    and the repo's hooks, AGENTS.md and `.beads` are unchanged (`git status`).
 
 Also look at, once each:
-- Quit and reopen Flight Deck mid-swarm: the header shows "Swarm paused after restart · Resume";
-  nothing is claimed until **Resume Swarm** (project context menu).
+- Quit and reopen Flight Deck mid-swarm: the header never says the swarm is paused, and
+  its next ready task is claimed within about 30 s, with nothing pressed.
 - **Remove Flight Control from Repo…** on a project that has it off (offered only while the guard
   or task-sync hook is still installed): the confirmation lists the guard, the task-sync hook and
   the AGENTS.md section, and says the task data stays. Afterwards expect an `AGENTS.md.bak` next to

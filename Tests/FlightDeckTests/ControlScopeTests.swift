@@ -17,7 +17,7 @@ final class ControlScopeTests: XCTestCase {
     }
     private var fleetWide: [FleetCommand] {
         [.newSession(project: project), .reopenClosed(session: other),
-         .setProjectCollapsed(id: project, isCollapsed: true)]
+         .setProjectCollapsed(id: project, isCollapsed: true), .bookmark(id: other, action: .remove)]
     }
     private let reads: [FleetRequest] = [.timeline(session: UUID(), anchor: .latest, limit: 5),
         .newSessionOptions(project: UUID()), .recentlyClosed, .macEndpoints, .conversations,
@@ -31,6 +31,19 @@ final class ControlScopeTests: XCTestCase {
             }
             XCTAssertTrue(ControlScope.permits(open, level: .full, caller: caller))
         }
+    }
+
+    func testATabMayBookmarkOnlyAsItself() {
+        func may(_ session: UUID?, _ level: ControlScopeLevel, _ caller: ControlCaller) -> Bool {
+            ControlScope.permits(.bookmarkAdd(WireBookmarkRequest(path: "/a.md", session: session)), level: level, caller: caller)
+        }
+        XCTAssertTrue(may(me, .ownSession, .session(me)))
+        XCTAssertTrue(may(nil, .ownSession, .session(me)))
+        XCTAssertFalse(may(other, .ownSession, .session(me)))
+        XCTAssertTrue(may(other, .full, .session(me)))
+        XCTAssertFalse(may(me, .readOnly, .session(me)))
+        XCTAssertFalse(may(nil, .ownSession, .invalid))
+        XCTAssertTrue(may(other, .readOnly, .human))
     }
 
     func testAHumanShellIsNeverScoped() {
@@ -297,5 +310,20 @@ final class ControlScopeTests: XCTestCase {
         XCTAssertEqual(ControlScope.flightControlLevel(defaults), .ownProject)
         defaults.set("bogus", forKey: ControlScope.flightControlDefaultsKey)
         XCTAssertEqual(ControlScope.flightControlLevel(defaults), .followsLevel)
+    }
+
+    /// Ruling R4: the tower acts on any session (it closes, answers and allows across the fleet),
+    /// so a tab's agent reaches it only when the user left scope at full. A human shell is
+    /// unscoped as always, and a planning runner never.
+    func testATowerRequestNeedsFullReach() {
+        let tower = FleetRequest.tower(TowerRequest(text: "close Billing", token: UUID()))
+        XCTAssertTrue(ControlScope.permits(tower, level: .full, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(tower, level: .ownSession, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(tower, level: .readOnly, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(tower, level: .ownSession, caller: .invalid))
+        for level in ControlScopeLevel.allCases {
+            XCTAssertTrue(ControlScope.permits(tower, level: level, caller: .human), "\(level)")
+            XCTAssertFalse(ControlScope.permits(tower, level: level, caller: .intakeRunner(myIntake)), "\(level)")
+        }
     }
 }

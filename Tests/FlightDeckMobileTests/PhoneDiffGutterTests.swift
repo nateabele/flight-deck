@@ -87,8 +87,8 @@ final class PhoneDiffGutterTests: XCTestCase {
     }
 
     func testAnIntakeWithAsksWaitingCountsAsNeedingYouAndSaysWhy() {
-        XCTAssertNil(IntakeRowStyle.badge([summary()]))
-        XCTAssertEqual(IntakeRowStyle.badge([summary(threads: 2), summary(attention: true), summary()]), "2 need you")
+        XCTAssertEqual(IntakeRowStyle.plansNeedingYou([summary()]), 0)
+        XCTAssertEqual(IntakeRowStyle.plansNeedingYou([summary(threads: 2), summary(attention: true), summary()]), 2)
         XCTAssertEqual(IntakeRowStyle.threadsBadge(summary(threads: 1)), "1 ask needs you")
         XCTAssertEqual(IntakeRowStyle.threadsBadge(summary(threads: 3)), "3 asks need you")
         XCTAssertNil(IntakeRowStyle.threadsBadge(summary()))

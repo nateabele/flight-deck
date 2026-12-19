@@ -107,6 +107,25 @@ final class VoiceSession {
     @ObservationIgnored private let permissions: VoicePermissions
     @ObservationIgnored private let scheduler: VoiceScheduler
 
+    /// What was spoken to each prompt this phone sent and the Mac has not yet typed or dropped,
+    /// by token. `turns` cannot serve: it forgets after 60 s and `promptExpired` comes at 900.
+    /// An entry goes when its prompt is typed, expired or refused by the Mac, and
+    /// `spokenPromptLife` after it was spoken (a send that timed out may never hear from the Mac
+    /// again), so the record cannot outgrow what is in flight.
+    ///
+    /// **Not when its session leaves the fleet.** A close and reopen restarts a session under the
+    /// same id and the Mac keeps its queue, so the prompt can still expire after the gap.
+    @ObservationIgnored private var spokenPrompts: [UUID: (session: UUID, text: String, at: Date)] = [:]
+    /// Past the Mac's 900 s expiry, with room for a phone that was away.
+    private static let spokenPromptLife: TimeInterval = 30 * 60
+    /// Never-delivered lines that have not started playing, by prompt token: they came due while
+    /// voice was off, or a tap, "stop" or a dropped link emptied the queue before their turn. Each
+    /// `turnOn` queues them, and each leaves as it starts, so one cut part-way counts as heard
+    /// and none is said twice. They are not queued again before the next `turnOn`.
+    /// The line is resolved at expiry, so a session renamed or gone by the next `turnOn` is
+    /// still named as it was then.
+    @ObservationIgnored private var unheard: [(token: UUID, line: String)] = []
+
     @ObservationIgnored private var announcer = Announcer()
     @ObservationIgnored private var lastAnnounced: UUID?
     /// The next snapshot is read as a baseline: just turned on, or just reconnected.
@@ -142,6 +161,7 @@ final class VoiceSession {
         queue.onIdleAfterPrompting = { [weak self] in self?.openFollowUp() }
         fleet.onSessionsChanged = { [weak self] previous, next in self?.sessionsChanged(previous, next) }
         fleet.onPromptTyped = { [weak self] session, token in self?.promptTyped(session, token) }
+        fleet.onPromptExpired = { [weak self] session, token in self?.promptExpired(session, token) }
     }
 
     // MARK: On and off (§4.1)
@@ -177,6 +197,8 @@ final class VoiceSession {
         needsBaseline = true
         wasConnected = fleet.isConnected
         scheduleFlush()
+        // The queue is empty here (`turnOff` cut it), so nothing is queued twice.
+        for (token, line) in unheard { sayNeverDelivered(line, token: token) }
         return true
     }
 
@@ -392,7 +414,35 @@ final class VoiceSession {
 
     // MARK: Announcements (§4.2)
 
+    /// The commander recorded a prompt it is about to send. See `spokenPrompts`.
+    func noteSpokenPrompt(token: UUID, session: UUID, text: String) {
+        let now = scheduler.now()
+        spokenPrompts = spokenPrompts.filter { now.timeIntervalSince($0.value.at) < Self.spokenPromptLife }
+        spokenPrompts[token] = (session, text, now)
+    }
+
+    /// The Mac itself refused the send, so it holds nothing that could expire.
+    func forgetSpokenPrompt(token: UUID) { spokenPrompts[token] = nil }
+
+    /// The Mac dropped a queued prompt unsent. Said only for one this phone spoke; a prompt typed
+    /// on the screen has its own failed row, and one already typed was delivered after all.
+    private func promptExpired(_ session: UUID, _ token: UUID) {
+        guard let spoken = spokenPrompts.removeValue(forKey: token) else { return }
+        guard let wire = fleet.voiceSessions.first(where: { $0.id == session }) else { return }
+        let line = VoiceLines.neverDelivered(wire.title, text: spoken.text)
+        unheard.append((token, line))
+        if isOn { sayNeverDelivered(line, token: token) }
+    }
+
+    /// Queues one of `unheard`, which it leaves once it starts playing.
+    private func sayNeverDelivered(_ line: String, token: UUID) {
+        queue.enqueue(line, tier: 1, earcon: .failed, onStart: { [weak self] in
+            self?.unheard.removeAll { $0.token == token }
+        })
+    }
+
     private func promptTyped(_ session: UUID, _ token: UUID) {
+        spokenPrompts[token] = nil
         if turns.typed(token: token, at: scheduler.now()) == nil {
             turns.nonVoicePromptTyped(session: session)
         }
@@ -535,21 +585,32 @@ final class VoiceSession {
             return
         }
         fleet.fetchOpenPrompt(for: session.id) { [weak self] prompt in
-            // Connected as well: a fetch that answers after "Lost the Mac." describes a fleet
-            // the phone can no longer see, and must not be the line after that one (§7).
-            guard let self, isOn, fleet.isConnected,
-                  fleet.voiceSessions.first(where: { $0.id == session.id })?.activity == "waiting"
-            else { return }
-            let line: String? = switch prompt {
-            case .permission(_, let tool, let summary)?:
-                VoiceLines.permission(session.title, tool: tool, summary: summary)
-            case .question(_, let questions)?:
-                questions.first.map { VoiceLines.question($0, offerOther: session.acceptsTypedAnswers) }
-            case .signIn?, nil:
-                nil
-            }
-            if let line { queue.enqueue(line, tier: 1, earcon: nil, opensFollowUp: true) }
+            self?.speakFetched(prompt, for: session)
         }
+    }
+
+    /// Speaks a prompt `fetchOpenPrompt` already answered, so a caller that fetched it for its
+    /// own reasons ("read it") does not fetch a second time. The checks are the ones a read-out
+    /// needs when the answer lands late. False when nothing was said: a read-out nobody asked for
+    /// may end there, but "read it" must answer some other way.
+    @discardableResult
+    func speakFetched(_ prompt: OpenPrompt?, for session: WireSession) -> Bool {
+        // Connected as well: a fetch that answers after "Lost the Mac." describes a fleet
+        // the phone can no longer see, and must not be the line after that one (§7).
+        guard isOn, fleet.isConnected,
+              fleet.voiceSessions.first(where: { $0.id == session.id })?.activity == "waiting"
+        else { return false }
+        let line: String? = switch prompt {
+        case .permission(_, let tool, let summary)?:
+            VoiceLines.permission(session.title, tool: tool, summary: summary)
+        case .question(_, let questions)?:
+            questions.first.map { VoiceLines.question($0, offerOther: session.acceptsTypedAnswers) }
+        case .signIn?, nil:
+            nil
+        }
+        guard let line else { return false }
+        queue.enqueue(line, tier: 1, earcon: nil, opensFollowUp: true)
+        return true
     }
 
     /// A voice reply with nothing to say aloud: all code, or the fetch failed.

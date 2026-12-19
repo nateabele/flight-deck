@@ -175,12 +175,15 @@ final class SessionTimelineModel {
 
     /// How many pages of history the phone keeps ahead of the reader.
     ///
-    /// Three, because one is not a buffer. A page is `TimelineLimits.defaultLimit` records
-    /// and a flick covers that, so a single page of runway puts the reader back on a spinner
-    /// — which is the wait the "Load earlier" button used to make explicit, now made
-    /// surprising. Three pages is roughly the distance a fast scroll covers in the time a
-    /// page takes to arrive on a slow link, and it is a ceiling rather than a quota: a
-    /// conversation with two pages of history left fetches two.
+    /// Three, because one is not a buffer. A page is `TimelineLimits.defaultLimit` records and a
+    /// flick covers that, so a single page of runway puts the reader back on a spinner — which
+    /// is the wait the "Load earlier" button used to make explicit, now made surprising. Three
+    /// is roughly the distance a fast scroll covers in the time a page takes to arrive on a slow
+    /// link, and it is a ceiling rather than a quota: a conversation with two pages of history
+    /// left fetches two.
+    ///
+    /// The last of them waits (`lastPageDelay`): two already put a full screen of history above
+    /// the reader, and the third is only there so a slow link does not catch them up.
     ///
     /// Deliberately not "all of it". Backfilling a whole transcript is unbounded work on a
     /// phone, and `maxPageBytes` says a page can be 128 KB.
@@ -341,6 +344,15 @@ final class SessionTimelineModel {
     /// fetch that jumped the queue — so the intent has to outlive any one of them or the
     /// remaining pages are simply dropped.
     @ObservationIgnored private var wantsOlder = false
+    /// How long a run waits before its last page, so that one does not land in the middle of the
+    /// fling or bounce that started the run. A `var` only so a test can shorten it, the same
+    /// device as `promptRetries`.
+    @ObservationIgnored var lastPageDelay: Duration = .milliseconds(500)
+    /// The wait itself, while a run is in it.
+    @ObservationIgnored private var lastPagePause: Task<Void, Never>?
+    /// Whether this run has had its wait. Outlives the task, because the slot can be taken by a
+    /// forward read when the wait ends, and the page is then owed to whoever frees it.
+    @ObservationIgnored private var lastPageIsDue = false
     /// A forward fetch that was refused because a prefetch held the slot, owed back.
     ///
     /// **The live edge outranks the runway**, which is why this exists at all. Every fetch
@@ -775,8 +787,21 @@ final class SessionTimelineModel {
     /// Clearing `olderFailure` here is what makes a retry a retry: the screen re-arms this on
     /// the reader's own scroll, and a reason left over from the last attempt sitting above a
     /// running one is the same stale-explanation defect `topNotice` is suppressed for.
+    ///
+    /// **A run already going is left to finish, not started over.** Every page that lands moves
+    /// what the screen asks from — the trigger row, and the spinner's own task — so each one asks
+    /// again, and a fresh allowance per page is a run with no end. Nothing is lost by refusing:
+    /// the page still to come puts the reader a page further from the top than they are now.
+    ///
+    /// **Except while it waits for its last page.** An ask then is from a reader who is at the
+    /// top again already, usually with a finger holding the list there, and they get the next run
+    /// at once rather than a pause every third page.
     func prefetchOlder() {
-        guard feed.hasOlder, let anchor = feed.olderAnchor else { return }
+        guard !wantsOlder || lastPagePause != nil,
+              feed.hasOlder, let anchor = feed.olderAnchor else { return }
+        lastPagePause?.cancel()
+        lastPagePause = nil
+        lastPageIsDue = false
         olderRun = 0
         olderFailure = nil
         wantsOlder = true
@@ -1707,7 +1732,22 @@ final class SessionTimelineModel {
         guard wantsOlder else { return }
         guard olderRun < Self.prefetchPages, feed.hasOlder, let anchor = feed.olderAnchor
         else { return wantsOlder = false }
+        if olderRun == Self.prefetchPages - 1, !lastPageIsDue { return pauseBeforeLastPage() }
         fetch(anchor: anchor, older: true, quiet: true)
+    }
+
+    private func pauseBeforeLastPage() {
+        // A poll that lands during the wait drains too, and must not start it over.
+        guard lastPagePause == nil else { return }
+        let delay = lastPageDelay
+        lastPagePause = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.lastPagePause = nil
+            self.lastPageIsDue = true
+            // With a read already out, its answer drains and finds the page due.
+            if self.inFlight == nil { self.drain() }
+        }
     }
 
     /// Which screen a refusal puts up.

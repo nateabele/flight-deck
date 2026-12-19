@@ -186,9 +186,12 @@ final class HandoffDriver: HandoffDecisionSink {
         guard let resolved = await capacity(for: agent, original) else { return }
         let (block, lease) = resolved
 
+        // Before the files are read, as it may wait for git. An agent in a lane has no other checkout.
+        let worktrees = original.task.lane == nil ? await host.ownWorktrees(for: original.task) : nil
         var request = original
         if let files = host.reservedFiles(of: agent.session) { request.reservedFiles = files }
-        let result = await spawner.spawn(task: request.task, block: block, lease: lease, firstPrompt: HandoffPrompt.render(request, stack: host.sharedStack(for: request.task)))
+        let result = await spawner.spawn(task: request.task, block: block, lease: lease, firstPrompt: HandoffPrompt.render(request, stack: host.sharedStack(for: request.task),
+                                                                                         ownWorktrees: worktrees))
 
         switch result {
         case .failure(let error):

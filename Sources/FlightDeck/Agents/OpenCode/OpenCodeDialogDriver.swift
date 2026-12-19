@@ -31,7 +31,9 @@ struct OpenCodeDialogDriver: AgentDialogDriver {
     /// One Escape. Live-probed on both dialogs: on a permission request it is a real refusal —
     /// OpenCode emitted `permission.replied` with `reply: "reject"` and ended the turn — and on
     /// a question it is the advertised `esc dismiss`.
-    func deny(_ injector: TextInjecting) {
+    @discardableResult
+    func deny(_ injector: TextInjecting) -> Bool {
         injector.sendEscape()
+        return true
     }
 }

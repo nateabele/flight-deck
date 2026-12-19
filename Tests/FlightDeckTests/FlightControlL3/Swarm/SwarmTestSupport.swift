@@ -97,6 +97,10 @@ final class FakeSwarmBackend: SwarmBackend {
         statusListCalls += 1
         return statusListFails ? nil : statuses.mapValues(\.status)
     }
+    /// Task → what it depends on; `dependencyFails` answers nil.
+    var dependsOn: [String: [String]] = [:]
+    var dependencyFails = false
+    func dependencies(of id: String, project: URL) async -> [String]? { dependencyFails ? nil : dependsOn[id] ?? [] }
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome {
         await during?("claim \(id)")
         claims.append(ClaimCall(task: id, actor: actor)); log.add("claim \(id) \(actor)")
@@ -128,7 +132,13 @@ final class FakeSwarmBackend: SwarmBackend {
         if estimateFails.contains(id) { return false }
         estimates.append((id, minutes)); return true
     }
-    func openNeeds(project: URL) async -> [OpenNeed] { openNeedsCalls += 1; return needs }
+    /// Runs inside `openNeeds`, before it answers.
+    var onOpenNeeds: (() async -> Void)?
+    func openNeeds(project: URL) async -> [OpenNeed] {
+        openNeedsCalls += 1
+        await onOpenNeeds?()
+        return needs
+    }
     func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
         await onCreateNeed?()
         if createNeedFails { return nil }
@@ -325,9 +335,11 @@ final class SwarmRig {
     var resetPatience = SwarmTiming.resetPatience
     /// Agents that said BLOCKED:.
     var blocked: Set<UUID> = []
+    /// Agents that said WAITING:.
+    var waiting: Set<UUID> = []
     /// What each agent's transcript says; `.notStarted` unless scripted.
     var evidence: [UUID: TurnEvidence] = [:]
-    var mayRetry = true
+    var mayStart = true
     /// Runs when the controller asks for catalogs, so a test can act inside `plan`'s await.
     var onCatalogs: (() -> Void)?
     var projectURL: URL { URL(fileURLWithPath: SwarmFixtures.project, isDirectory: true) }
@@ -351,7 +363,8 @@ final class SwarmRig {
                      locks: { [locks] in locks }, resetPatience: resetPatience,
                      waitsOnPerson: { [weak self] in self?.blocked.contains($0) ?? false },
                      turnEvidence: { [weak self] id, _ in self?.evidence[id] ?? .notStarted },
-                     mayRetry: { [weak self] in self?.mayRetry ?? true })
+                     waitsOnWork: { [weak self] in self?.waiting.contains($0) ?? false },
+                     mayStart: { [weak self] in self?.mayStart ?? true })
     }
 
     @discardableResult
@@ -385,6 +398,14 @@ final class SwarmRig {
     func run(_ controller: SwarmController) async {
         await controller.tick()
         await controller.settle()
+    }
+}
+
+extension SwarmController {
+    /// The watcher's report, as `SwarmService` passes it on.
+    func taskSetChanged(inProgress: Set<String>) async {
+        deps.inProgress.take(inProgress)
+        await taskSetChanged()
     }
 }
 

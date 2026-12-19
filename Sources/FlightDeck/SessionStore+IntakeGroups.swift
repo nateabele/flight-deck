@@ -129,6 +129,16 @@ extension SessionStore {
         return true
     }
 
+    /// The row ← and → open and close: what `setSelectedProjectCollapsed` and then
+    /// `setSelectedIntakeCollapsed` act on.
+    var selectedDisclosureRow: SidebarRow? {
+        if let project = selectedProjectID {
+            return selectedIntakeRow().map { .intake($0, project: project) } ?? .project(project)
+        }
+        guard let session = selectedSessionID, let (project, group) = intakeGroup(containing: session) else { return nil }
+        return .intake(group.intake, project: project)
+    }
+
     /// The intake whose sidebar row draws as selected in place of its project's header: the
     /// project's view is up, its Intakes list has that intake selected, and the intake has a row
     /// (it has sessions here and the project is open). Nil otherwise, and the header stays
@@ -153,18 +163,6 @@ extension SessionStore {
     static func selectedIntakeRow(projectCollapsed: Bool, rows: [UUID], listSelection: UUID?) -> UUID? {
         guard !projectCollapsed, let listSelection, rows.contains(listSelection) else { return nil }
         return listSelection
-    }
-
-    /// A closed intake row stands in for its sessions the way a closed project's header does: the
-    /// most demanding thing any of them is doing (`collapsedStatus(forProjectAt:)`).
-    func collapsedStatus(forSessions ids: [UUID]) -> SessionStatus? {
-        guard var best = ids
-            .compactMap({ statuses[$0] })
-            .filter({ $0.activity != .idle })
-            .max(by: { $0.activity.summaryRank < $1.activity.summaryRank })
-        else { return nil }
-        best.subagentCount = 0
-        return best
     }
 
     /// Opens the intake in its project's view, selected in the Intakes list: what a click on the

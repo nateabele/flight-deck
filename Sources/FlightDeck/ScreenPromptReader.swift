@@ -33,6 +33,17 @@ enum ScreenPromptReader {
             ?? menu(inViewport: viewport) ?? panel(inViewport: viewport)?.prompt
     }
 
+    /// Whether claude shows a question of its own before it has started: the text style, the security notes,
+    /// the sign-in, the API key. Asked only of a tab with no status yet, so it can be a guess by a few
+    /// words: a wrong yes points a person at their terminal for a moment. A wrong no was worse: the stage said
+    /// "Claude is working. Nothing for you to do right now." while the text style waited for good
+    /// (2.1.348 gives its rows no numbers, so nothing else here reads it).
+    static func showsSetup(inViewport viewport: String) -> Bool {
+        if read(inViewport: viewport) != nil { return true }
+        let screen = viewport.lowercased()
+        return ["choose the text style", "enter to continue", "enter to confirm", "enter to retry"].contains(where: screen.contains)
+    }
+
     // MARK: Folder trust
 
     /// The header claude draws above the folder it is asking about.

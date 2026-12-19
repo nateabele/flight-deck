@@ -10,4 +10,10 @@ import Foundation
     func log(_ swarm: UUID) -> URL?
     /// A person pressed Retry. Nil when the landing starts; otherwise why it cannot, in words for them.
     func retry(_ swarm: UUID) async -> String?
+    /// Whether a tab is its project's Integrator, which the sidebar names.
+    func isIntegrator(_ session: UUID) -> Bool
+}
+
+extension LandingSurface {
+    func isIntegrator(_ session: UUID) -> Bool { false }
 }

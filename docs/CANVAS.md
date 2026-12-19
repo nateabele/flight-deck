@@ -1,8 +1,9 @@
 # Flight Deck Canvas
 
-Canvas is an app-owned preview engine, off by default. Enable it in Settings → Devices →
-Canvas. Explicit native enablement delivers the managed `flightdeck-canvas` skill for
-normal agent discovery; Flight Control previews remain independent.
+Canvas is an app-owned preview engine, always on: there is no setting for it. The app delivers the
+managed `flightdeck-canvas` skill for normal agent discovery; Flight Control previews remain
+independent. The only run with Canvas off is a `-FlightDeckResetState` run (tests), where every
+operation but `read`, `export` and `status` answers `canvas_disabled`.
 
 Inside a Flight Deck tab:
 
@@ -718,7 +719,7 @@ New XCTest declarations keep @MainActor on its own line so the source-based runn
 Planning v2's comps are canvases an **intake** owns, not a tab. The interfaces below were agreed with the Planning v2 session against its
 approved spec (§7 and §8 of `2026-10-31-flight-control-planning-v2-design.md`). Nothing here changes what a tab's canvas does, and the
 whole path is **off by default**: the rollout switch `FlightDeckCanvasCompsProvider` (`CanvasPreferences.compsProviderKey`) is separate from
-Settings → Devices → Canvas, and while it is off `CanvasProvider` answers `.legacy(.rolloutOff)` without creating anything. No VisualBlockView,
+Canvas itself (always on), and while it is off `CanvasProvider` answers `.legacy(.rolloutOff)` without creating anything. No VisualBlockView,
 ThreadRunner, `thread.message` or `ProviderHost` exists in this branch (checked with Qartez over `IntakeKit` and `Sources/FlightDeck/Intake`);
 `CanvasAttachmentView` is the standalone component that `VisualBlockView` embeds, and `IntakeService` is used for one thing only, the intake's project.
 

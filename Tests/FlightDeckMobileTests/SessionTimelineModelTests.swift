@@ -512,20 +512,27 @@ final class SessionTimelineModelTests: XCTestCase {
     /// spinner — which is the "Load earlier" wait under a different name. So a trigger pulls
     /// `prefetchPages` of them, each anchored on the last one's own `start`, without waiting
     /// to be asked again.
-    func testNearingTheTopPullsAWholeRunwayRatherThanTheOnePageATapUsedTo() {
+    ///
+    /// The last of them comes after a pause. Two put the reader back above a full screen of
+    /// history; the third is for a slow link, and can wait until the list has stopped moving.
+    func testNearingTheTopPullsTwoPagesAtOnceAndAThirdAfterAPause() async {
         let pager = StubPager()
         let model = model(pager)
+        model.lastPageDelay = .milliseconds(50)
         model.loadLatest()
         pager.answer(tail())
 
         model.prefetchOlder()
         pager.answer(page([item(940, "p1")], start: 900, end: 1000, hasMore: true))
         pager.answer(page([item(840, "p2")], start: 800, end: 900, hasMore: true))
+        XCTAssertEqual(pager.anchors, [.latest, .before(1000), .before(900)],
+                       "each page is asked for from the one before it, and the third waits")
+
+        await settle(until: { pager.isWaiting }, "the third page was never asked for")
+        XCTAssertEqual(pager.anchors.last, .before(800))
         pager.answer(page([item(740, "p3")], start: 700, end: 800, hasMore: true))
 
-        XCTAssertEqual(pager.anchors,
-                       [.latest, .before(1000), .before(900), .before(800)],
-                       "each page is asked for from the one before it, three deep")
+        try? await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(pager.requests.count, 4,
                        "and the run stops at \(SessionTimelineModel.prefetchPages) rather "
                            + "than reading the whole transcript on one trigger")
@@ -533,8 +540,66 @@ final class SessionTimelineModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .idle, "none of it is a screen state")
     }
 
-    /// The runway is a ceiling, not a quota: a conversation with two pages of history left
-    /// stops after two. Without this the third request asks `.before` a cursor at the top of
+    /// **The pause gives way to a reader who is back at the top.** A finger held there asks after
+    /// every page, and pages stream in for as long as it stays: waiting out the pause would make
+    /// that stutter every third page. The abandoned pause must not add a page of its own either.
+    func testAskingDuringThePauseStartsTheNextRunAtOnce() async {
+        let pager = StubPager()
+        let model = model(pager)
+        model.lastPageDelay = .milliseconds(50)
+        model.loadLatest()
+        pager.answer(tail())
+        model.prefetchOlder()
+        pager.answer(page([item(940, "p1")], start: 900, end: 1000, hasMore: true))
+        pager.answer(page([item(840, "p2")], start: 800, end: 900, hasMore: true))
+
+        model.prefetchOlder()
+
+        XCTAssertEqual(pager.anchors.last, .before(800), "asked for now, not after the pause")
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(pager.requests.count, 4, "and only once")
+    }
+
+    /// The pause can end while a live turn's read holds the one slot. The page is owed, not lost.
+    func testAThirdPageThatComesDueDuringAForwardReadFollowsIt() async {
+        let pager = StubPager()
+        let model = model(pager)
+        model.lastPageDelay = .milliseconds(50)
+        model.loadLatest()
+        pager.answer(tail())
+        model.prefetchOlder()
+        pager.answer(page([item(940, "p1")], start: 900, end: 1000, hasMore: true))
+        pager.answer(page([item(840, "p2")], start: 800, end: 900, hasMore: true))
+        model.loadNewer()
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(pager.anchors.last, .after(1200), "the premise: the slot is taken")
+
+        pager.answer(page([], start: 1200, end: 1200))
+
+        XCTAssertEqual(pager.anchors.last, .before(800))
+    }
+
+    /// **Asking again mid-run does not start the run over.** Every page that lands moves what the
+    /// screen asks from, so the screen asks once per page; when each ask was a fresh allowance, a
+    /// reader at the top of what was loaded read the whole transcript without touching it.
+    func testAskingAgainWhileARunIsGoingDoesNotExtendIt() {
+        let pager = StubPager()
+        let model = model(pager)
+        model.loadLatest()
+        pager.answer(tail())
+
+        model.prefetchOlder()
+        pager.answer(page([item(940, "p1")], start: 900, end: 1000, hasMore: true))
+        model.prefetchOlder()
+        pager.answer(page([item(840, "p2")], start: 800, end: 900, hasMore: true))
+
+        XCTAssertFalse(pager.isWaiting, "the run ended where it would have without the second ask")
+        model.prefetchOlder()
+        XCTAssertEqual(pager.anchors.last, .before(800), "and once it has, asking starts another")
+    }
+
+    /// The runway is a ceiling, not a quota: a conversation with one page of history left
+    /// stops after one. Without this the next request asks `.before` a cursor at the top of
     /// the file, and the Mac answers an empty page forever.
     func testTheRunwayStopsAtTheBeginningRatherThanAskingPastIt() {
         let pager = StubPager()
@@ -543,10 +608,9 @@ final class SessionTimelineModelTests: XCTestCase {
         pager.answer(tail())
 
         model.prefetchOlder()
-        pager.answer(page([item(940, "p1")], start: 900, end: 1000, hasMore: true))
-        pager.answer(page([item(840, "p2")], start: 800, end: 900, hasMore: false))
+        pager.answer(page([item(940, "p1")], start: 900, end: 1000, hasMore: false))
 
-        XCTAssertEqual(pager.requests.count, 3, "the beginning is the beginning")
+        XCTAssertEqual(pager.requests.count, 2, "the beginning is the beginning")
         XCTAssertFalse(model.feed.hasOlder)
         XCTAssertFalse(model.isLoadingOlder)
     }

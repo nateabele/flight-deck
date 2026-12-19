@@ -94,13 +94,81 @@ final class LaneKeeperTests: XCTestCase {
 
     func testAProjectThatIsNotReadySharesMainAndSaysWhy() {
         for (readiness, note) in [
-            (LaneReadiness.notSetUp, "separate branches are not set up for this project"),
+            (LaneReadiness.notSetUp, "separate branches are not set up"),
             (.needsApproval(LaneSettings(gate: "x")), "the commands for separate branches wait for your approval"),
             (.invalid("lanes.json could not be read"), "the settings for separate branches cannot be used: lanes.json could not be read"),
         ] {
             rig.readiness = readiness
             XCTAssertEqual(choose([record()]), .main(note: note))
         }
+    }
+
+    /// Stop Using Branches: no new branch, and an intake that has one goes on in it.
+    func testAfterAStopNewIntakesShareMainAndOldOnesGoOn() {
+        let stopped = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .ready(LaneSettings(gate: "true")) }, setup: rig.setup.setup,
+                                 laneStarted: { _ in }, isStopped: { _ in true })
+        func choose(_ previous: SwarmRecord?) -> LaneKeeper.Choice {
+            stopped.choose(project: rig.project, intake: intake, title: "t", others: [record()], previous: previous)
+        }
+        XCTAssertEqual(choose(nil), .main(note: "separate branches are turned off"))
+        let previous = record(.stopped, index: 3, made: true)
+        XCTAssertEqual(choose(previous), .branch(name: "fc/old-3", worktree: previous.checkout, index: 3))
+        XCTAssertFalse(stopped.isSetUp(rig.project, since: "separate branches are not set up"))
+        XCTAssertTrue(keeper.isSetUp(rig.project, since: "separate branches are not set up"))
+        XCTAssertFalse(keeper.isSetUp(rig.project, since: nil), "it has main to itself")
+    }
+
+    func testAProjectWhoseAgentsUseTheirOwnWorktreesSharesMain() {
+        var stopped = false
+        let keeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { [rig] _ in rig!.readiness }, setup: rig.setup.setup,
+                                laneStarted: { _ in }, isStopped: { _ in stopped }, hasOwnWorktrees: { [rig] in $0 == rig!.project })
+        func choose(_ others: [SwarmRecord], _ previous: SwarmRecord? = nil) -> LaneKeeper.Choice {
+            keeper.choose(project: rig.project, intake: intake, title: "t", others: others, previous: previous)
+        }
+        let note = "this project's agents already use their own worktrees"
+        for readiness in [LaneReadiness.notSetUp, .ready(LaneSettings(gate: "true"))] {
+            rig.readiness = readiness
+            XCTAssertEqual(choose([record()]), .main(note: note))
+            XCTAssertEqual(choose([]), .main(note: nil), "it has main to itself")
+        }
+        let previous = record(.stopped, index: 3, made: true)
+        XCTAssertEqual(choose([record()], previous), .branch(name: "fc/old-3", worktree: previous.checkout, index: 3), "a branch that exists goes on")
+        stopped = true
+        XCTAssertEqual(choose([record()]), .main(note: "separate branches are turned off"), "what the person did goes first")
+    }
+
+    /// The card of an intake that shares main because of the worktrees. After a restart nobody knows of them yet, and
+    /// the settings may have been approved long before.
+    func testTheReasonOfTheWorktreesStaysUntilThePersonChoosesBranches() {
+        var chose = false
+        let keeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .ready(LaneSettings(gate: "true")) }, setup: rig.setup.setup,
+                                laneStarted: { _ in }, hasOwnWorktrees: { _ in false }, choseBranches: { _ in chose })
+        XCTAssertFalse(keeper.isSetUp(rig.project, since: LaneKeeper.ownWorktrees))
+        chose = true
+        XCTAssertTrue(keeper.isSetUp(rig.project, since: LaneKeeper.ownWorktrees))
+    }
+
+    /// An approval for the branches that exist makes no new one.
+    func testANewBranchNeedsAnApprovalForNewOnes() {
+        let settings = LaneSettings(gate: "true")
+        let keeper = LaneKeeper(worktrees: LaneWorktree(), git: LandingGit(), settings: { _ in .ready(settings) }, setup: rig.setup.setup,
+                                laneStarted: { _ in }, newSettings: { _ in .needsApproval(settings) })
+        XCTAssertEqual(keeper.choose(project: rig.project, intake: intake, title: "t", others: [record()], previous: nil),
+                       .main(note: "the commands for separate branches wait for your approval"))
+        XCTAssertFalse(keeper.isSetUp(rig.project, since: "separate branches are not set up"))
+    }
+
+    /// It was getting its branch when the person stopped, or that had failed: its Resume still makes it.
+    func testAfterAStopABranchThatIsStillToBeMadeIsMade() async {
+        rig.readiness = .ready(LaneSettings(setup: "make", gate: "true"))
+        let worktrees = LaneWorktree(runner: rig.runner, loginPath: { nil }), environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        let stopped = LaneKeeper(worktrees: worktrees, git: LandingGit(runner: rig.runner, environment: { environment }), settings: { [rig] _ in rig!.readiness },
+                                 setup: rig.setup.setup, laneStarted: { _ in }, isStopped: { _ in true })
+        let lane = record(index: 1)
+        let made = await stopped.prepare(lane)
+        XCTAssertEqual(made, .success(()))
+        XCTAssertTrue(rig.exists(lane.checkout))
+        XCTAssertEqual(rig.setup.started.map(\.command), ["make"])
     }
 
     func testTwoLanesNeverShareAnIndex() {

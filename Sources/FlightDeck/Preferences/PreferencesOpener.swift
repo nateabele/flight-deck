@@ -17,10 +17,13 @@ enum PreferencesOpener {
     static func select(
         _ preferences: PreferencesStore?,
         tab: PreferencesTab,
-        project: String? = nil
+        project: String? = nil,
+        section: ToolsPaneSection = .tools
     ) {
         guard let preferences else { return }
         preferences.selectedTab = tab
+        // Set for a plain "Configure Tools…" too: an open window may still be scrolled to Bookmarks.
+        if tab == .tools { preferences.requestedToolsSection = section }
         // Only ever set, never cleared: opening Settings on some other pane must not throw away
         // the project the Projects pane was last pointed at.
         if let project {
@@ -28,11 +31,26 @@ enum PreferencesOpener {
         }
     }
 
-    static func open(_ preferences: PreferencesStore?, tab: PreferencesTab, project: String? = nil) {
+    /// Settings → Flight Control, with the project's parallel intakes open.
+    static func openLaneSettings(_ preferences: PreferencesStore?, project: String) {
+        selectLaneSettings(preferences, project: project)
+        open(preferences, tab: .flightControl)
+    }
+
+    /// Without opening anything, as `select`.
+    static func selectLaneSettings(_ preferences: PreferencesStore?, project: String) {
+        preferences?.laneSettingsProject = URL(fileURLWithPath: project).standardizedFileURL.path
+        select(preferences, tab: .flightControl)
+    }
+
+    static func open(
+        _ preferences: PreferencesStore?, tab: PreferencesTab, project: String? = nil,
+        section: ToolsPaneSection = .tools
+    ) {
         // Choose the pane BEFORE the window opens: on a first open the view is built from
         // this value, and on a later one the published change moves the live selection.
         // Setting it afterwards would flash the previous pane.
-        select(preferences, tab: tab, project: project)
+        select(preferences, tab: tab, project: project, section: section)
 
         // Drive SwiftUI's own Settings item rather than guessing a selector. See
         // `SettingsMenuItem`: `showSettingsWindow:` returns true on this macOS and opens

@@ -166,6 +166,18 @@ final class TranscriptWatcherTests: XCTestCase {
         XCTAssertEqual(seen, ["fresh"], "content appended after the seed must still be tailed")
     }
 
+    /// A guided tab's claude speaks without being asked, so its first turn can be over before the first
+    /// look. Seen live: signed out, its one error was taken for history, and nothing ever showed it.
+    func testAFileMadeBetweenTheStartAndTheFirstLookIsNews() throws {
+        let sid = UUID(), url = dir.appendingPathComponent("quick.jsonl")
+        var seen: [SessionAPIError?] = []
+        let watcher = TranscriptWatcher(sessionID: sid, url: url, onTitle: { _ in }, onAPIError: { seen.append($0) })
+        watcher.start()
+        try Data(apiErrorRecord(401, "authentication_failed").utf8).write(to: url)
+        watcher.drain()
+        XCTAssertEqual(seen.map { $0?.isLoginExpired }, [true])
+    }
+
     private func apiErrorRecord(_ status: Int, _ kind: String) -> String {
         #"{"type":"assistant","isApiErrorMessage":true,"apiErrorStatus":\#(status),"error":"\#(kind)","message":{"content":[]}}"# + "\n"
     }

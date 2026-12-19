@@ -74,8 +74,10 @@ final class VoiceCommander {
     @ObservationIgnored private var timer: VoiceTimer?
     @ObservationIgnored private var form: Form?
     @ObservationIgnored private var misses: (call: String, count: Int)?
-    /// The chunks of the last read-out still unread, for "read more".
-    @ObservationIgnored private var unread: (session: UUID, chunks: [String])?
+    /// The chunks of the last read-out still unread, for "read more". `plan` is the call id of
+    /// the plan gate they came from, nil for a reply: they are continued only while that is
+    /// still what the session has open.
+    @ObservationIgnored private var unread: (session: UUID, chunks: [String], plan: String?)?
 
     init(fleet: VoiceFleetPort, session: VoiceSession, scheduler: VoiceScheduler = .live) {
         self.fleet = fleet
@@ -86,7 +88,7 @@ final class VoiceCommander {
         // "confirm" would otherwise still be honoured if voice came back on inside the 8 s.
         session.onTurnOff = { [weak self] in self?.cancelPending() }
         // An announced voice reply cut to its brief: "read more" continues it.
-        session.onReplyRead = { [weak self] id, rest in self?.unread = (id, rest) }
+        session.onReplyRead = { [weak self] id, rest in self?.unread = (id, rest, nil) }
     }
 
     // MARK: Utterances
@@ -265,8 +267,14 @@ final class VoiceCommander {
         let token = UUID()
         // Recorded before the send: the Mac may type it, and say so, before the ack lands.
         session.turns.sent(token: token, session: wire.id, at: scheduler.now())
-        fleet.sendPrompt(.prompt(id: wire.id, token: token, text: text, voice: true)) { [weak self] in
-            self?.finished($0, session: wire.id) { self?.say(VoiceLines.sent) }
+        // And in the long-lived record the tracker is not: it forgets at 60 s, expiry is at 900.
+        session.noteSpokenPrompt(token: token, session: wire.id, text: text)
+        fleet.sendPrompt(.prompt(id: wire.id, token: token, text: text, voice: true)) { [weak self] result in
+            // Forgotten only when the Mac itself refused it: `finished` speaks that, and the Mac
+            // never queued it, so no `promptExpired` will come. After a disconnect or a timeout
+            // the Mac may hold the prompt and drop it later, and that must still be announced.
+            if case .failure(.server) = result { self?.session.forgetSpokenPrompt(token: token) }
+            self?.finished(result, session: wire.id) { self?.say(VoiceLines.sent) }
         }
     }
 
@@ -454,33 +462,125 @@ final class VoiceCommander {
         session.readOut(next)
     }
 
-    /// "Read it": the target's last reply, cleaned. A reply that fits in one chunk is read
-    /// whole. A longer one opens with its brief and the offer of the rest (§6.3), and "read
-    /// more" continues in chunks from where the brief stopped.
+    /// "Read it" reads what is open, in the order a listener would expect: the plan up for
+    /// review, else the question or permission request the session is waiting on, else the last
+    /// reply. A plan used to be unreachable here: an agent that had said nothing since the
+    /// prompt answered "Nothing to read." with a plan on screen.
+    ///
+    /// A reply that fits in one chunk is read whole. A longer one (or a plan) opens with its
+    /// first chunk and the offer of the rest (§6.3), and "read more" continues in chunks.
+    ///
+    /// **It always answers.** With the link down it says so, rather than reading a question the
+    /// phone still holds from before. When the link drops while a fetch is out, the connector
+    /// fails the fetch before it reports the loss, so `isConnected` still reads true here and
+    /// "I couldn't get the text" is said. Keep that: a fast redial can finish between two
+    /// connection checks, and then "Lost the Mac." is never said. The callbacks' own
+    /// `isConnected` guards cover only an answer that lands after the loss was reported.
     ///
     /// *Builder's call:* whether a reply was conditioned is not recorded anywhere the phone
     /// keeps, so length decides. A conditioned reply is one to three short sentences (§5.4),
     /// which is one chunk, so it is read whole; an unconditioned long one gets the brief.
-    private func read(more: Bool) {
+    private func read(more: Bool, rereads: Int = 0) {
         guard let target = session.target else { return say(VoiceLines.noSession) }
-        if more, let unread, unread.session == target {
+        let wire = liveSession(target)
+        // "Read more" continues only what is still open: chunks of a plan that was answered or
+        // replaced, or of a reply once a plan is up, would be read out of context.
+        if more, let unread, unread.session == target, unread.plan == wire?.planGate?.callID {
             guard let chunk = unread.chunks.first else { return say(VoiceLines.endOfReply) }
-            self.unread = (target, Array(unread.chunks.dropFirst()))
+            self.unread = (target, Array(unread.chunks.dropFirst()), unread.plan)
             return say(chunk, opensFollowUp: true)
         }
+        guard fleet.isConnected else { return say(VoiceLines.notConnected) }
+        if let gate = wire?.planGate { return readPlan(gate, of: target, rereads: rereads) }
+        guard let wire, Self.needsInput(wire) else { return readReply(of: target, rereads: rereads) }
+        fleet.fetchOpenPrompt(for: target) { [weak self] prompt in
+            guard let self, fleet.isConnected else { return }
+            guard let live = liveSession(target) else {
+                unread = nil
+                return say(VoiceLines.noSession)
+            }
+            // A plan can open while the fetch is out; it is what is open now.
+            if live.planGate != nil { return reread(of: target, after: rereads) }
+            switch prompt {
+            case .permission?, .question?:
+                unread = nil
+                // The prompt is already fetched: speaking it does not ask the Mac again. Not
+                // spoken means it was answered meanwhile, so read what is open now instead.
+                if !session.speakFetched(prompt, for: live) { reread(of: target, after: rereads) }
+            case .signIn?, nil:
+                readReply(of: target, rereads: rereads)
+            }
+        }
+    }
+
+    /// The open plan, from the gate when the Mac sent its text, else from the transcript.
+    private func readPlan(_ gate: WirePlanGate, of target: UUID, rereads: Int) {
+        if let plan = gate.plan, !plan.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return speakPlan(plan, gate: gate, of: target)
+        }
         fleet.latestItems(for: target) { [weak self] result in
-            guard let self else { return }
-            let text = (try? result.get()).flatMap(SpokenText.lastReply(in:)).map(SpokenText.clean) ?? ""
+            guard let self, fleet.isConnected else { return }
+            // The fetch took time: if the plan was answered or replaced meanwhile, its text is
+            // stale news and speaking it would describe a decision already made. "Read it" still
+            // answers, with whatever is open now.
+            guard liveSession(target)?.planGate?.callID == gate.callID else {
+                return reread(of: target, after: rereads)
+            }
+            guard let items = try? result.get(),
+                  let plan = SessionTimelineScreen.transcriptPlan(for: gate, in: items)
+            else {
+                unread = nil
+                return say(VoiceLines.couldNotRead)
+            }
+            speakPlan(plan, gate: gate, of: target)
+        }
+    }
+
+    /// Reads what is open now, after a fetch found the world had moved. At most `maxRereads`
+    /// times in a row, so a gate that keeps changing under successive fetches ends in "I could
+    /// not read that" rather than in a loop.
+    private func reread(of target: UUID, after rereads: Int) {
+        guard rereads < Self.maxRereads else {
+            unread = nil
+            return say(VoiceLines.couldNotRead)
+        }
+        read(more: false, rereads: rereads + 1)
+    }
+
+    private static let maxRereads = 2
+
+    private func speakPlan(_ plan: String, gate: WirePlanGate, of target: UUID) {
+        let chunks = SpokenText.planChunks(plan)
+        guard let first = chunks.first else {
+            unread = nil
+            return say(VoiceLines.couldNotRead)
+        }
+        let rest = Array(chunks.dropFirst())
+        unread = (target, rest, gate.callID)
+        say(rest.isEmpty ? first : first + " " + VoiceLines.readMoreOffer, opensFollowUp: true)
+    }
+
+    /// The last reply, cleaned: whole when it fits in one chunk, else its brief and the offer.
+    private func readReply(of target: UUID, rereads: Int) {
+        fleet.latestItems(for: target) { [weak self] result in
+            guard let self, fleet.isConnected else { return }
+            // A plan that opened while the fetch was out outranks the reply.
+            if liveSession(target)?.planGate != nil { return reread(of: target, after: rereads) }
+            guard let items = try? result.get() else {
+                unread = nil
+                return say(VoiceLines.couldNotRead)
+            }
+            let text = SpokenText.lastReply(in: items).map(SpokenText.clean) ?? ""
             guard !text.isEmpty else {
                 unread = nil
                 return say(VoiceLines.nothingToRead)
             }
             if SpokenText.chunks(text).count <= 1 {
-                unread = (target, [])
+                unread = (target, [], nil)
                 return say(text, opensFollowUp: true)
             }
             let cut = SpokenText.briefAndRest(text)
-            unread = (target, cut.rest)
+            unread = (target, cut.rest, nil)
             say(cut.rest.isEmpty ? cut.brief : cut.brief + " " + VoiceLines.readMoreOffer, opensFollowUp: true)
         }
     }

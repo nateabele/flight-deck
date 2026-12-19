@@ -28,6 +28,14 @@ final class LaneSettingsTests: XCTestCase {
         XCTAssertTrue(text.contains("\"v\" : 1"))
     }
 
+    func testSavingMakesNoProjectFolder() throws {
+        let gone = dir.appendingPathComponent("gone", isDirectory: true)
+        XCTAssertThrowsError(try store.save(sample(), project: gone)) {
+            XCTAssertEqual(($0 as? LaneSettingsUnwritable)?.why, "the project's folder is gone")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path))
+    }
+
     func testANewerVersionIsInvalidAndNotOverwritten() throws {
         let raw = #"{"v":2,"gate":"x","future":true}"#
         try write(raw)

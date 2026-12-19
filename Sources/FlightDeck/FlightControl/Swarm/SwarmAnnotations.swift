@@ -20,8 +20,8 @@ struct SwarmHeaderSummary: Equatable {
     var text: String
     var banner: String?
     var state: SwarmState
-    /// The "N needs waiting" segment of `text`, when there is one: the sidebar chip makes it the
-    /// click that opens the project's Needs popover.
+    /// The "N needs waiting" segment of `text`, when there is one: the header's menu then offers
+    /// the project's Needs popover.
     var needsSegment: String? = nil
     /// A parked (idle) swarm can be paused too, as on the phone: a hand pause of it sticks, where
     /// left idle the reconciler wakes it when its work comes back.
@@ -33,8 +33,6 @@ struct SwarmHeaderSummary: Equatable {
         case .running, .stopped: false
         }
     }
-    /// The header chip shows the banner when there is one — it is what needs the human.
-    var chipText: String { banner ?? text }
 }
 
 /// Pure builders for every swarm annotation. Views below only render their output.
@@ -70,20 +68,25 @@ enum SwarmAnnotations {
             lastActive: activeAgo(lastActive, now: now))
     }
 
+    static let integrator = SwarmSessionAnnotation(taskChip: "Integrator", contested: false, meter: nil, marker: nil, lastActive: nil)
+
     /// "2 needs waiting", "1 need waiting": the swarm header's and the intake row's chip text.
     static func needsWaitingText(_ n: Int) -> String { n == 1 ? "1 need waiting" : "\(n) needs waiting" }
 
-    /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one.
-    static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil, needsWaiting: Int = 0) -> SwarmHeaderSummary {
+    /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one. `showsHold` is false
+    /// where the hold has a line of its own.
+    static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil, needsWaiting: Int = 0,
+                       showsHold: Bool = true) -> SwarmHeaderSummary {
         let counts = "\(record.slotsUsed)/\(record.cap)"
         let stalled = record.stalledOn
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
         if let first = stalled.first {
             parts = ["swarm stalled on \(first)\(stalled.count > 1 ? " and \(stalled.count - 1) more" : "") · \(counts)"]
         }
-        if let hold = record.hold { parts.append(hold.reason) }
+        if showsHold, let hold = record.hold { parts.append(hold.reason) }
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
         if record.blockedCount > 0 { parts.append("\(record.blockedCount) waiting on you") }
+        if record.waitingOnWorkCount > 0 { parts.append("\(record.waitingOnWorkCount) waiting for other work") }
         let needsSegment = needsWaiting > 0 ? needsWaitingText(needsWaiting) : nil
         if let needsSegment { parts.append(needsSegment) }
         if contested > 0 { parts.append("\(contested) contested") }
@@ -165,21 +168,24 @@ extension SwarmService {
     func lastActiveAt(for session: UUID) -> Date? { host?.lastActiveAt(for: session) }
 
     func annotation(for session: UUID, now: Date = Date()) -> SwarmSessionAnnotation? {
-        guard let (_, agent) = agentRecord(session) else { return nil }
+        guard let (_, agent) = agentRecord(session) else {
+            // No swarm's agent, but the project's: its tab must say what opened it.
+            return landings?.isIntegrator(session) == true ? SwarmAnnotations.integrator : nil
+        }
         let headroom = agent.lease.flatMap { dependencies?.capacity.headroom(for: $0.lease) }
         return SwarmAnnotations.session(agent, headroom: headroom, contested: isContested(session),
                                         lastActive: lastActiveAt(for: session), now: now)
     }
 
     /// `eta` looks up an intake's snapshot; only an intake swarm asks it.
-    func summary(swarm: UUID, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> SwarmHeaderSummary? {
+    func summary(swarm: UUID, eta: (UUID) -> ETASnapshot? = { _ in nil }, showsHold: Bool = true) -> SwarmHeaderSummary? {
         guard let record = record(id: swarm) else { return nil }
         var snapshot: ETASnapshot?
         if case .intake(let id, _) = record.filter { snapshot = eta(id) }
         let contested = record.agents.filter { $0.state == .working || $0.state == .idle }
             .filter { isContested($0.session) }.count
         return SwarmAnnotations.header(record, contested: contested, eta: snapshot,
-                                       needsWaiting: needsWaiting(forProject: record.project))
+                                       needsWaiting: needsWaiting(forProject: record.project), showsHold: showsHold)
     }
 
     /// The project header's view of its live swarms; nil when none is live.
@@ -240,40 +246,20 @@ struct SwarmRowChips: View {
     }
 }
 
-/// The header's swarm summary. Text, not a button: `ProjectHeaderRow` keeps every mouse-down
-/// for its drag (see that file). Its popover opens from the header's context menu.
+/// Why the project's swarm stopped, on an open project's header. Text, not a button:
+/// `ProjectHeaderRow` keeps every mouse-down for its drag (see that file). Its popover opens from
+/// the header's context menu.
 struct SwarmHeaderChip: View {
-    let summary: SwarmHeaderSummary
-    /// Opens the project's Needs popover from the "N needs waiting" segment. Not a `Button`, as
-    /// `FlightControlSidebarIndicator` explains: a tap on this short run of text costs only a
-    /// drag started exactly on it.
-    var onNeeds: (() -> Void)? = nil
+    let banner: String
 
     var body: some View {
-        chipText
+        Text(banner)
             .font(.caption2)
             .lineLimit(1)
             .padding(.horizontal, 5)
-            .background(Capsule().fill(summary.banner == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.orange.opacity(0.25))))
+            .background(Capsule().fill(Color.orange.opacity(0.25)))
+            .help(banner)
             .accessibilityIdentifier("swarm-header-chip")
-    }
-
-    @ViewBuilder private var chipText: some View {
-        if summary.banner == nil, let onNeeds, let needs = summary.needsSegment,
-           let range = summary.text.range(of: needs) {
-            HStack(spacing: 0) {
-                Text(summary.text[..<range.lowerBound])
-                Text(needs)
-                    .underline()
-                    .onTapGesture(perform: onNeeds)
-                    .help("Show the needs waiting")
-                    .accessibilityIdentifier("swarm-header-needs")
-                Text(summary.text[range.upperBound...])
-            }
-            .lineLimit(1)
-        } else {
-            Text(summary.chipText)
-        }
     }
 }
 

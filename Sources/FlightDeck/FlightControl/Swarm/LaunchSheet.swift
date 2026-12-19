@@ -295,6 +295,8 @@ final class LaunchSheetModel: ObservableObject {
             error = "Could not save the routing for \(failed.joined(separator: ", "))"
             return nil
         }
+        // Where the swarm works is decided when it starts, and for good.
+        await service.readOwnWorktrees(project: request.project, startingFor: request.filter.intakeID)
         let notice = existingNotice
         if let mayLaunch, !mayLaunch() { return nil }
         guard let record = service.launch(project: request.project, cap: cap, poolCaps: poolCaps, filter: request.filter,

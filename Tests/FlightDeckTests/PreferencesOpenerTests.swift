@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import FlightDeck
 
@@ -27,6 +28,58 @@ final class PreferencesOpenerTests: XCTestCase {
         let (store, _) = makeStore()
         PreferencesOpener.select(store, tab: .tools)
         XCTAssertEqual(store.selectedTab, .tools)
+    }
+
+    func testBookmarksSettingsAreAskedForAtTheFootOfTools() {
+        let (store, _) = makeStore()
+        PreferencesOpener.select(store, tab: .tools, section: .bookmarks)
+        XCTAssertEqual(store.selectedTab, .tools)
+        XCTAssertEqual(store.requestedToolsSection, .bookmarks)
+        // "Configure Tools…" with the window still scrolled down means the tools again.
+        PreferencesOpener.select(store, tab: .tools)
+        XCTAssertEqual(store.requestedToolsSection, .tools)
+    }
+
+    /// The request has to move the real pane, not only be recorded.
+    func testTheToolsPaneScrollsToBookmarksWhenAsked() throws {
+        let (store, _) = makeStore()
+        let host = NSHostingView(rootView: ToolsSettingsTab(
+            preferences: store, sessions: SessionStore(provider: nil, persistence: nil)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        func settle() {
+            for _ in 0..<10 {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+        }
+        func snap(_ name: String) {
+            guard let folder = ProcessInfo.processInfo.environment["FD_RENDER_DIR"],
+                  let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        }
+        func scrollView(in view: NSView) -> NSScrollView? {
+            (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scrollView(in:)).first
+        }
+        settle()
+        snap("tools-top")
+        let pane = try XCTUnwrap(scrollView(in: host))
+        XCTAssertEqual(pane.documentVisibleRect.minY, 0, accuracy: 1)
+
+        PreferencesOpener.select(store, tab: .tools, section: .bookmarks)
+        settle()
+        snap("tools-bookmarks")
+        XCTAssertGreaterThan(pane.documentVisibleRect.minY, 200)
+        XCTAssertNil(store.requestedToolsSection)
+
+        PreferencesOpener.select(store, tab: .tools)
+        settle()
+        XCTAssertEqual(pane.documentVisibleRect.minY, 0, accuracy: 1)
     }
 
     func testSelectingAProjectPicksBothThePaneAndTheProject() {

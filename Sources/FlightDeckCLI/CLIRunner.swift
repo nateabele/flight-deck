@@ -60,7 +60,7 @@ final class CLIRunner {
     /// connection. `onReady` is needed as well as frames: a caught-up `tail --since` resume is
     /// answered with an empty replay, so a quiet fleet sends nothing at all, and judging by
     /// frames alone turned an app restart into 69.
-    private var reachedMac = false
+    private(set) var reachedMac = false
     private var dispatched = false
     /// Every exit path goes through `finish`, and this makes a second one a no-op — a late
     /// reply, a timeout racing an ack, or a disconnect after the answer must never print a
@@ -228,6 +228,19 @@ final class CLIRunner {
             // still runs, locally, exactly as it would have without the shim.
             return execReal(argv0, args)
         }
+        if case .guideConfirmBrief = invocation.command {
+            // Every way of losing the app is one answer to `guide-start`: the person was not asked.
+            if Self.isSandboxRefusal(error) {
+                err("flightdeck: the agent's sandbox blocked Flight Deck's control socket.")
+            } else if reachedMac {
+                err("flightdeck: Flight Deck quit before the brief was confirmed.")
+            }
+            return finish(69)
+        }
+        if case .guideStage = invocation.command {
+            if Self.isSandboxRefusal(error) { err("flightdeck: the agent's sandbox blocked Flight Deck's control socket.") }
+            return finish(69)
+        }
         if Self.isSandboxRefusal(error) { return finish(77) }
         if delegateRunner == nil, case .delegate(let command) = invocation.command,
            DelegateCommandRunner.isRunVerb(command) {
@@ -372,9 +385,19 @@ final class CLIRunner {
         case .accountSwitch(let token, let target):
             guard let id = sessionID(token) else { return }
             request(.accountSwitch(session: id, target: target))
+        case .guideConfirmBrief(let path, let wait):
+            confirmBrief(Self.absolutePath((path as NSString).expandingTildeInPath, cwd: context.cwd), wait: wait)
+        case .guideStage(let change):
+            changeStage(change)
         case .accountPick(let token):
             guard let id = sessionID(token) else { return }
             request(.accountPick(session: id))
+        case .bugReport(let command):
+            bugReport(command)
+        case .bookmark(let command):
+            bookmark(command)
+        case .tower(let text, let session, let yes):
+            tower(text: text, session: session, yes: yes)
         case .raw:
             raw()
         case .delegate(let command):
@@ -861,6 +884,121 @@ final class CLIRunner {
         }
     }
 
+    /// `bug-report open` prints the id alone, so `$(…)` captures it, and says the rest on stderr.
+    private func bugReport(_ command: BugReportCommand) {
+        let wire: FleetRequest
+        switch command {
+        case .status(let id): wire = .bugReportStatus(id: id)
+        case .open(let kind, let area, let title, let description, let intake, let session):
+            var tab: UUID?, intakeRow: UUID?
+            // A full id is taken as it is: what has gone missing from the fleet is worth a report.
+            if let session {
+                guard let id = UUID(uuidString: session) ?? sessionID(session) else { return }
+                tab = id
+            }
+            if let intake {
+                guard let id = UUID(uuidString: intake) ?? intakeID(intake) else { return }
+                intakeRow = id
+            }
+            wire = .bugReportOpen(WireBugReportDraft(kind: kind, area: area, title: title, description: description,
+                                                     session: tab, intake: intakeRow?.uuidString))
+        }
+        let cid = transport.send(wire)
+        replies[cid] = { frame in
+            switch frame {
+            // The sentence is for a person; the skill and `help` say what to do by the code.
+            case .err(_, let code, let message): return self.fail(code, message.map { "\($0) (\(code))" })
+            case .bugReport(_, let report):
+                if self.askedForJSON {
+                    self.out(CLIOutput.json(report))
+                } else if case .status = command {
+                    self.out(BugReportOutput.state(report))
+                } else {
+                    self.out(report.id.uuidString)
+                    self.err("flightdeck: \(BugReportOutput.note)")
+                }
+                self.finish(0)
+            default: self.fail("unexpected_reply", "Flight Deck answered with something other than a report.")
+            }
+        }
+    }
+
+    /// `bookmark add` prints the id alone, like `bug-report open`; "already bookmarked" goes to stderr
+    /// and still exits 0, since the document is on the list, which is what was asked for.
+    private func bookmark(_ command: BookmarkCommand) {
+        func absolute(_ path: String) -> String {
+            Self.absolutePath((path as NSString).expandingTildeInPath, cwd: context.cwd)
+        }
+        switch command {
+        case .list:
+            guard let rows = fleet.bookmarks else { return fail("bookmarks_unavailable", "Flight Deck has no bookmarks to list yet.") }
+            out(wantsJSON ? CLIOutput.json(rows) : BookmarkOutput.table(rows))
+            finish(0)
+        case .remove(let token):
+            let found = BookmarkOutput.matches(token, path: absolute(token), in: fleet.bookmarks ?? [])
+            guard let row = found.first else { return usage("no bookmark matches \"\(token)\"") }
+            guard found.count == 1 else {
+                return usage((["\"\(token)\" matches \(found.count) bookmarks:"] + found.map { "  \($0.id.uuidString)  \($0.title)" }).joined(separator: "\n"))
+            }
+            send(.bookmark(id: row.id, action: .remove))
+        case .add(let path, let title, let session, let keep):
+            var tab = context.selfID
+            if let session {
+                guard let id = sessionID(session) else { return }
+                tab = id
+            }
+            let cid = transport.send(.bookmarkAdd(WireBookmarkRequest(path: absolute(path), title: title, session: tab, keep: keep)))
+            replies[cid] = { frame in
+                switch frame {
+                case .err(_, let code, let message): return self.fail(code, message)
+                case .bookmarked(_, let reply):
+                    self.out(self.askedForJSON ? CLIOutput.json(reply) : reply.bookmark.id.uuidString)
+                    if !reply.added { self.err("flightdeck: already bookmarked as \"\(reply.bookmark.title)\"; nothing changed") }
+                    self.finish(0)
+                default: self.fail("unexpected_reply", "Flight Deck answered with something other than a bookmark.")
+                }
+            }
+        }
+    }
+
+    /// `tower`: one request, a fresh token each run. `--yes` sends `TowerRequest.latestPending`,
+    /// because this process cannot know the id an earlier one was given: the Mac holds one
+    /// pending at a time, drops it at any other request, and honours the sentinel for two
+    /// minutes after it was held. So `--yes` confirms only a hold from the request just before.
+    ///
+    /// Prints the line to speak (with any notices not yet heard in front), then each thing done,
+    /// then what waits for a yes. Exit 0, or 3 when the tower's model could not be reached or the
+    /// request ran past its deadline, or 1 for any other refusal (`busy`, `bad_reply`).
+    private func tower(text: String?, session: String?, yes: Bool) {
+        var selected: UUID?
+        if let session {
+            guard let id = sessionID(session) else { return }
+            selected = id
+        }
+        let request = TowerRequest(text: text ?? "", token: UUID(), selected: selected,
+                                   confirm: yes ? TowerRequest.latestPending : nil)
+        let cid = transport.send(.tower(request))
+        replies[cid] = { frame in
+            switch frame {
+            case .err(_, let code, let message): return self.fail(code, message)
+            case .towerReply(_, let reply):
+                if self.wantsJSON {
+                    self.out(CLIOutput.json(reply))
+                } else {
+                    self.out(reply.say)
+                    for done in reply.done { self.out("done: \(done.line)") }
+                    if let pending = reply.pending { self.out("waiting for a yes: \(pending.line) (flightdeck tower --yes)") }
+                }
+                switch reply.errorCode {
+                case nil: self.finish(0)
+                case "model_unavailable": self.finish(3)
+                default: self.finish(1)
+                }
+            default: self.fail("unexpected_reply", "Flight Deck answered with something other than a tower reply.")
+            }
+        }
+    }
+
     private func request(_ request: FleetRequest) {
         let cid = transport.send(request)
         replies[cid] = { frame in
@@ -880,8 +1018,13 @@ final class CLIRunner {
             case .swarmWhy(_, let why): self.out(CLIOutput.json(why))
             case .lock(_, let reply): self.out(CLIOutput.json(reply))
             case .landing(_, let reply): self.out(CLIOutput.json(reply))
+            case .bugReport(_, let report): self.out(CLIOutput.json(report))
+            case .bookmarked(_, let added): self.out(CLIOutput.json(added))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))
+            case .towerReply(_, let reply): self.out(CLIOutput.json(reply))
             case .imageSaved(_, let path): self.out(path)
+            // `confirmBrief` reads its own reply, for the exit status; here only to be complete.
+            case .briefConfirmed, .briefWaiting: self.out(CLIOutput.line(frame))
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))
@@ -923,6 +1066,58 @@ final class CLIRunner {
                 self.out(CLIOutput.line(frame))
             }
             self.finish(0)
+        }
+    }
+
+    /// `guide confirm-brief`: `guide-start` acts on the exit status alone. 0 confirmed (or, without
+    /// `wait`, the card is asked for), 2 a project or brief Flight Deck refuses, 3 no brief, 69 the person was not
+    /// asked or could not answer. 1 is only ever "Keep editing": a failure sharing it would send the
+    /// agent back to a brief the person never turned down.
+    private func confirmBrief(_ path: String, wait: Bool) {
+        let cid = transport.send(.guideConfirmBrief(project: path, wait: wait))
+        replies[cid] = { frame in
+            switch frame {
+            case .briefConfirmed(_, let confirmed):
+                self.out(self.askedForJSON ? "{\"confirmed\":\(confirmed)}"
+                         : confirmed ? "The brief is confirmed." : "Not confirmed: the person chose to keep editing.")
+                self.finish(confirmed ? 0 : 1)
+            case .briefWaiting(_, let tellsTab):
+                // Said before anything else, because an agent's time limit may cut this command off.
+                self.err("flightdeck: waiting for the person to confirm the direction. It is safe to stop waiting: "
+                         + (tellsTab ? "Flight Deck will tell the agent their answer."
+                                     : "the card stays up, and running this again waits for the same answer."))
+            case .ack: self.finish(0)
+            case .err(_, let code, let message):
+                let status: Int32 = switch code {
+                case "no_brief": 3
+                case "unknown_project", "not_guided", "out_of_scope", "brief_too_long", "brief_not_text": 2
+                default: 69
+                }
+                let outOfScope = code == "out_of_scope" ? "Flight Deck’s settings do not let this tab ask about that project." : nil
+                self.err("flightdeck: \(message ?? outOfScope ?? code)")
+                self.finish(status)
+            default:
+                self.err("flightdeck: unexpected_reply")
+                self.finish(69)
+            }
+        }
+    }
+
+    /// `guide stage`. The skill goes on whatever this says, so it acts on none of these: 0 done, 2 refused
+    /// with one sentence, 69 no stage to change.
+    private func changeStage(_ change: String) {
+        let cid = transport.send(.guideStage(change: change))
+        replies[cid] = { frame in
+            switch frame {
+            case .ack: self.finish(0)
+            case .err(_, let code, let message):
+                let outOfScope = code == "out_of_scope" ? "Flight Deck’s settings do not let this tab change its stage." : nil
+                self.err("flightdeck: \(message ?? outOfScope ?? code)")
+                self.finish(code == "stage_refused" || code == "out_of_scope" ? 2 : 69)
+            default:
+                self.err("flightdeck: unexpected_reply")
+                self.finish(69)
+            }
         }
     }
 
