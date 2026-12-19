@@ -34,6 +34,7 @@ final class LandingAgentTests: XCTestCase {
         /// Tabs in the landing folder that the agent did not open.
         var others: [UUID] = []
         var names: [UUID: String] = [:]
+        var active: [UUID: Date] = [:]
     }
 
     private var desk: Desk!
@@ -74,7 +75,7 @@ final class LandingAgentTests: XCTestCase {
                 desk.told.append((id, text))
                 return true
             },
-            tabs: { _ in desk.others }, name: { desk.names[$0] },
+            tabs: { _ in desk.others }, name: { desk.names[$0] }, lastActive: { desk.active[$0] },
             close: { desk.closed.append($0); desk.tabs.remove($0); desk.status[$0] = nil },
             route: { _ in desk.route }, codexHasFullAccess: { _ in desk.codexHasFullAccess }, readable: { _ in ["/state/gates"] }, run: { desk.runs[$0] },
             sides: { _, _ in (desk.main, desk.branch) }, tasks: { _ in desk.tasks }), now: { desk.now })
@@ -778,6 +779,49 @@ final class LandingAgentTests: XCTestCase {
         let lost = UUID()
         desk.others = [lost]; desk.tabs.insert(lost); desk.status[lost] = SessionStatus(activity: .busy)
         XCTAssertEqual(next.atWork(project: project)?.session, lost)
+    }
+
+    /// Told in the middle of the next branch's tests, an idle tab would begin a turn under them. So the folder is
+    /// in use until it was told and had a minute to begin.
+    func testATabThatIsStillToBeToldUsesTheFolder() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        let tab = session
+        desk.runs[run.id] = nil
+        desk.hearsApp = false
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab, "before the next pass has seen it")
+        _ = agent.pass()
+        await settle()
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab)
+        desk.hearsApp = true
+        _ = agent.pass()
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab, "on its way")
+        await settle()
+        XCTAssertEqual(desk.told.map(\.session), [tab])
+        XCTAssertEqual(agent.atWork(project: project)?.session, tab, "it is about to begin")
+        wait(minutes: 1.1)
+        XCTAssertNil(agent.atWork(project: project))
+        // A turn that began and ended since.
+        let since = desk.now
+        XCTAssertNil(agent.wasAtWork(project: project, since: since))
+        wait(minutes: 1)
+        desk.active[tab] = desk.now
+        XCTAssertEqual(agent.wasAtWork(project: project, since: since)?.session, tab)
+        XCTAssertNil(agent.wasAtWork(project: project, since: desk.now + 1))
+    }
+
+    /// No landing of the project may wait for ever for a tab that takes no message.
+    func testAnIdleTabThatTakesNoMessageIsClosed() async {
+        let agent = agent(), run = conflict()
+        await askAboutAConflict(agent, run)
+        let tab = session
+        desk.runs[run.id] = nil
+        desk.hearsApp = false
+        for _ in 0..<2 { _ = agent.pass(); await settle() }
+        XCTAssertEqual(desk.closed, [])
+        _ = agent.pass(); await settle()
+        XCTAssertEqual(desk.closed, [tab])
+        XCTAssertNil(agent.atWork(project: project))
     }
 
     /// The app that this one takes over from can still ask, until it is gone.
