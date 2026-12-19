@@ -70,7 +70,15 @@ final class PeerHelperLifetimeTests: XCTestCase {
         let before = try inherited()
         let helper = helper(state: "a")
         try await helper.start()
-        XCTAssertEqual(try inherited().subtracting(before), [], "a tab that holds a helper's pipe keeps it alive after the app")
+        let leaked = try inherited().subtracting(before)
+        XCTAssertEqual(leaked, [], "a tab that holds a helper's pipe keeps it alive after the app: \(leaked.compactMap(Int32.init).map(describe))")
+    }
+    /// For the failure message: what an inherited descriptor is.
+    private func describe(_ fd: Int32) -> String {
+        var info = stat(), path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fstat(fd, &info) == 0 else { return "\(fd): closed" }
+        _ = fcntl(fd, F_GETPATH, &path)
+        return "\(fd): mode \(String(info.st_mode, radix: 8)) \(String(cString: path)) flags \(fcntl(fd, F_GETFD))"
     }
 
     /// The app is killed. A tab process that it started lives on and holds the helper's pipe, as the

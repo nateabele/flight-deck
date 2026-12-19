@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// One Foundation-only child per native PID identity. Pipes carry host commands; there is
@@ -20,6 +21,7 @@ final class PeerHelperProcess {
     private var pending: [Int: Call] = [:]
     private var readyContinuation: CheckedContinuation<Void, Error>?
     private var reader: PeerPipeReader?
+    private var source: DispatchSourceRead?
     private var stopping = false
     private(set) var address: String?
     var onEvent: (([String: Any]) -> Void)?
@@ -48,7 +50,18 @@ final class PeerHelperProcess {
                 Task { @MainActor in self?.received(object) }
             }
             self.reader = reader
-            output.fileHandleForReading.readabilityHandler = { handle in reader.accept(handle.availableData) }
+            // Not `readabilityHandler`: it duplicates the descriptor, and the copy is not close-on-exec.
+            let fd = output.fileHandleForReading.fileDescriptor
+            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .userInitiated))
+            source.setEventHandler { [weak source] in
+                var bytes = [UInt8](repeating: 0, count: 65536)
+                let count = Darwin.read(fd, &bytes, bytes.count)
+                if count < 0, errno == EINTR || errno == EAGAIN { return }
+                reader.accept(Data(bytes.prefix(max(0, count))))
+                if count <= 0 { source?.cancel() }
+            }
+            self.source = source
+            source.resume()
             process.terminationHandler = { [weak self] process in
                 Task { @MainActor in
                     guard let self else { return }
@@ -88,7 +101,7 @@ final class PeerHelperProcess {
     }
     private func failed(_ error: Error) {
         address = nil
-        output.fileHandleForReading.readabilityHandler = nil
+        source?.cancel(); source = nil
         reader = nil
         readyContinuation?.resume(throwing: error); readyContinuation = nil
         let waiting = pending; pending.removeAll()
@@ -96,13 +109,13 @@ final class PeerHelperProcess {
     }
     func stop() {
         stopping = true
-        output.fileHandleForReading.readabilityHandler = nil
+        source?.cancel(); source = nil
         try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
         failed(PeerFailure.invalid("peer endpoint closed"))
     }
     deinit {
-        output.fileHandleForReading.readabilityHandler = nil
+        source?.cancel(); source = nil
         try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
     }
