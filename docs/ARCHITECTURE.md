@@ -5445,7 +5445,9 @@ uncommitted files, or a commit that main lacks, all three stay, and `landing sta
 
 **What survives a restart** is in the folder `swarms.json` is in. An app swap in the middle of a landing
 must give one landing, so a saved stage is only where to start: git is asked whether main has the merge
-already, and a test that still runs is waited for.
+already, and a test that still runs is waited for. A test that still runs after the app alone quit or crashed; a
+release swap (`swap-release.sh`) ends the tests with the app, and they start again, once per landing (the second
+cut-off halts it).
 
 | File | What |
 |---|---|

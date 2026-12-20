@@ -6163,9 +6163,11 @@ A second intake works on its own branch, and its waves land on main through the 
   or `Q3` stays readable in a hang's stack line, where the image and the function belong. On master since before this
   branch; it makes `BugReportClosedWorldTests` fail at times. Smallest fix: drop the allowance for short pieces and list
   the real ones.
-- **`scripts/swap-release.sh` ends every process below the app, so it also ends a landing's test run.** Read from the
-  script, not seen; AGENT-OPERATIONS.md, "Flight Control's own worktrees", says a swap during a landing is safe, which this
-  contradicts. Until it is settled, check that no landing is testing before an install ("Before arming a swap").
+- **`scripts/swap-release.sh` ends a landing's test run.** The tests start in their own session but stay a direct child
+  of the app, and the script ends every descendant by parent pid (SIGTERM, then SIGKILL). The run writes no result, so
+  the landing counts it as cut off, not failed, and starts it again from the beginning; the second cut-off in one landing
+  halts it. Read from the code, not seen. Cost: the run's time, and the one allowed cut-off. Fix: the script leaves the
+  test session alone. Until then, check that no landing is testing before an install ("Before arming a swap").
 - **Flight Deck logs refused and released file locks, but not the taking of one.**
 - **The end-to-end proofs do not cover an archived intake whose still running swarm takes the reopened task** (the landing
   then says that it waits for the fix). Only the other order is tested.

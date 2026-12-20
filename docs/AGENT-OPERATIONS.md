@@ -50,8 +50,9 @@ nohup ./scripts/swap-release.sh <delay-seconds> <current-app-pid> >/dev/null 2>&
   (`pgrep -fl 'tofu|terraform'`, then check each one's ppid);
 - the Quarry autoscaler must not be mid-`UP`: `tail -2 /Users/me/Projects/Quarry/.testq/cloudq-autoscale.log`
   must not show an `UP:` without a later `UP ok` or `UP FAILED`;
-- no Flight Control landing may be testing (`flightdeck landing status`): `swap-release.sh` ends every process
-  below the app, its test run too (FOLLOWUPS, "Phase 3 final gate: what is left");
+- ideally no Flight Control landing is testing (`flightdeck landing status`): a swap ends its test run, which starts
+  again, so the check saves that run's time (it can be hours) and keeps the landing off its one allowed cut-off;
+  it prevents no damage (FOLLOWUPS, "Phase 3 final gate: what is left");
 - the Quarry Gate Speed session gets a warning about 3 minutes before
   (`flightdeck peer send "Gate Speed" …`), and a host Mac's restart waits until it runs no
   delegated runs.
@@ -594,10 +595,13 @@ Flight Deck makes and removes everything in `<repo>.fc/`, the folder beside the 
 - **Never delete, move, rename or prune these folders, and never delete an `fc/` branch.** To see what one
   waits for, run `flightdeck landing status`. Once main has all of its work, Flight Deck moves the folder to
   the Trash and deletes the branch itself.
-- **A release swap during a landing is safe.** The tests run in a session of their own, so they go on while the
-  app is replaced, and the new app reads the result. It runs a test again when files in `_landing` changed while no
-  app watched, and it does not count that against the landing. Swaps do not halt a landing, however often they
-  happen.
+- **A swap during a landing ends its running tests, and they start again.** The tests run in a session of their own
+  (`POSIX_SPAWN_SETSID`) but stay a direct child of the app, and `swap-release.sh` ends every descendant of the app.
+  They write no result, so they count as cut off, not as failed, and the next look starts them again from the
+  beginning. The second cut-off in one landing halts it ("the tests were cut off twice"): two swaps in a row during
+  one test run stop the landing, and Retry starts it again. When the app alone quits or crashes, the tests go on and
+  the new app reads their result; it runs them again only when files in `_landing` changed while no app watched,
+  and does not count that against the landing.
 - **If your tab works in one, commit there, on its branch.** Work on another branch never lands, and the swarm
   pauses. Do not merge main into it or it into main: Flight Deck does both.
 - **Never copy `.beads` into a worktree.** A `beads.db` there silently becomes a second task store. `br` uses
