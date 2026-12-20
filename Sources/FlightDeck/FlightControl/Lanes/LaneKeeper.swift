@@ -101,11 +101,12 @@ final class LaneKeeper {
         }
     }
 
-    static let tasksInMain = "its agents still have tasks in the main checkout"
+    nonisolated static let tasksInMain = "its agents still have tasks in the main checkout"
 
     static let stopped = "separate branches are turned off"
 
-    static let ownWorktrees = "this project's agents already use their own worktrees"
+    /// `nonisolated`: `LaneCard` compares a note with it outside the main actor.
+    nonisolated static let ownWorktrees = "this project's agents already use their own worktrees"
 
     /// Whether the project got its branches after a swarm started in main because of `note`. Reads the project's
     /// settings file.
