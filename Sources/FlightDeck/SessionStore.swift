@@ -305,6 +305,9 @@ final class SessionStore: ObservableObject {
     /// The bookmarked document covering the detail column, or nil. It covers whatever was there,
     /// session or project, and leaves it selected: closing the document goes back to it.
     @Published private(set) var selectedBookmarkID: UUID?
+    /// The file the bookmark reader is showing, which the format picker can change. Set by the
+    /// reader; read by `ToolRunner` so ⌘O opens the document. Not published: nothing draws it.
+    var shownDocument: URL?
 
     func showBookmark(_ id: UUID?) {
         selectedBookmarkID = id

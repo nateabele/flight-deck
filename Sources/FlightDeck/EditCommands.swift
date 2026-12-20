@@ -48,7 +48,9 @@ struct EditCommands: Commands {
         }
     }
 
+    /// A find action no responder took goes to the document on screen, if any: a web view
+    /// answers none of them (`DocumentFind` says why).
     private func send(_ selector: Selector) {
-        NSApp.sendAction(selector, to: nil, from: nil)
+        if !NSApp.sendAction(selector, to: nil, from: nil) { DocumentFind.route(selector) }
     }
 }
