@@ -50,6 +50,8 @@ nohup ./scripts/swap-release.sh <delay-seconds> <current-app-pid> >/dev/null 2>&
   (`pgrep -fl 'tofu|terraform'`, then check each one's ppid);
 - the Quarry autoscaler must not be mid-`UP`: `tail -2 /Users/me/Projects/Quarry/.testq/cloudq-autoscale.log`
   must not show an `UP:` without a later `UP ok` or `UP FAILED`;
+- no Flight Control landing may be testing (`flightdeck landing status`): `swap-release.sh` ends every process
+  below the app, its test run too (FOLLOWUPS, "Phase 3 final gate: what is left");
 - the Quarry Gate Speed session gets a warning about 3 minutes before
   (`flightdeck peer send "Gate Speed" …`), and a host Mac's restart waits until it runs no
   delegated runs.

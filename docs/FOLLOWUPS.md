@@ -6150,3 +6150,22 @@ A second intake works on its own branch, and its waves land on main through the 
 - `testInReviewAFailedJobWithRunsLeftStartsTheThreadRunner` and `testInReviewASuggestedJobStartsTheThreadRunner` fail on
   master 42fc397b9 itself, on both Macs: at line 628 the session id appears twice where the test expects it once. The
   cause is unknown; no branch of Flight Control parallel intakes touched them.
+
+## Phase 3 final gate: what is left (2026-12-19)
+
+- **`ScrollbackPagingTests.testHistoryLandsAboveAReaderPartWayDown` and its sibling with the 2 s wait fail under load.**
+  Each waits a fixed 2 to 3 s; on a heavily loaded Mac they failed in 2 of 8 runs on the branch and 2 of 8 on master.
+  Fix: wait for the condition, not for a time.
+- **`BookmarksScreenTests` failed in 2 of 11 runs on the branch and 0 of 9 on master**: the client got bytes that are not
+  TLS from its own test port, before any app data. The branch changes no TLS, listener or connect code. The cause is not
+  proven; both listeners allow local endpoint reuse, which is the first thing to rule out.
+- **`BugReportVocabulary.symbol` keeps a name whose pieces are all shorter than 3 characters**, so a name such as `x1y2z3`
+  or `Q3` stays readable in a hang's stack line, where the image and the function belong. On master since before this
+  branch; it makes `BugReportClosedWorldTests` fail at times. Smallest fix: drop the allowance for short pieces and list
+  the real ones.
+- **`scripts/swap-release.sh` ends every process below the app, so it also ends a landing's test run.** Read from the
+  script, not seen; AGENT-OPERATIONS.md, "Flight Control's own worktrees", says a swap during a landing is safe, which this
+  contradicts. Until it is settled, check that no landing is testing before an install ("Before arming a swap").
+- **Flight Deck logs refused and released file locks, but not the taking of one.**
+- **The end-to-end proofs do not cover an archived intake whose still running swarm takes the reopened task** (the landing
+  then says that it waits for the fix). Only the other order is tested.
