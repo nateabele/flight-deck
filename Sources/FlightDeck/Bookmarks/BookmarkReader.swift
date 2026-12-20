@@ -13,6 +13,7 @@ struct BookmarkReader: View {
     @State private var failure: String?
     @State private var margins: DocumentMargins
     @State private var showsMargins = false
+    @StateObject private var find = DocumentFind()
 
     init(store: SessionStore, service: BookmarkService, id: UUID, close: @escaping () -> Void) {
         self.store = store
@@ -37,13 +38,16 @@ struct BookmarkReader: View {
                         .background(.quaternary.opacity(0.5))
                 }
                 if let location {
-                    BookmarkDocument(location: location, margins: margins).id(location.url)
+                    BookmarkDocument(location: location, margins: margins, find: find).id(location.url)
                 } else {
                     ContentUnavailableView("This file is gone", systemImage: "doc.questionmark",
                                            description: Text("It was deleted before Flight Deck could save a copy."))
                 }
             }
             .onAppear { service.perform(.opened, on: id) }
+            // For ⌘O (`ToolRunner.aimed`).
+            .onChange(of: location?.url, initial: true) { _, url in store.shownDocument = url }
+            .onDisappear { if store.shownDocument == location?.url { store.shownDocument = nil } }
             .alert("Couldn’t open the session", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
                 Button("OK") {}
             } message: { Text(failure ?? "") }
@@ -54,7 +58,8 @@ struct BookmarkReader: View {
         HStack(spacing: 10) {
             Button(action: close) { Image(systemName: "chevron.left") }
                 .buttonStyle(.borderless)
-                .keyboardShortcut(.cancelAction)
+                // Not while the find bar is open: there Esc closes the bar, not the document.
+                .keyboardShortcut(find.isVisible ? nil : .cancelAction)
                 .help("Back (Esc)")
                 .accessibilityLabel("Back")
                 .accessibilityIdentifier("bookmark-back")
@@ -126,12 +131,21 @@ struct BookmarkReader: View {
 struct BookmarkDocument: View {
     let location: BookmarkService.Location
     let margins: DocumentMargins
+    /// ⌘F. Owned by the caller so it outlives a switch of format, and so the caller can tell
+    /// whether Esc belongs to the bar.
+    @ObservedObject var find: DocumentFind
 
     static func isMarkdown(_ url: URL) -> Bool { ["md", "mdx", "markdown"].contains(url.pathExtension.lowercased()) }
 
     var body: some View {
         if Self.isMarkdown(location.url) || ["html", "htm"].contains(location.url.pathExtension.lowercased()) {
-            BookmarkWebView(location: location, margins: margins)
+            VStack(spacing: 0) {
+                if find.isVisible {
+                    DocumentFindBar(find: find)
+                    Divider()
+                }
+                BookmarkWebView(location: location, margins: margins, find: find)
+            }
         } else {
             BookmarkQuickLook(url: location.url)
         }
@@ -153,6 +167,7 @@ struct BookmarkWebView: NSViewRepresentable {
     let location: BookmarkService.Location
     /// For Markdown only: an HTML page is drawn as it was made.
     var margins = DocumentMargins()
+    var find: DocumentFind?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -164,6 +179,8 @@ struct BookmarkWebView: NSViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         web.allowsMagnification = true
+        find?.attach(web)
+        context.coordinator.find = find
         if ["html", "htm"].contains(location.url.pathExtension.lowercased()) {
             web.loadFileURL(location.url, allowingReadAccessTo: location.scope)
         } else {
@@ -180,12 +197,14 @@ struct BookmarkWebView: NSViewRepresentable {
 
     static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
         web.stopLoading()
+        coordinator.find?.detach(web)
         if let page = coordinator.page { try? FileManager.default.removeItem(at: page) }
     }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var page: URL?
+        weak var find: DocumentFind?
         /// nil for an HTML page.
         var margins: DocumentMargins?
 

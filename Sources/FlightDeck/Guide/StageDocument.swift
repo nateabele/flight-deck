@@ -7,6 +7,7 @@ struct StageDocument: View {
     let document: GuideStage.Document
     let cursor: StageItem?
     let act: (StageItem) -> Void
+    @StateObject private var find = DocumentFind()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,7 +20,7 @@ struct StageDocument: View {
                 StageOpenOutside(url: document.url, isOn: cursor == .openOutside) { act(.openOutside) }
             }
             // Full width: the reader's margins are for a whole window, and would leave a panel a few words a line.
-            BookmarkDocument(location: .init(url: document.url, isSavedCopy: false, scope: document.scope), margins: DocumentMargins(mode: .full))
+            BookmarkDocument(location: .init(url: document.url, isSavedCopy: false, scope: document.scope), margins: DocumentMargins(mode: .full), find: find)
                 .id(document)
                 .background(Color(nsColor: .textBackgroundColor))
                 .accessibilityLabel(document.url.lastPathComponent)

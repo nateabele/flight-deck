@@ -3516,6 +3516,15 @@ reader's Margins control restyles the open page in place. An HTML page keeps its
 "Open in …" names the Mac's own default app: `DefaultBrowser` asks the system for the `https`
 handler for a page, and for the file's default app otherwise. No browser is named in code.
 
+**Find (⌘F).** `WKWebView` on macOS answers no `performTextFinderAction:`, so `DocumentFind` puts
+a SwiftUI bar over `WKWebView.find(_:configuration:)`, with a count from the app's own script. The
+Edit menu's find items go to the first responder first, so a focused terminal keeps ⌘F; only a
+send nothing answers goes to `DocumentFind.route`, which picks the document on the key window.
+The reader and the guided stage's document both have it; Quick Look files (PDF) do not.
+
+**⌘O** runs the Editor tool (the tool on ⌘O) on the document the reader shows, not the session's
+folder: the reader sets `SessionStore.shownDocument`, and `ToolRunner.aimed` swaps it in for `${cwd}`.
+
 ## Intake (`Sources/IntakeKit/`, `Sources/FlightDeck/Intake/`)
 
 Turns a typed intent into a reviewed diff against the bead graph, then releases it. Full
