@@ -424,9 +424,13 @@ final class LaneEndToEndTests: XCTestCase {
         rig.release()
         let question = try await rig.question()
         let blame = try XCTUnwrap(LaneEndToEndRig.answers(in: question.text).first { $0.contains("landing blame") }).replacingOccurrences(of: "<task id>", with: "b1")
+        // Archiving changes nothing for a swarm that runs: it would take b1 again and fix it, and the landing would wait for
+        // that (right), so nobody is "unable" to mend it while the swarm runs. The person stops the swarm of the archived
+        // intake in the same breath as the blame; no beat goes by in between, so no agent has taken b1 first.
+        let swarmID = try rig.record("History").id
         try await rig.run(blame, as: question.tab, in: rig.landing)
+        XCTAssertTrue(rig.swarm.stop(swarm: swarmID))
         let why = "Landing stopped: History is archived, so nobody can fix b1. Restore it, then retry"
-        // The swarm winds down in its own time, which a loaded Mac stretches: it stops once it says so, and then stays so.
         try await rig.until("the landing stops") { try rig.landings.view(rig.record("History").id)?.line == why }
         await rig.beats(120)
         XCTAssertEqual(rig.landings.view(try rig.record("History").id)?.line, why)
