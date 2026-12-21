@@ -5,6 +5,17 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Find in documents and the bookmarks search: what is left (2026-12-20)
+- **Not yet used by hand.** The evidence is unit tests on a real `WKWebView` and the list's model. Look at: Esc with the
+  find bar open (it must close the bar, not the reader), focus going to the field on ⌘F, Return and ⇧Return in the field,
+  ⌘O opening the shown document, and bold matches and snippets in the card.
+- **Files that Quick Look draws have no ⌘F**, PDFs included (`DocumentFind` needs a web view).
+- **⌘O in the reader needs a selected session**, because the Tools menu is disabled without one. A terminal `$EDITOR`
+  (vim) opens nothing visible, as the Editor tool already did.
+- **The find bar's match count comes from the page's `innerText`** and WebKit finds the match itself, so the two can differ.
+- **The phone's bookmark list still searches names only.** `BookmarkSearch` is in FleetKit, but the phone has no text to give it.
+- **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
+
 ## Control tower on the Mac: phrase set and what is left (2026-12-18)
 
 The tower answers spoken requests on the Mac (ARCHITECTURE.md, "Control tower").
