@@ -1,4 +1,5 @@
 import FleetKit
+import PDFKit
 import SwiftUI
 
 extension Notification.Name {
@@ -53,14 +54,43 @@ struct BookmarksSidebarButton: View {
 final class BookmarksListModel: ObservableObject {
     @Published var query = "" { didSet { selected = rows.first?.id } }
     @Published private(set) var selected: UUID?
+    /// The documents' text, for a search that looks inside them. Read after the card opens.
+    @Published private(set) var texts: [UUID: String] = [:] {
+        // Text rows only append below the rows drawn (`BookmarkSearch`), so the highlight stays
+        // unless there was none to keep.
+        didSet { if selected == nil || !rows.contains(where: { $0.id == selected }) { selected = rows.first?.id } }
+    }
     let service: BookmarkService
+    private var reading: Task<Void, Never>?
 
     init(service: BookmarkService) { self.service = service }
 
-    var rows: [WireBookmark] { service.rows.filter { $0.matches(query) } }
+    /// Ranked as ⌘K ranks: titles, then the other names, then the text (`BookmarkSearch`).
+    var hits: [BookmarkSearch.Hit] { BookmarkSearch.rank(service.rows, query: query, texts: texts) }
+    var rows: [WireBookmark] { hits.map(\.bookmark) }
 
     /// Fresh each time: yesterday's query would hide today's report.
-    func open() { query = "" }
+    func open() {
+        query = ""
+        readTexts()
+    }
+
+    /// For a test: returns once the texts `open` started reading are in.
+    func textsRead() async { await reading?.value }
+
+    /// Each document's text, off the main actor. An unchanged file is not read again
+    /// (`BookmarkText.cache`), so a card opened twice reads only what changed.
+    private func readTexts() {
+        let files = service.rows.compactMap { row in service.location(of: row.id).map { (row.id, $0.url) } }
+        reading?.cancel()
+        reading = Task { [weak self] in
+            let texts = await Task.detached(priority: .userInitiated) {
+                Dictionary(files.compactMap { id, url in BookmarkText.read(url).map { (id, $0) } }, uniquingKeysWith: { a, _ in a })
+            }.value
+            guard !Task.isCancelled, let self, texts != self.texts else { return }
+            self.texts = texts
+        }
+    }
 
     func move(by step: Int) {
         let rows = rows
@@ -103,7 +133,8 @@ struct BookmarksCard: View {
     let openSettings: () -> Void
 
     var body: some View {
-        let rows = model.rows
+        let hits = model.hits
+        let rows = hits.map(\.bookmark)
         VStack(spacing: 0) {
             OverlayField(prompt: "Find a bookmark", query: $model.query, identifier: "bookmarks-find") {
                 if let id = model.selected { open(id) }
@@ -118,7 +149,7 @@ struct BookmarksCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(OverlayStyle.inset)
             } else {
-                list(rows)
+                list(hits)
             }
             Divider()
             footer
@@ -126,18 +157,19 @@ struct BookmarksCard: View {
         .overlayCard(rows: rows.count)
     }
 
-    private func list(_ rows: [WireBookmark]) -> some View {
+    private func list(_ hits: [BookmarkSearch.Hit]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(rows) { row in
-                        BookmarkListRow(row: row, now: Date(), isSelected: model.selected == row.id,
+                    ForEach(hits) { hit in
+                        let row = hit.bookmark
+                        BookmarkListRow(row: row, hit: hit, now: Date(), isSelected: model.selected == row.id,
                                         open: { open(row.id) }, perform: { model.perform($0, on: row.id) })
                             .id(row.id)
                     }
                 }
             }
-            .frame(height: OverlayStyle.listHeight(rows.count))
+            .frame(height: OverlayStyle.listHeight(hits.count))
             .onChange(of: model.selected) { _, id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id, anchor: .center) }
@@ -167,6 +199,8 @@ struct BookmarksCard: View {
 /// One bookmark, drawn as `SearchResultRow` draws a result.
 private struct BookmarkListRow: View {
     let row: WireBookmark
+    /// Where the query matched: bold in the title, or a snippet of the text in place of the detail line.
+    let hit: BookmarkSearch.Hit
     let now: Date
     let isSelected: Bool
     let open: () -> Void
@@ -182,7 +216,7 @@ private struct BookmarkListRow: View {
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 7) {
-                    Text(row.title).font(OverlayStyle.titleFont).lineLimit(1)
+                    Self.marked(row.title, hit.titleRanges, bold: .heavy).font(OverlayStyle.titleFont).lineLimit(1)
                     // Every title is semibold here, as in ⌘K, so weight cannot say "new".
                     if row.isNew {
                         Circle().fill(Color.accentColor).frame(width: 6, height: 6).accessibilityLabel("New")
@@ -191,7 +225,14 @@ private struct BookmarkListRow: View {
                         Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(.secondary).accessibilityLabel("Kept")
                     }
                 }
-                detail.font(OverlayStyle.detailFont).foregroundStyle(.secondary).lineLimit(1)
+                Group {
+                    if let snippet = hit.snippet {
+                        Self.marked(snippet.text, snippet.ranges, bold: .bold)
+                    } else {
+                        detail
+                    }
+                }
+                .font(OverlayStyle.detailFont).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             if isHovered || isSelected {
@@ -229,6 +270,16 @@ private struct BookmarkListRow: View {
         .accessibilityAction(named: "Remove bookmark") { perform(.remove) }
     }
 
+    /// `text` with `ranges` in a heavier weight.
+    static func marked(_ text: String, _ ranges: [Range<String.Index>], bold weight: Font.Weight) -> Text {
+        var out = Text(""), at = text.startIndex
+        for range in ranges where range.lowerBound >= at {
+            out = out + Text(text[at..<range.lowerBound]) + Text(text[range]).fontWeight(weight)
+            at = range.upperBound
+        }
+        return out + Text(text[at...])
+    }
+
     private var detail: Text {
         let parts = [row.isSavedCopy ? "Saved copy" : nil, row.projectName, row.sessionTitle.isEmpty ? nil : row.sessionTitle]
         let line = Text(parts.compactMap { $0 }.joined(separator: " · "))
@@ -248,5 +299,56 @@ enum BookmarkGlyph {
         case "ppt", "pptx", "key": "rectangle.on.rectangle"
         default: "doc"
         }
+    }
+}
+
+/// A bookmarked document's text, for the card's search. Markdown and plain text as they are, a
+/// page without its markup, a PDF's text; nothing for a picture or an office file.
+enum BookmarkText {
+    /// Enough for any report an agent writes; a log someone bookmarked is cut, not read whole.
+    static let limit = 512 * 1024
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: (modified: Date, text: String)] = [:]
+
+    static func read(_ url: URL) -> String? {
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        lock.lock()
+        if let hit = cache[url.path], hit.modified == modified { lock.unlock(); return hit.text }
+        lock.unlock()
+        guard let text = extract(url) else { return nil }
+        lock.lock()
+        cache[url.path] = (modified, text)
+        lock.unlock()
+        return text
+    }
+
+    static func extract(_ url: URL) -> String? {
+        switch url.pathExtension.lowercased() {
+        case "md", "mdx", "markdown", "txt", "csv", "tsv", "json", "yaml", "yml", "log":
+            return prefix(of: url).map { String(decoding: $0, as: UTF8.self) }
+        case "html", "htm":
+            return prefix(of: url).map { plain(html: String(decoding: $0, as: UTF8.self)) }
+        case "pdf":
+            return PDFDocument(url: url)?.string.map { String($0.prefix(limit)) }
+        default:
+            return nil
+        }
+    }
+
+    private static func prefix(of url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return try? handle.read(upToCount: limit)
+    }
+
+    /// The words a reader sees: no scripts, styles or tags, and the common entities decoded.
+    static func plain(html: String) -> String {
+        var text = html.replacingOccurrences(of: #"(?is)<(script|style|head)\b.*?</\1>"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"(?s)<[^>]*>"#, with: " ", options: .regularExpression)
+        for (entity, character) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
+            text = text.replacingOccurrences(of: entity, with: character)
+        }
+        return text
     }
 }
