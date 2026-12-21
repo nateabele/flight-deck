@@ -6171,3 +6171,22 @@ A second intake works on its own branch, and its waves land on main through the 
 - **Flight Deck logs refused and released file locks, but not the taking of one.**
 - **The end-to-end proofs do not cover an archived intake whose still running swarm takes the reopened task** (the landing
   then says that it waits for the fix). Only the other order is tested.
+
+## Logic tests that failed once under load (2026-12-20)
+
+Three logic tests failed in one whole run on c80cfdadb and passed alone and in every later whole lane, with no change to
+the code under them. The cause of none is proven.
+
+- **`HookShapeTests.testAHookInFlightSurvivesRemove`** (`1` where `0`): the hook that is in flight sleeps 1 s, and the
+  remove must finish inside that window. The time the remove took is not logged. Fix: log it, or hold the hook until the
+  test has removed.
+- **`AgentContainerIntegrationTests.testTheTurnsContainersStopWhenFlightDecksHeartbeatStopsEvenWithThePidsUsedUp`**
+  (181 s against the limit of 70): its wait loop makes two Docker calls a second, and 181 s over at most 120 rounds means
+  each round took 1.5 s or more, so Docker answered slowly. Both "stopped itself" asserts passed. A slow watchdog is not
+  ruled out.
+- **`AgentContainerIntegrationTests.testCodexsProxyPassesOnlyTheGETRoutingCheckAmongWhamPaths`** (`the turn's login proxy
+  didn't start`): the error is thrown by three different steps (the proxy's `docker run`, the wait for its CA file, the
+  network connect) and does not say which. Fix: name the step.
+- **Other container tests may wait a fixed time, as the decoy-login test did** until 301ccb6c3 (the agent's command was a
+  `sleep 15` and the searches began after a pause, so a slow Docker found the container gone). Look for a fixed sleep in
+  a command whose container the test then inspects; let the agent wait for a file, as that test now does.
