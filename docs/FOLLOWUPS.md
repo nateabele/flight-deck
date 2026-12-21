@@ -5991,3 +5991,17 @@ A to E are the five projects that had Flight Control on. Left:
   `ThreadRunnerTests.testRunnerSurvivesAppAndResumesCursor` failed once and passed on a rerun. The two
   `IntakeThreadServiceTests` recorded above still fail on master.
 - **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
+
+## Container tests fail when Docker has no free subnet (2026-12-20)
+
+In the full gate on f13f27da7, 6 of the 3375 logic tests failed, all in `AgentContainerIntegrationTests`. Docker's address
+pool on this Mac (OrbStack, 30 subnets) had none free. With four networks removed the same six passed, with no code change.
+Each agent turn needs two networks, so a real turn on a Mac in this state cannot start either.
+
+- **The error does not say why.** `AgentContainer.swift` throws `could not make the turn's network` for the network create
+  and the inspect alike, and drops Docker's own message. Fix: add Docker's stderr to the error.
+- **Two tests leave networks behind when they throw.** `testALongTurnKeepsItsSessionWhileAnotherLaunchSweeps` and
+  `testTwoOverlappingTurnsEachKeepTheirOwnTranscript` call `cleanup()` at the end of the body, so when a later turn throws,
+  the first turn's two networks stay and the shortage gets worse. Fix: `addTeardownBlock` for each turn as it is made.
+- **The pool is still nearly full.** Most of the subnets belong to other projects' networks, some with no container. They
+  were left alone; removing them is the owner's choice.
