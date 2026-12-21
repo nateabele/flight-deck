@@ -74,7 +74,10 @@ enum CodexControlAccess {
     /// through a shell, so shell quoting here would reach codex's TOML parser and break it).
     /// Returns `[]` when there is nothing to grant: no socket to reach, or a user-chosen sandbox
     /// that must not be joined by a conflicting override (see the type's doc comment).
-    static func launchArguments(socket: URL?, options: CodexThreadOptions) -> [String] {
+    ///
+    /// `writable` is what a lane's tab may write (`CodexLaneAccess`). It is in the profile because codex ignores
+    /// `sandbox_workspace_write.writable_roots` once a profile is set (probed on 0.177.4).
+    static func launchArguments(socket: URL?, options: CodexThreadOptions, writable: [String] = []) -> [String] {
         guard let socket, options.sandbox == nil else { return [] }
 
         // The socket FILE, never its directory: codex emits `(subpath <key>)`, so a directory
@@ -82,7 +85,7 @@ enum CodexControlAccess {
         // the unauthenticated `answer-trigger.sock`. A subpath of the file matches only it.
         let socketPath = socket.path
 
-        let overrides = [
+        var overrides = [
             Override(key: "default_permissions", value: quotedTOMLString(profileName)),
             Override(key: "permissions.\(profileName).extends", value: quotedTOMLString(":workspace")),
             Override(key: "permissions.\(profileName).network.enabled", value: "true"),
@@ -91,6 +94,11 @@ enum CodexControlAccess {
                 value: "{\(quotedTOMLString(socketPath))=\"allow\"}"
             ),
         ]
+
+        if !writable.isEmpty {
+            let folders = writable.map { "\(quotedTOMLString($0))=\"write\"" }.joined(separator: ",")
+            overrides.append(Override(key: "permissions.\(profileName).filesystem", value: "{\(folders)}"))
+        }
 
         var arguments = ["--enable", "network_proxy"]
         for override in overrides {
@@ -104,15 +112,17 @@ enum CodexControlAccess {
     /// joining the shared daemon (`codex --remote`) refuses every permission flag, so in that
     /// mode the grant reaches codex through the protocol instead. Accepted by codex 0.164.0's
     /// daemon, which reports the profile back as a network-enabled workspace-write sandbox.
-    static func configOverrides(socket: URL?, options: CodexThreadOptions) -> [String: Any] {
+    static func configOverrides(socket: URL?, options: CodexThreadOptions, writable: [String] = []) -> [String: Any] {
         guard let socket, options.sandbox == nil else { return [:] }
+        var profile: [String: Any] = [
+            "extends": ":workspace",
+            "network": ["enabled": true, "unix_sockets": [socket.path: "allow"]],
+        ]
+        if !writable.isEmpty { profile["filesystem"] = Dictionary(writable.map { ($0, "write") }) { first, _ in first } }
         return [
             "features": ["network_proxy": true],
             "default_permissions": profileName,
-            "permissions": [profileName: [
-                "extends": ":workspace",
-                "network": ["enabled": true, "unix_sockets": [socket.path: "allow"]],
-            ]],
+            "permissions": [profileName: profile],
         ]
     }
 
@@ -121,8 +131,8 @@ enum CodexControlAccess {
     /// `Process`. Only the `-c` *values* need quoting — `--enable` and `network_proxy` contain no
     /// shell metacharacters — but every value goes through `ClaudeSession.shellQuoted` uniformly
     /// so this can never silently miss one if the override list grows.
-    static func launchFlags(socket: URL?, options: CodexThreadOptions) -> [String] {
-        let raw = launchArguments(socket: socket, options: options)
+    static func launchFlags(socket: URL?, options: CodexThreadOptions, writable: [String] = []) -> [String] {
+        let raw = launchArguments(socket: socket, options: options, writable: writable)
         guard !raw.isEmpty else { return [] }
 
         var flags: [String] = []

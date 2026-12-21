@@ -6,8 +6,19 @@ import SwiftUI
 struct ReleasedSummaryCard: View {
     let now: ReleasedNowModel
     let review: WireReleaseReview
+    let branch: IntakeBranchLines
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            summary
+            branch
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var summary: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(now.pill.word)
@@ -34,12 +45,36 @@ struct ReleasedSummaryCard: View {
             }
             ReleasedProgressBar(segments: now.segments, total: now.total)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(now.pill.word). \(now.progress)")
         .accessibilityValue(now.eta ?? "")
+    }
+}
+
+/// The intake's branch and, while it lands, how that goes. Nothing for an intake on main with no
+/// landing. A view of its own because it reads the fleet, which changes with every session's status:
+/// read by the screen, each change would draw the whole task list again.
+struct IntakeBranchLines: View {
+    let intake: UUID
+    let fleet: FleetModel
+    /// The intake's own word on it (`WireIntakeSummary.landingNeedsYou`), which can come without the swarm's.
+    let landingNeedsYou: Bool?
+    let offset: TimeInterval
+    let frozenAt: Date?
+
+    var body: some View {
+        let model = IntakeBranchModel(swarm: SwarmStyle.swarm(for: intake, in: fleet.fleet), landingNeedsYou: landingNeedsYou)
+        if model.landing != nil || model.branch != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if let landing = model.landing { LandingLine(landing: landing, offset: offset, frozenAt: frozenAt) }
+                if let onTheMac = model.onTheMac { Text(onTheMac).font(.caption).foregroundStyle(.secondary) }
+                if let branch = model.branch {
+                    Text("On branch \(branch)").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("intake-branch")
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

@@ -16,6 +16,9 @@ struct IntakeRow: View {
     var swarm: IntakeSwarmLine? = nil
     var swarmBusy = false
     var onSwarmControl: (IntakeSwarmLine.Control) -> Void = { _ in }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The type is too large for the pill and the fact to share a line, or for two lines to hold a sentence.
+    private var isBig: Bool { typeSize >= .xxxLarge }
 
     struct Collapsed: Equatable {
         let count: Int
@@ -41,15 +44,23 @@ struct IntakeRow: View {
         return HStack(spacing: 10) {
             Image(systemName: glyph.symbol)
                 .font(.footnote.weight(.bold))
+                // The tile does not grow with the type, so the glyph stops where it would leave it.
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .frame(width: 26, height: 26)
                 .foregroundStyle(glyph.tone == .attention ? Color.black : Self.color(glyph.tone))
                 .background(RoundedRectangle(cornerRadius: 7).fill(
                     glyph.tone == .attention ? Color.orange : Self.color(glyph.tone).opacity(0.15)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(summary.title).font(.body).lineLimit(1)
-                HStack(spacing: 6) {
-                    Text((swarm?.pill ?? IntakeRowStyle.pill(summary)).uppercased())
+                let pill = (swarm?.pill ?? IntakeRowStyle.pill(summary)).uppercased()
+                // The pill then has a line to itself: beside the fact it broke inside a word ("LAND-ING").
+                // One word shrinks to fit that line; several wrap between them.
+                let facts = isBig ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+                facts {
+                    Text(pill)
                         .font(.caption2.weight(.bold))
+                        .lineLimit(isBig && !pill.contains(" ") ? 1 : nil)
+                        .minimumScaleFactor(isBig ? 0.5 : 1)
                         .foregroundStyle(swarm?.pill == nil ? Self.color(glyph.tone) : Color.secondary)
                     if let fact = swarm?.fact {
                         Text(fact).font(.caption).lineLimit(1)
@@ -58,6 +69,12 @@ struct IntakeRow: View {
                         .compactMap({ $0 }).joined(separator: " · ").nonEmpty {
                         Text(fact).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                     }
+                }
+                if let landing = swarm?.landing {
+                    // Why a landing stopped comes last in the Mac's sentence, and one line cut it. In large
+                    // type two did as well.
+                    LandingLine(landing: landing, offset: offset, frozenAt: frozenAt)
+                        .lineLimit(isBig ? nil : 2)
                 }
             }
             Spacer(minLength: 0)

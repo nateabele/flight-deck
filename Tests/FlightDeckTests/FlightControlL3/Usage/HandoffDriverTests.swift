@@ -79,6 +79,25 @@ final class HandoffDriverTests: XCTestCase {
         XCTAssertEqual(spawner.calls.count, 1, "a finished hand-off never runs twice")
     }
 
+    func testTheNewAgentGetsTheOldOnesLane() async {
+        let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: "/p/proj.fc/a-1a2b3c4d", index: 1)
+        request.task.lane = lane
+        planner.requests[oldID] = request
+        host.activities[oldID] = .idle
+        host.stack = "web"
+        await driver().evaluate([agent])
+        XCTAssertEqual(spawner.calls.map(\.task.lane), [lane])
+        XCTAssertTrue(spawner.calls.first?.firstPrompt.contains("flightdeck lock add stack:web") == true)
+    }
+
+    func testTheNewAgentIsToldWhereTheOldOnesWorktreeIs() async {
+        host.activities[oldID] = .idle
+        host.worktrees = ["/w/app/.worktrees/fd-1"]
+        await driver().evaluate([agent])
+        XCTAssertEqual(spawner.calls.first?.firstPrompt, HandoffPrompt.render(request, ownWorktrees: ["/w/app/.worktrees/fd-1"]))
+        XCTAssertTrue(spawner.calls.first?.firstPrompt.contains("/w/app/.worktrees/fd-1") == true)
+    }
+
     /// Spec §5 order, as ONE sequence: nothing touches the old agent before the new one exists.
     func testTheSuccessfulHandoffRunsInExactlySpecOrder() async {
         host.activities[oldID] = .idle

@@ -111,6 +111,16 @@ final class IntakeRailTests: XCTestCase {
         XCTAssertNotEqual(IntakeRailMark.mark(for: paused, needsYou: false), IntakeRailMark.mark(for: paused, needsYou: true))
     }
 
+    func testLandingIsAQuietArrivalUntilItNeedsYou() {
+        func mark(_ needsYou: Bool) -> IntakeRailMark {
+            .mark(for: IntakeDisplayStatus.derive(released(), taskStatuses: ["bd-1": "closed", "bd-2": "closed"], landing: .open(needsYou: needsYou)),
+                  needsYou: needsYou)
+        }
+        XCTAssertEqual(mark(false), IntakeRailMark(symbol: "airplane.arrival", tint: .secondary, filled: false))
+        XCTAssertEqual(mark(true), IntakeRailMark(symbol: "airplane.arrival", tint: .orange, filled: true))
+        XCTAssertNotNil(NSImage(systemSymbolName: "airplane.arrival", accessibilityDescription: nil))
+    }
+
     func testWaitingIsAQuietHourglassNotADisc() {
         let waiting = IntakeRailMark.mark(for: IntakeDisplayStatus.derive(
             released(), taskStatuses: ["bd-1": "closed", "bd-2": "open"], waitingTasks: ["bd-2"]), needsYou: false)

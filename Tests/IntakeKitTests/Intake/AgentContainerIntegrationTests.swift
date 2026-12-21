@@ -404,6 +404,22 @@ final class AgentContainerIntegrationTests: XCTestCase {
     /// and readable memory in container `name` for `marker`, as root with every capability
     /// (`docker exec --privileged`). The marker is passed reversed, and the search skips itself.
     static func hits(_ marker: String, in name: String, docker: String) -> Int? {
+        scan(marker, in: name, docker: docker).hits
+    }
+
+    /// What one search found (nil when it printed no count) and how it ended: the exec's own exit
+    /// status and stderr (bounded, the marker blanked), and the seconds it ran.
+    struct Scan {
+        var hits: Int?; var ran: Ran; var seconds: Double
+        func evidence(blanking marker: String) -> String {
+            let status = ran.status.map(String.init) ?? "killed at its timeout"
+            let words = (ran.stderr + " | " + ran.stdout).replacingOccurrences(of: marker, with: "<marker>")
+            return "the search exited \(status) after \(String(format: "%.1f", seconds)) s; \(String(words.prefix(300)))"
+        }
+    }
+
+    static func scan(_ marker: String, in name: String, docker: String) -> Scan {
+        let started = Date()
         let perl = #"""
             my $m = reverse shift; my $hits = 0;
             for my $p (glob "/proc/[0-9]*") {
@@ -423,8 +439,16 @@ final class AgentContainerIntegrationTests: XCTestCase {
             for my $at (@rw) { my $n = `grep -rlsF -D skip -- "$m" "$at" 2>/dev/null | wc -l`; $hits += $n }
             print "HITS=$hits\n";
             """#
-        let text = exec(docker, ["exec", "--privileged", "-u", "0", name, "perl", "-e", perl, String(marker.reversed())], timeout: 180)
-        return text.split(separator: "\n").first { $0.hasPrefix("HITS=") }.flatMap { Int($0.dropFirst(5)) }
+        let ran = Self.ran(docker, ["exec", "--privileged", "-u", "0", name, "perl", "-e", perl, String(marker.reversed())], timeout: 180)
+        let count = ran.stdout.split(separator: "\n").first { $0.hasPrefix("HITS=") }.flatMap { Int($0.dropFirst(5)) }
+        return Scan(hits: count, ran: ran, seconds: Date().timeIntervalSince(started))
+    }
+
+    /// The container's state as `docker inspect` gives it, for a message. A `--rm` container whose
+    /// command has ended is gone, which the answer then says.
+    static func state(of name: String, docker: String) -> String {
+        let ran = Self.ran(docker, ["inspect", "-f", "{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}", name], timeout: 30)
+        return String((ran.status == 0 ? ran.stdout : ran.stderr).trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
     }
 
     /// `docker <arguments>`, stdin closed, killed after `timeout` seconds; its stdout.
@@ -447,6 +471,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
     }
 
     final class Box: @unchecked Sendable { var data = Data() }
+    final class Stamp: @unchecked Sendable { var at: Date? }
 
     /// A hand-made heartbeat's beat, written as Flight Deck's is (`AgentHeartbeat.beat`): in
     /// place, at one width. A file renamed into place reads empty for a moment through OrbStack's
@@ -507,21 +532,45 @@ final class AgentContainerIntegrationTests: XCTestCase {
             grep -q fd-placeholder ~/.grok/auth.json && echo PLACEHOLDER
             echo PROXY=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/v1/models)
             echo DIRECT=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://1.1.1.1/)
-            echo READY; sleep 15
+            echo READY
+            i=0; while [ ! -f go ] && [ $i -lt 600 ]; do sleep 0.5; i=$((i+1)); done
             """
-        let running = Task { try await self.run(first, try self.swapped(first, runtime, script), cwd: repo) }
-        for _ in 0..<60 where !Self.containerExists(name, runtime) { try await Task.sleep(nanoseconds: 500_000_000) }
-        guard Self.containerExists(name, runtime) else {
+        // The agent stays until the test has searched it, however late the searches begin: a fixed
+        // pause let the container end first on a Mac whose Docker answered in seconds, not milliseconds.
+        let release = { _ = FileManager.default.createFile(atPath: repo.appendingPathComponent("go").path, contents: Data()) }
+        let launched = Date(), ended = Stamp()
+        let running = Task {
+            let out = try await self.run(first, try self.swapped(first, runtime, script), cwd: repo)
+            ended.at = Date()
+            return out
+        }
+        // Running, not just there: `docker ps -a` lists a container the moment it is created, and an
+        // exec in one that has not started yet fails, which the search can only report as no count.
+        for _ in 0..<60 where !Self.containerExists(name, runtime, running: true) { try await Task.sleep(nanoseconds: 500_000_000) }
+        guard Self.containerExists(name, runtime, running: true) else {
+            release()
             let out = try await running.value
             first.cleanup()
             return XCTFail("the agent container never started: \(out)")
         }
+        let seen = Date()
         try await Task.sleep(nanoseconds: 4_000_000_000)
-        let inAgent = Self.hits(decoy, in: name, docker: docker)
+        let agent = Self.scan(decoy, in: name, docker: docker)
+        let inAgent = agent.hits
+        // A search that printed no count must say why, for "nothing found" and "could not look" are
+        // not the same: the exec's own end, when the agent's command ended, and the container's state.
+        var evidence = ""
+        if inAgent == nil {
+            let over = ended.at.map { String(format: "%.1f s after the container was seen", $0.timeIntervalSince(seen)) } ?? "not yet"
+            evidence = " (\(agent.evidence(blanking: decoy)); the agent's command ended \(over); search began "
+                + String(format: "%.1f s after the container was seen and %.1f s after the launch", Date().timeIntervalSince(seen) - agent.seconds, Date().timeIntervalSince(launched) - agent.seconds)
+                + "; container: \(Self.state(of: name, docker: docker)))"
+        }
         let inProxy = Self.hits(decoy, in: name + "-proxy", docker: docker)
+        release()
         let out = try await running.value
         first.cleanup()
-        XCTAssertEqual(inAgent, 0, "the decoy token is nowhere in the agent's container")
+        XCTAssertEqual(inAgent, 0, "the decoy token is nowhere in the agent's container" + evidence)
         XCTAssertGreaterThan(inProxy ?? 0, 0, "control: the same search finds it in the proxy")
         XCTAssertTrue(out.contains("PLACEHOLDER"), out)
         XCTAssertFalse(out.contains("PROXY=000"), "the agent reaches its proxy: \(out)")
@@ -962,11 +1011,13 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertTrue(condition(), "timed out after \(Int(seconds)) s waiting for \(what)")
     }
 
-    static func containerExists(_ name: String, _ runtime: AgentContainerRuntime) -> Bool {
+    /// `running` leaves out a container that is only created: `docker exec` refuses it ("is not
+    /// running") until its start has finished, which a loaded Mac makes take longer than a test's pause.
+    static func containerExists(_ name: String, _ runtime: AgentContainerRuntime, running: Bool = false) -> Bool {
         guard let docker = runtime.docker(path: "/usr/local/bin") else { return false }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: docker)
-        p.arguments = ["ps", "-a", "-q", "--filter", "name=^\(name)$"]
+        p.arguments = ["ps"] + (running ? [] : ["-a"]) + ["-q", "--filter", "name=^\(name)$"]
         p.standardInput = FileHandle.nullDevice
         let out = Pipe()
         p.standardOutput = out

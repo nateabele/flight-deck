@@ -31,8 +31,8 @@ final class ReconcilePlannerTests: XCTestCase {
     }
 
     private func plan(_ g: GraphSnapshot, _ swarms: [ReconcileSwarm] = [], refusals: [UUID: String] = [:],
-                      _ ints: [ReleasedIntakeRef]? = nil) -> ReconcilePlan {
-        ReconcilePlanner.plan(intakes: ints ?? intakes(), graph: g, swarms: swarms, refusals: refusals)
+                      _ ints: [ReleasedIntakeRef]? = nil, hidden: [UUID: [String: HiddenCode]] = [:]) -> ReconcilePlan {
+        ReconcilePlanner.plan(intakes: ints ?? intakes(), graph: g, swarms: swarms, refusals: refusals, hidden: hidden)
     }
 
     func testAnIntakeWithReadyWorkAndNoSwarmIsLaunched() {
@@ -141,5 +141,104 @@ final class ReconcilePlannerTests: XCTestCase {
         XCTAssertTrue(ReconcilePlanner.isReady("a1", in: g))
         XCTAssertFalse(ReconcilePlanner.isReady("p2", in: g))
         XCTAssertFalse(ReconcilePlanner.isReady("g", in: g))
+    }
+
+    // MARK: Code that has not arrived
+
+    private var afterP1: GraphSnapshot { graph([bead("a1"), bead("p1", "closed", title: "Schema")], [("a1", "p1")]) }
+    private let onP1 = ["a1": HiddenCode(prerequisite: "p1")]
+
+    func testAHiddenPrerequisiteIsAReasonNotUnstaffed() {
+        let p = plan(afterP1, [swarm(.running)], hidden: [s: onP1])
+        XCTAssertEqual(p.why["a1"], .waitingForCode(id: "p1", title: "Schema"))
+        XCTAssertEqual(p.why["a1"]?.line, "waiting for Schema to reach this branch")
+        XCTAssertEqual(p.unstaffed[a], [])
+        XCTAssertEqual(plan(afterP1, [swarm(.running)]).unstaffed[a], ["a1"], "once it is there, the task is ready")
+    }
+
+    /// The code may be there already, so the reason does not say that it is on its way.
+    func testAnUnansweredPrerequisiteSaysThatGitCouldNotTell() {
+        let p = plan(afterP1, [swarm(.running)], hidden: [s: ["a1": HiddenCode(prerequisite: "p1", unsure: true)]])
+        XCTAssertEqual(p.why["a1"], .codeUnknown(id: "p1", title: "Schema"))
+        XCTAssertEqual(p.why["a1"]?.line, "waiting: git could not say whether Schema has reached this branch")
+        XCTAssertEqual(p.unstaffed[a], [])
+    }
+
+    func testWaitingForCodeWakesNoSwarm() {
+        XCTAssertFalse(plan(afterP1, [swarm(.idle)], hidden: [s: onP1]).actions.contains(.wake(swarm: s)))
+        XCTAssertTrue(plan(afterP1, [swarm(.idle)]).actions.contains(.wake(swarm: s)))
+        // Another task that is ready still wakes it.
+        let g = graph([bead("a1"), bead("a2"), bead("p1", "closed")], [("a1", "p1")])
+        let p = plan(g, [swarm(.idle)], refusals: [:], intakes(["a": "a1", "b": "a2"]), hidden: [s: onP1])
+        XCTAssertTrue(p.actions.contains(.wake(swarm: s)))
+        XCTAssertEqual(p.why["a2"], .swarmIdle)
+    }
+
+    /// A relaunch works in the stopped swarm's checkout. An intake that never had a swarm has only its own id.
+    func testWaitingForCodeLaunchesNoSwarm() {
+        let stopped = plan(afterP1, [swarm(.stopped, cause: .finished)], hidden: [s: onP1])
+        XCTAssertEqual(stopped.actions, [])
+        XCTAssertEqual(stopped.why["a1"], .waitingForCode(id: "p1", title: "Schema"))
+        let first = plan(afterP1, hidden: [a: onP1])
+        XCTAssertEqual(first.actions, [])
+        XCTAssertEqual(first.why["a1"], .waitingForCode(id: "p1", title: "Schema"))
+        XCTAssertEqual(first.unstaffed[a], [])
+    }
+
+    /// With nothing to wait on, the intake would read as one that has work to start, or none left.
+    func testASwarmThatOnlyWaitsForCodeSaysWhatItWaitsOn() {
+        let p = plan(afterP1, [swarm(.running)], hidden: [s: onP1])
+        XCTAssertEqual(p.waitingOn[a], ["Schema"])
+        XCTAssertEqual(p.members[a], ["a1"])
+        XCTAssertEqual(p.actions, [.setMembers(swarm: s, members: ["a1"], waitingOn: ["Schema"])])
+    }
+
+    /// What is in one swarm's checkout says nothing about another's.
+    func testHiddenCodeHoldsOnlyTheSwarmItIsHiddenFrom() {
+        XCTAssertEqual(plan(afterP1, [swarm(.running)], hidden: [UUID(): onP1]).why["a1"], .unstaffed)
+    }
+
+    func testAnOpenPrerequisiteAndAnAgentAtWorkComeBeforeHiddenCode() {
+        let g = graph([bead("a1"), bead("p1", "closed"), bead("p2", title: "Second")], [("a1", "p1"), ("a1", "p2")])
+        XCTAssertEqual(plan(g, [swarm(.running)], hidden: [s: onP1]).why["a1"], .waitingOnTask(id: "p2", title: "Second"))
+        var busy = swarm(.running)
+        busy.working = ["a1": "ann"]
+        XCTAssertEqual(plan(afterP1, [busy], hidden: [s: onP1]).why["a1"], .running(agent: "ann"))
+    }
+
+    func testAHeldSwarmsReadyWorkSaysWhyAndIsNotUnstaffed() {
+        var held = swarm(.running)
+        held.hold = "landing wave 2"
+        let p = plan(graph([bead("a1")]), [held])
+        XCTAssertEqual(p.why["a1"], .waiting("landing wave 2"))
+        XCTAssertEqual(p.unstaffed[a], [])
+        XCTAssertEqual(p.actions, [])
+        held.state = .paused
+        held.banner = "Its worktree could not be made: the disk is full"
+        XCTAssertEqual(plan(graph([bead("a1")]), [held]).why["a1"], .swarmPaused(byHand: false, banner: held.banner), "what a person can act on comes first")
+    }
+
+    /// Only a live lane is brought up to date with main, so one that waits for nothing else must be live.
+    func testALaneThatOnlyWaitsForCodeIsStartedAndWoken() {
+        let g = graph([bead("a1"), bead("m1", "closed", title: "Login")], [("a1", "m1")])
+        let hidden = [s: ["a1": HiddenCode(prerequisite: "m1")]]
+        for cause in [SwarmStopCause.finished, nil] {
+            var stopped = swarm(.stopped, cause: cause)
+            XCTAssertEqual(plan(g, [stopped], hidden: hidden).actions, [], "in main the code comes by itself")
+            stopped.keepsLane = true
+            let p = plan(g, [stopped], hidden: hidden)
+            XCTAssertEqual(p.actions, [.launch(intake: a, members: ["a1"])])
+            XCTAssertEqual(p.why["a1"], .waitingForCode(id: "m1", title: "Login"))
+        }
+        for cause in [SwarmStopCause.byHand, .turnedOff] {
+            var stopped = swarm(.stopped, cause: cause)
+            stopped.keepsLane = true
+            XCTAssertEqual(plan(g, [stopped], hidden: hidden).actions, [])
+        }
+        var parked = swarm(.idle)
+        parked.keepsLane = true
+        XCTAssertTrue(plan(g, [parked], hidden: hidden).actions.contains(.wake(swarm: s)))
+        let gated = graph([bead("a1"), bead("m1", "closed"), bead("g1", "deferred")], [("a1", "m1"), ("a1", "g1")])
+        XCTAssertFalse(plan(gated, [parked], hidden: hidden).actions.contains(.wake(swarm: s)), "something else holds it too")
     }
 }

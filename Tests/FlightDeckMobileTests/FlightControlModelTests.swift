@@ -103,6 +103,66 @@ final class FlightControlModelTests: XCTestCase {
         XCTAssertEqual(model.banners.map(\.id), [other], "its own screen is open: its banner would cover it")
     }
 
+    // MARK: A stopped landing's banner
+
+    private func landing(_ id: UUID, needsYou: Bool?, execution: String = "landing") -> WireIntakeSummary {
+        WireIntakeSummary(id: id, title: "T", state: "released", needsAttention: needsYou == true, createdAt: Date(timeIntervalSince1970: 0),
+                          execution: execution, landingNeedsYou: needsYou)
+    }
+
+    private func swarm(_ intake: UUID, _ line: String) -> WireSwarm {
+        WireSwarm(state: "running", summary: "", banner: nil, agents: [], meters: [], waiting: 0, id: UUID(), intake: intake,
+                  landing: WireLanding(stage: "halted", line: line, since: Date(timeIntervalSince1970: 0), needsYou: true))
+    }
+
+    /// A model with two banners up: the landing's, and another intake's.
+    private func modelWithAStoppedLanding(_ project: UUID, _ id: UUID, _ other: UUID) -> FlightControlModel {
+        let model = FlightControlModel(fetcher: StubFetcher())
+        model.baseline(fleet(project, [landing(id, needsYou: false), summary(other, attention: false, state: "triaging")]))
+        let now = [landing(id, needsYou: true), summary(other, attention: true, state: "needsAnswers")]
+        model.intakesChanged(project: project, intakes: now, fleet: fleet(project, now))
+        XCTAssertEqual(model.banners.map(\.id), [id, other], "the premise")
+        return model
+    }
+
+    func testAStoppedLandingsBannerGoesWhenTheLandingGoesOnOrLands() {
+        for after in [("landing", false), ("executing", nil), ("completed", nil)] as [(String, Bool?)] {
+            let project = UUID(), id = UUID(), other = UUID()
+            let model = modelWithAStoppedLanding(project, id, other)
+            let now = [landing(id, needsYou: after.1, execution: after.0), summary(other, attention: true, state: "needsAnswers")]
+            model.intakesChanged(project: project, intakes: now, fleet: fleet(project, now))
+            XCTAssertEqual(model.banners.map(\.id), [other], after.0)
+        }
+    }
+
+    /// The landing went on while the phone was away: the snapshot says so.
+    func testASnapshotDropsTheBannerOfALandingThatIsNoLongerStopped() {
+        let project = UUID(), id = UUID(), other = UUID()
+        let model = modelWithAStoppedLanding(project, id, other)
+        let waiting = summary(other, attention: true, state: "needsAnswers")
+        model.baseline(fleet(project, [landing(id, needsYou: true), waiting]))
+        XCTAssertEqual(model.banners.map(\.id), [id, other], "still stopped")
+        model.baseline(fleet(project, [landing(id, needsYou: nil, execution: "completed"), waiting]))
+        XCTAssertEqual(model.banners.map(\.id), [other])
+    }
+
+    func testTheMacsLineReplacesOnlyTheLandingsOwnBanner() {
+        let project = UUID(), id = UUID(), other = UUID()
+        let model = modelWithAStoppedLanding(project, id, other)
+        model.swarmsChanged([swarm(id, " ")])
+        XCTAssertEqual(model.banners.first?.title, "T is waiting: its landing stopped", "a blank line is no reason")
+        model.swarmsChanged([swarm(id, "Landing stopped: no gate")])
+        XCTAssertEqual(model.banners.first?.title, "Landing stopped: no gate")
+        model.swarmsChanged([swarm(id, "")])
+        XCTAssertEqual(model.banners.first?.title, "Landing stopped: no gate", "a reason is not lost again")
+
+        var blocked = landing(id, needsYou: true, execution: "blocked"); blocked.needsAttention = true
+        let now = [blocked, summary(other, attention: true, state: "needsAnswers")]
+        model.intakesChanged(project: project, intakes: now, fleet: fleet(project, now))
+        model.swarmsChanged([swarm(id, "Landing stopped: no gate")])
+        XCTAssertEqual(model.banners.first { $0.id == id }?.title, "T is blocked")
+    }
+
     func testPresenceIsReferenceCounted() {
         let model = FlightControlModel(fetcher: StubFetcher())
         let id = UUID(), other = UUID()

@@ -8,6 +8,9 @@ import Foundation
 /// credential shapes a need probe's output can echo: API keys (`sk-…`), GitHub tokens, AWS
 /// access key ids and secret keys, JWTs, bearer tokens and `password=…`-style assignments.
 ///
+/// The end of a test's log goes into the project's tasks, which may be published, so the token forms of other
+/// common services are here too, with private keys and the password in a web address.
+///
 /// A bug report (`BugReportRules`) starts from these too, and adds what only text about to leave this
 /// Mac needs.
 enum SecretRedaction {
@@ -22,22 +25,37 @@ enum SecretRedaction {
     private static let patterns: [(NSRegularExpression, String)] = [
         // Keys mint as `tskey-auth-<id>-<secret>`; every kind shares the prefix.
         (try! NSRegularExpression(pattern: "tskey-[A-Za-z0-9-]+"), "[redacted]"),
-        (try! NSRegularExpression(pattern: "[0-9A-Fa-f]{64,}"), "[redacted]"),
         // Probe output: API keys (`sk-ant-…`, `sk-proj-…`), GitHub tokens, AWS access key ids, JWTs.
         // The left boundary keeps `task-…` and `disk-…` from matching `sk-`.
         (try! NSRegularExpression(pattern: "(?=sk-)" + edge + "sk-[A-Za-z0-9_-]{20,}"), "[redacted]"),
         (try! NSRegularExpression(pattern: "(?=gh[pousr]_)" + edge + "gh[pousr]_[A-Za-z0-9]{30,}"), "[redacted]"),
+        (try! NSRegularExpression(pattern: "(?=github_pat_)" + edge + "github_pat_[A-Za-z0-9_]{20,}"), "[redacted]"),
         (try! NSRegularExpression(pattern: "(?=AKIA|ASIA)" + edge + "(?:AKIA|ASIA)[0-9A-Z]{16}"), "[redacted]"),
-        // The services whose keys have a prefix of their own: Slack, Google, GitLab, GitHub, npm, xAI,
-        // Stripe, Hugging Face, SendGrid, Shopify, Groq, DigitalOcean, PyPI, Linear, Supabase, Docker, age.
-        (try! NSRegularExpression(pattern: #"(?=xox|AIza|ya29|glpat|github_|npm_|xai-|[srp]k_|whsec|hf_|SG\.|shp|gsk_|do[opr]_|pypi|lin_|sbp_|dckr_|AGE-)"# + edge + #"(?:xox[abeoprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|ya29\.[A-Za-z0-9_-]{20,}|glpat-[A-Za-z0-9_-]{16,}|github_pat_[A-Za-z0-9_]{20,}|npm_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{20,}|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/=_-]{16,}|hf_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9._-]{20,}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|do[opr]_v1_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{16,}|lin_(?:api|oauth)_[A-Za-z0-9]{16,}|sbp_[A-Za-z0-9]{16,}|dckr_(?:pat|oat)_[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-[A-Za-z0-9]{16,})"#), "[redacted]"),
-        (try! NSRegularExpression(pattern: #"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)"#), "[redacted]"),
-        (try! NSRegularExpression(pattern: "(?=eyJ)" + edge + "eyJ[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"), "[redacted]"),
+        // GitLab, Slack, npm, PyPI, Hugging Face, DigitalOcean, SendGrid, Stripe, Google.
+        (try! NSRegularExpression(pattern: "(?=gl|xox|xapp|npm_|pypi|hf_|do|SG\\.|whsec|[srp]k_|AIza|ya29|GOCSPX)" + edge + "(?:gl(?:pat|dt|rt|cbt|ptt|ft|soat|imt|agent|oas)-[A-Za-z0-9._-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_-]{40,}|hf_[A-Za-z0-9]{30,}|do[oprt]_v1_[0-9a-f]{40,}|SG\\.[A-Za-z0-9._-]{40,}|whsec_[A-Za-z0-9+/=]{20,}|[srp]k_(?:live|test)_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{35}|ya29\\.[A-Za-z0-9._-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,})"), "[redacted]"),
+        // After the tokens, one of which is a prefix and as many digits.
+        (try! NSRegularExpression(pattern: "[0-9A-Fa-f]{64,}"), "[redacted]"),
+        (try! NSRegularExpression(pattern: "(hooks\\.slack\\.com/services/)[A-Za-z0-9/]+"), "$1[redacted]"),
+        // Up to its end, or for 100 lines: a test can print the first line of a key and nothing more of it.
+        (try! NSRegularExpression(pattern: "-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:(?:[^-\\n]++|-(?!----(?:BEGIN|END) ))*+\\n){0,100}+(?:[^-\\n]++|-(?!----(?:BEGIN|END) ))*+(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)?+"), "[redacted]"),
+        // And from its start, where that was cut off. Not from each line of base64: that would read to the end of the
+        // run from every one of them.
+        (try! NSRegularExpression(pattern: "(?<![A-Za-z0-9+/=])(?<![A-Za-z0-9+/=]{20}\\s)(?:[A-Za-z0-9+/=]{20,}+\\s++)+-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"), "[redacted]"),
+        // `https://user:password@host`
+        (try! NSRegularExpression(pattern: "(://[^\\s:/@]*+:)[^\\s/@]++(?=@)"), "$1[redacted]"),
+        (try! NSRegularExpression(pattern: "(?=eyJ)" + edge + "eyJ[A-Za-z0-9_-]{20,}+\\.[A-Za-z0-9_-]++\\.[A-Za-z0-9_-]+"), "[redacted]"),
         // Before the generic assignment below, whose `secret` would stop short of this key's name.
         (try! NSRegularExpression(pattern: "(?i)(aws_secret_access_key[\"']?\\s*[=:]\\s*[\"']?)[A-Za-z0-9/+=]{40}"), "$1[redacted]"),
-        (try! NSRegularExpression(pattern: "(?i)(\\bBearer\\s+)[A-Za-z0-9._~+/=-]+"), "$1[redacted]"),
-        (try! NSRegularExpression(pattern: "(?i)((?:password|passwd|token|secret|api[_-]?key)[\"']?\\s*[=:]\\s*)(?!\\[redacted\\])(?:\"[^\"\\n]*\"\\S*|'[^'\\n]*'\\S*|\\S+)"),
-         "$1[redacted]"),
+        (try! NSRegularExpression(pattern: "(?i)(\\b(?:Bearer|Authorization:\\s*Basic)\\s+)[A-Za-z0-9._~+/=-]+"), "$1[redacted]"),
+        // `--password x`, with the option's own name in front or not.
+        (try! NSRegularExpression(pattern: "(?i)((?<![\\w-])--[a-z-]*(?:password|passwd|passphrase|token|secret|api-?key|access-?key)\\s++)(?![-\\[])(?:\"(?:[^\"\\\\\\n]++|\\\\.)*+(?:\"|(?=\\n)|\\z)|'[^'\\n]*+(?:'|(?=\\n)|\\z)|\\S+)"), "$1[redacted]"),
+        // A value in quotes goes whole, to the end of the line where it is not closed.
+        (try! NSRegularExpression(pattern: "(?i)((?:password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[\"']?\\s*+[=:]\\s*+)(?!\\[redacted\\])(?:\"(?:[^\"\\\\\\n]++|\\\\.)*+(?:\"|(?=\\n)|\\z)|'[^'\\n]*+(?:'|(?=\\n)|\\z)|\\S+)"), "$1[redacted]"),
+        // A test's name often ends in "Token", and "Unexpected token: }" is no secret: after a colon, a short word
+        // with no digit stays.
+        (try! NSRegularExpression(pattern: "(?i)(token[\"']?\\s*+(?:=|:(?!\\s*+[^\\s0-9]{1,15}(?!\\S)))\\s*+)(?!\\[redacted\\])(?:\"(?:[^\"\\\\\\n]++|\\\\.)*+(?:\"|(?=\\n)|\\z)|'[^'\\n]*+(?:'|(?=\\n)|\\z)|\\S+)"), "$1[redacted]"),
+        // More services whose keys have a prefix of their own: xAI, Shopify, Groq, Linear, Supabase, Docker, age, and DigitalOcean keys that are not hex.
+        (try! NSRegularExpression(pattern: #"(?=xai-|shp|gsk_|lin_|sbp_|dckr_|AGE-|do[opr]_)"# + edge + #"(?:do[opr]_v1_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|shp(?:at|ca|pa|ss)_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|lin_(?:api|oauth)_[A-Za-z0-9]{16,}|sbp_[A-Za-z0-9]{16,}|dckr_(?:pat|oat)_[A-Za-z0-9_-]{16,}|AGE-SECRET-KEY-[A-Za-z0-9]{16,})"#), "[redacted]"),
     ]
 
     static func redact(_ text: String) -> String {

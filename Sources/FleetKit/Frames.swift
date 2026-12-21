@@ -1396,6 +1396,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to `FleetRequest.lock`. Unsequenced, like `swarmWhy`, and sent only to the local
     /// caller that asked.
     case lock(cid: Int, WireLockReply)
+    /// The reply to `FleetRequest.landing`. Unsequenced, like `lock`, and sent only to the local
+    /// caller that asked.
+    case landing(cid: Int, WireLandingReply)
     /// The reply to `FleetRequest.bugReportOpen` and `.bugReportStatus`. Unsequenced, like `lock`,
     /// and sent only to the local caller that asked.
     case bugReport(cid: Int, WireBugReport)
@@ -1426,7 +1429,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
         case file, thread, review, tasks, moved, worktree, swarmOptions, archived, commands
-        case path, swarmWhy, lock, report, confirmed, tellsTab, bookmarked
+        case path, swarmWhy, lock, landing, report, confirmed, tellsTab, bookmarked
         case tower
     }
 
@@ -1443,6 +1446,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case swarmOptions
         case swarmWhy
         case lock
+        case landing
         case bugReport
         case bookmarked
         case slashCommands
@@ -1642,6 +1646,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.lock, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(reply, forKey: .lock)
+        case .landing(let cid, let reply):
+            try c.encode(Tag.landing, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(reply, forKey: .landing)
         case .bugReport(let cid, let report):
             try c.encode(Tag.bugReport, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1846,6 +1854,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .lock:
                 self = .lock(cid: try c.decode(Int.self, forKey: .cid),
                              try c.decode(WireLockReply.self, forKey: .lock))
+            case .landing:
+                self = .landing(cid: try c.decode(Int.self, forKey: .cid),
+                                try c.decode(WireLandingReply.self, forKey: .landing))
             case .bugReport:
                 self = .bugReport(cid: try c.decode(Int.self, forKey: .cid),
                                   try c.decode(WireBugReport.self, forKey: .report))
@@ -1903,7 +1914,7 @@ public extension ServerFrame {
              .recipeCheck(let cid, _), .hostDisk(let cid, _), .infraProgress(let cid, _),
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
              .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
-             .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .lock(let cid, _), .bugReport(let cid, _), .bookmarked(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _),
+             .projectMoved(let cid, _), .swarmOptions(let cid, _), .swarmWhy(let cid, _), .lock(let cid, _), .landing(let cid, _), .bugReport(let cid, _), .bookmarked(let cid, _), .slashCommands(let cid, _), .imageSaved(let cid, _),
              .briefConfirmed(let cid, _), .briefWaiting(let cid, _), .towerReply(let cid, _):
             return cid
         }

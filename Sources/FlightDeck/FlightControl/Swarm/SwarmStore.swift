@@ -11,7 +11,7 @@ import OSLog
 @MainActor
 final class SwarmStore {
     /// What a running swarm came back with until 2026-12-17, when a restart still paused it.
-    static let restartBanner = "Swarm paused after restart · Resume"
+    nonisolated static let restartBanner = "Swarm paused after restart · Resume"
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "swarm")
 
     private struct File: Codable { var v: Int; var swarms: [SwarmRecord] }

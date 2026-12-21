@@ -744,13 +744,13 @@ final class SessionStore: ObservableObject {
 
     /// The overrides worth keeping on a tab: nil for none at all.
     static func kept(_ overrides: LaunchOverrides?) -> LaunchOverrides? {
-        guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return nil }
+        guard let overrides, !overrides.isEmpty else { return nil }
         return overrides
     }
 
     func launchOptions(for agent: AgentID, project: String, overrides: LaunchOverrides?) -> Result<AgentOptions, AgentLaunchError> {
         let base = options(for: agent, project: project)
-        guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return .success(base) }
+        guard let overrides, !overrides.isEmpty else { return .success(base) }
         guard let capabilities = routingCapabilities.capabilities(for: agent) else {
             return .failure(.agentFailed(agent: agent.displayName, why: "it has no routing capabilities"))
         }
@@ -876,6 +876,17 @@ final class SessionStore: ObservableObject {
     /// work instead of polling for it. `reopenLastClosed` reuses it for the same reason.
     private(set) var codexRestoreTask: Task<Void, Never>?
 
+    /// Why a tab has no terminal, for a lane's tab that Flight Deck will not start (`readyInLane`).
+    /// Its pane shows this. Forgotten with the tab, or once the tab starts.
+    @Published private(set) var notStarted: [UUID: String] = [:]
+
+    /// Test seam: whether a lane's worktree is still on disk.
+    var laneWorktreeExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+
+    /// The lane that this conversation, or else this folder, belongs to. A conversation opened from search
+    /// has no record of its lane, and this gives it back (`SwarmService.lane`). Nil until there are swarms.
+    var liveLane: (_ conversation: UUID, _ folder: String) -> LaneRef? = { _, _ in nil }
+
     /// What ⌘⇧T walks back through. Not `@Published` and never persisted: nothing renders it,
     /// and a relaunch already restores the deck you left — a stack that survived one would
     /// offer to reopen tabs from a run you have since replaced. See `ClosedSessionHistory`.
@@ -929,6 +940,7 @@ final class SessionStore: ObservableObject {
         // app wires its socket up before a user opens any codex tab) would carry a `nil` adapter
         // forever, since nothing would ever assign to `controlSocket` again to trigger `didSet`.
         stack.adapter.controlSocket = controlSocket
+        stack.adapter.configDirectory = home(ofAccount: account, agent: .codex)
         // Read the active screen without injector(for:), which would wake sleeping tabs.
         stack.runtime.readViewport = { [weak self] tab in
             guard let self, self.moving[tab] == nil else { return nil }
@@ -1800,6 +1812,8 @@ final class SessionStore: ObservableObject {
         var updated = repos[at.repo].sessions[at.session]
         updated.accountID = account.id
         updated.transcriptPath = moved.transcriptPath
+        // Before the command is built. A refusal comes again from `makeAttachSurface`, which shows it.
+        updated = readyInLane(updated, directoryExists: laneWorktreeExists).session
         repos[at.repo].sessions[at.session] = updated
         dropRetiredStatus(id)
         // The anchor named the retired process. Kept, it is followed for as long as that pid's
@@ -2321,6 +2335,7 @@ final class SessionStore: ObservableObject {
         if swarmServiceIfBuilt?.agentRecord(id) != nil {
             return "This tab is a swarm agent; its project is the swarm's."
         }
+        if session.lane != nil { return "This tab works on a branch of its project, so it stays there." }
         if sleepController.asleep.contains(id) { return "This tab is asleep. Open it, then try again." }
         if moving[id] != nil { return "This conversation is already being moved." }
         if accountIsMissing(for: session) { return "This tab's account is missing, so its transcript cannot be found." }
@@ -3227,6 +3242,13 @@ final class SessionStore: ObservableObject {
             return Self.blockerReplyError(self.submitPrompt(text, token: UUID(), to: session))
         }
         service.openSession = { [weak self] session in self?.selectSession(session) }
+        service.openLaneSettings = { [weak self] in
+            guard let self else { return nil }
+            if let why = laneSettingsRefusal($0) { return why }
+            // As the sidebar spells it: the settings pick a project by that.
+            PreferencesOpener.openLaneSettings(preferences, project: openRepo(atLanes: $0)?.url.path ?? $0)
+            return nil
+        }
         service.transcriptURL = { [weak self] session in
             guard let name = self?.session(for: session)?.flywheelIdentity?.agentName,
                   case .path(let path)? = UsageService.shared.transcriptPointer(for: SessionRef(id: session, agentName: name))?.locator
@@ -3236,6 +3258,19 @@ final class SessionStore: ObservableObject {
         service.turnEvidence = { [weak self, weak service] session, since in
             self?.turnEvidence(for: session, transcript: service?.transcriptURL(session), since: since) ?? .unknown
         }
+        if service.laneKeeper == nil { service.laneKeeper = laneKeeper }
+        if service.ownWorktrees == nil { service.ownWorktrees = ownWorktrees }
+        if service.laneCode == nil {
+            service.laneCode = LaneCode(visibility: laneVisibility, swarms: { [weak service] in service?.records(forProject: $0) ?? [] })
+        }
+        service.laneCode?.onLate = { [weak self] in self?.triggerSwarmReconciler() }
+        service.intakeTitle = { [weak self] in self?.intakeService.intake($0).map { $0.title ?? $0.intent } }
+        service.isEnabled = { [weak self] in self?.preferences?.projectSettings($0).flywheelEnabled == true }
+        service.isClosed = { [weak self] task, project in
+            self?.intakeService.projectGraph(project)?.beads[task].map { IntakeDisplayStatus.isClosed($0.status) } ?? false
+        }
+        service.onWorktreeReady = { [weak self] project, worktree in self?.lockService.prepare(project: project, root: worktree) }
+        liveLane = { [weak service] in service?.lane(conversation: $0, folder: $1) }
         // The hand-off spawn claims through the same backend the swarm does. Captured by value:
         // the service owns the spawner, so capturing the service here would be a retain cycle.
         if let spawner = service.spawner as? StoreSwarmSpawner, spawner.claim == nil {
@@ -3261,6 +3296,53 @@ final class SessionStore: ObservableObject {
             self?.objectWillChange.send()
             self?.scheduleSwarmRefresh()
         }
+    }
+
+    /// The git of lanes and landings, and the commits at which tasks were closed (`closes/` beside
+    /// `swarms.json`, made with a project's first branch lane).
+    let landingGit = LandingGit()
+    private(set) lazy var laneVisibility = LaneVisibility(root: resolvedSwarmsRoot, git: landingGit, now: { [weak self] in self?.now() ?? Date() })
+
+    /// Makes and removes the worktrees of branch lanes. Their setup commands run apart from the landings'
+    /// tests, whose runs are kept by other rules.
+    private lazy var laneKeeper = LaneKeeper(
+        worktrees: LaneWorktree(), git: landingGit,
+        settings: { [weak self] project in self?.laneReadiness(project) ?? .notSetUp },
+        setup: .live(gates: GateRunner(root: resolvedSwarmsRoot.appendingPathComponent("lane-setup", isDirectory: true), limit: 3_600),
+                     environment: { GateRunner.environment(base: await LandingGit.loginEnvironment(), shims: nil) }),
+        laneStarted: { [weak self] in self?.laneVisibility.laneStarted(project: $0) },
+        isStopped: { [weak self] in self?.preferences?.projectSettings($0).hasStoppedLanes == true },
+        hasOwnWorktrees: { [weak self] in self?.ownWorktrees.holdsBack($0, self?.preferences?.projectSettings($0)) == true },
+        choseBranches: { [weak self] in self?.preferences?.projectSettings($0).lanesBesideWorktrees == true },
+        newSettings: { [weak self] in self?.laneReadiness($0, forNewBranch: true) ?? .notSetUp })
+
+    /// Which projects' agents use worktrees of their own: their new intakes share main.
+    private(set) lazy var ownWorktrees = OwnWorktreesWatch(now: { [weak self] in self?.now() ?? Date() })
+
+    /// Why a project's parallel intakes cannot be set up.
+    func laneSettingsRefusal(_ project: String) -> String? {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: project, isDirectory: &isFolder), isFolder.boolValue else { return "The project's folder is gone" }
+        return openRepo(atLanes: project) == nil ? "The project is not open. Open it, then set it up" : nil
+    }
+
+    private func openRepo(atLanes project: String) -> Repo? {
+        let key = SwarmService.key(project)
+        return repos.first { SwarmService.key($0.url.path) == key }
+    }
+
+    /// Whether the project may have branch lanes, and with which settings. Read each time: `lanes.json` is in
+    /// the repository, so a pull can change it.
+    ///
+    /// While the project keeps a lane, whose landing runs the commands, an approval for the lanes that exist is
+    /// enough (`ProjectSettings.laneCommandsFinishing`). It is none `forNewBranch`.
+    func laneReadiness(_ project: String, forNewBranch: Bool = false) -> LaneReadiness {
+        let settings = preferences?.projectSettings(project)
+        let file = LaneSettingsStore().load(project: URL(fileURLWithPath: project, isDirectory: true))
+        let readiness = LaneReadiness.of(file, approved: settings?.laneCommandsApproved)
+        guard !forNewBranch, case .needsApproval = readiness, let finishing = settings?.laneCommandsFinishing,
+              swarmServiceStorage?.keepsLane(project: project) == true else { return readiness }
+        return LaneReadiness.of(file, approved: finishing)
     }
 
     /// Flight Control's live ETAs and wave trigger (spec §8.1), synced from the swarm's changes.
@@ -3325,10 +3407,24 @@ final class SessionStore: ObservableObject {
         let hasSwarms = exists("swarms.json")
         // Its agents went on editing while the app was down: their next edits must find the locks ready.
         if hasSwarms {
-            for record in swarmService.allRecords where record.state != .stopped { lockService.prepare(project: record.project) }
+            for record in swarmService.allRecords where record.state != .stopped {
+                lockService.prepare(project: record.project, root: record.hasWorktree ? record.checkout : nil)
+            }
         }
         // What a crash left is put right, swarms or not.
         if hasSwarms || exists("locks/" + LiveCheckouts.fileName) { lockService.liveProjects = liveSwarmProjects }
+    }
+
+    /// Tab → the branch lane it works in, as the swarms were saved. Only of lanes that were not removed.
+    private func savedLanes() -> [UUID: LaneRef] {
+        guard FileManager.default.fileExists(atPath: resolvedSwarmsRoot.appendingPathComponent("swarms.json").path) else { return [:] }
+        var lanes: [UUID: LaneRef] = [:]
+        var records = SwarmStore(root: resolvedSwarmsRoot).load()
+        SwarmService.numberLanes(&records)
+        for record in records where record.isLaneMade {
+            for agent in record.agents { lanes[agent.session] = record.laneRef }
+        }
+        return lanes
     }
 
     /// Where an agent of a live swarm holds a task.
@@ -3354,13 +3450,16 @@ final class SessionStore: ObservableObject {
                 tab: { [weak self] in self?.lockTab($0) },
                 working: { [weak self] in self?.isAgentWorking($0) ?? false },
                 isEnabled: { [weak self] in self?.preferences?.projectSettings($0).flywheelEnabled == true },
+                lanes: { [weak self] in self?.swarmServiceIfBuilt?.lanes(project: $0) ?? [] },
                 // No swarm service, nothing to ask: not known, so the lock stays.
                 taskClosed: { [weak self] task, project in
                     await self?.swarmServiceIfBuilt?.backend.status(task, project: URL(fileURLWithPath: project, isDirectory: true))
                         .map { $0.status == "closed" }
                 },
                 // The agent's row shows Contested.
-                denied: { [weak self] session, block in self?.swarmServiceIfBuilt?.recordSignals([.guardBlock(block)], session: session) }),
+                denied: { [weak self] session, block in self?.swarmServiceIfBuilt?.recordSignals([.guardBlock(block)], session: session) },
+                isLanding: { [weak self] in self?.flightControlGraph?.landings?.service.usesStack($0) ?? false },
+                halfLanding: { [weak self] in self?.flightControlGraph?.landings?.service.halfLanding($0) ?? [] }),
             store: LockStore(root: resolvedSwarmsRoot), git: CheckoutGit(), clock: clock,
             now: { [weak self] in self?.now() ?? Date() })
     }()
@@ -3371,7 +3470,8 @@ final class SessionStore: ObservableObject {
     /// none can be refused too (`formerAgent`).
     private func lockClaim(_ id: UUID) -> LockService.Managed? {
         guard let (record, agent) = swarmServiceIfBuilt?.agentRecord(id), record.state != .stopped, let task = agent.task else { return nil }
-        return .init(holder: LockHolder(session: id, agentName: agent.agentName, task: task, lane: "main"), project: record.project)
+        return .init(holder: LockHolder(session: id, agentName: agent.agentName, task: task, lane: record.lockLane),
+                     project: record.project, root: record.checkout)
     }
 
     private func lockTab(_ id: UUID) -> (name: String, project: String)? {
@@ -3468,9 +3568,11 @@ final class SessionStore: ObservableObject {
         // Each intake reads its own swarm, as the reconciler's last pass saw it, and the project's
         // unmet needs; nothing before the reconciler starts or while no swarm service is built.
         service.swarmView = { [weak self] id in self?.swarmReconcilerIfStarted?.view(intake: id) }
+        service.landing = { [weak self] in self?.swarmServiceIfBuilt?.landing(project: $0, intake: $1) }
         service.needTasks = { [weak self] project in
             (self?.swarmServiceIfBuilt?.needBlockers(forProject: project).values).map { Set($0.joined()) } ?? []
         }
+        service.laneProjects = { [weak self] in self?.swarmServiceIfBuilt?.laneProjects ?? [] }
         service.phoneSendBlockerReply = { [weak self] text, session in
             SwarmService.sendBlockerReply(text, to: session, via: self?.swarmServiceIfBuilt, missing: "No swarm is running on this Mac.")
         }
@@ -3928,6 +4030,18 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func makeAttachSurface(id: UUID, typed override: String? = nil) -> Ghostty.SurfaceView? {
         guard let at = locate(id) else { return nil }
+        let live = daemonControl.isLive(id)
+        // Every way to start a lane's agent again that is not a restore or a reopen: an account
+        // switch, a wake that finds no daemon, Restart Terminal.
+        if !live, repos[at.repo].sessions[at.session].lane != nil {
+            let ready = readyInLane(repos[at.repo].sessions[at.session], directoryExists: laneWorktreeExists)
+            if let why = ready.refusal {
+                notStarted[id] = why
+                return nil
+            }
+            if repos[at.repo].sessions[at.session] != ready.session { repos[at.repo].sessions[at.session] = ready.session }
+        }
+        if notStarted[id] != nil { notStarted[id] = nil }
         let session = repos[at.repo].sessions[at.session]
 
         var config = Ghostty.SurfaceConfiguration()
@@ -3941,7 +4055,6 @@ final class SessionStore: ObservableObject {
         let adapter = adapter(for: instance(for: session))
         let options = options(for: session, project: session.workingDirectory)
         let shell = preferences?.resolvedShell() ?? ShellResolver.resolve()
-        let live = daemonControl.isLive(session.id)
         // A teleport tab with no transcript yet must teleport again: the launch command would
         // start an empty conversation under its pinned id, and the queued `/rename` would then
         // materialise that instead of the cloud session. See `teleportRelaunchCommand`.
@@ -4033,6 +4146,15 @@ final class SessionStore: ObservableObject {
         }
         // Set or removed, for the same reason: where it is set, a commit waits for Flight Deck.
         environment["FLIGHT_DECK_SWARM"] = session.swarmAgent ? "1" : nil
+        environment["FLIGHT_DECK_LANE_INDEX"] = session.lane.map { String($0.index) }
+        // A lane's worktree has no task store. Left to look for one, `br` takes the first `.beads` in a
+        // folder above it before the main checkout's. Only a store that is there: `br` makes a new one
+        // in the main checkout by itself. Any other tab keeps what the user typed in the Shell pane.
+        let taskStore = session.workingDirectory + "/.beads/beads.db"
+        // The same for the Integrator, whose folder has a copy of main's files.
+        if session.lane != nil || Self.isInLandingFolder(session), FileManager.default.fileExists(atPath: taskStore) {
+            environment["BEADS_DB"] = taskStore
+        }
         // Last, like the adapter's half and for the same reason: a variable typed into the Shell
         // pane must not repoint a tab at another app instance's socket or claim another tab.
         if let controlSocket, let controlSecret {
@@ -4133,6 +4255,19 @@ final class SessionStore: ObservableObject {
             return .respawned
         }
 
+        // A lane's tab may never have started, or its agent may have been anywhere: a reopen's rules,
+        // and its settling of a codex thread. `makeAttachSurface` alone types a launch.
+        if session.lane != nil, !daemonControl.isLive(id) {
+            let settles = resumeExisting(session, inProjectAt: repos[at.repo].url.path, at: nil,
+                                         directoryExists: laneWorktreeExists, inPlace: true)
+            settleReopen(settles ? [id] : [])
+            guard surfaces[id] != nil else {
+                if notStarted[id] == nil { launchFailureReporter.report(.terminalUnavailable(displayAsleep: false)) }
+                return .failed
+            }
+            return .respawned
+        }
+
         guard makeAttachSurface(id: id) != nil else {
             launchFailureReporter.report(.terminalUnavailable(displayAsleep: false))
             return .failed
@@ -4147,6 +4282,72 @@ final class SessionStore: ObservableObject {
         // `makeAttachSurface(id:) -> SurfaceView?` has no room to also return it.
         if !accountIsMissing(for: session) { startWatching(tabID: id) }
         return .respawned
+    }
+
+    /// What `notStarted` says of a lane's tab.
+    static let laneGone = "its worktree is gone"
+    static let laneTranscriptStuck = "its conversation could not be moved to its worktree"
+
+    private static func laneError(_ branch: String, _ why: String) -> AgentLaunchError {
+        .flightControl(what: "Could not start an agent.", why: "It works on the branch \(branch), and \(why).")
+    }
+
+    /// Where a lane tab's agent starts: the folder it was last in, if that is in the lane's worktree,
+    /// and the worktree otherwise. The tab follows its agent's `cd` (`retarget`), so that folder can
+    /// be anywhere, the main checkout included.
+    private func laneStart(_ session: Session, in lane: LaneRef, directoryExists: (String) -> Bool) -> String {
+        let last = Self.comparablePath(session.transcriptDirectory), worktree = Self.comparablePath(lane.worktree)
+        let isInside = last == worktree || last.hasPrefix(worktree + "/")
+        return isInside && directoryExists(session.transcriptDirectory) ? session.transcriptDirectory : lane.worktree
+    }
+
+    /// A lane's tab, ready for its agent to start again, or why it must not. Any other tab as it is.
+    /// Only for an agent that does not run.
+    ///
+    /// Without its worktree it starts nowhere: in the main checkout, the only other folder it has, it
+    /// would edit and commit among the agents of main.
+    ///
+    /// claude files a conversation by the folder it runs in, and where it finds none, the resume
+    /// command's second half starts an empty one under the same id. So a transcript filed under any
+    /// other folder goes along, as in `beginProjectMove`, and the tab does not start when it cannot. A
+    /// claude of 2.1.347 finds it anyway (measured), but the tab's own watcher does not. A transcript
+    /// that is in the right place is never replaced: that claude leaves it there when its agent
+    /// changes folder.
+    ///
+    /// `movesTranscript` is false while the tab's last agent may still write. A tab that will not be
+    /// resumed, its login gone or changed, gets its folder and no more.
+    private func readyInLane(
+        _ session: Session, directoryExists: (String) -> Bool, movesTranscript: Bool = true
+    ) -> (session: Session, refusal: String?) {
+        guard let lane = session.lane else { return (session, nil) }
+        guard directoryExists(lane.worktree) else { return (session, Self.laneGone) }
+        var ready = session
+        ready.transcriptDirectory = laneStart(session, in: lane, directoryExists: directoryExists)
+        guard movesTranscript, session.agent == .claude, !accountIsMissing(for: session), !accountIsMismatched(for: session)
+        else { return (ready, nil) }
+        let root = transcriptsRoot(forAccount: session.accountID)
+        let target = expectedTranscriptURL(for: ready, cwd: ready.transcriptDirectory)
+        guard !TransferFiles.exists(target),
+              let source = [session.transcriptPath.map { URL(fileURLWithPath: $0) },
+                            expectedTranscriptURL(for: session, cwd: session.transcriptDirectory)]
+                  .compactMap({ $0 }).first(where: TransferFiles.exists)
+                  ?? ClaudeConversationTransfer.find(target.lastPathComponent, under: root)
+        else { return (ready, nil) }
+        do {
+            try TransferFiles.relocate(source, to: target)
+            let sidecar = ClaudeConversationTransfer.sidecar(of: source, session)
+            if TransferFiles.exists(sidecar) {
+                try TransferFiles.relocate(sidecar, to: ClaudeConversationTransfer.sidecar(of: target, session))
+            }
+        } catch {
+            Self.surfaceLogger.error("tab \(session.id.uuidString, privacy: .public): its transcript did not move to its lane: \(error.localizedDescription, privacy: .public)")
+            return (session, Self.laneTranscriptStuck)
+        }
+        if ready.transcriptPath != nil { ready.transcriptPath = target.path }
+        let home = root.deletingLastPathComponent()
+        recordTranscriptMove(conversationID: session.pinnedConversationID.uuidString, agent: session.agent, from: home, to: home,
+                             files: [MovedTranscript(from: source.path, to: target.path)], reason: "lane")
+        return (ready, nil)
     }
 
     /// Drops the attach-client surface for a session without touching its daemon — the sleep
@@ -4661,6 +4862,7 @@ final class SessionStore: ObservableObject {
     ///   `select(_:selecting:)`.
     /// - Parameter transcriptDirectory: where the agent runs when that is not the project, a
     ///   worktree made for this tab. The tab stays filed under `url`; see `Session.transcriptDirectory`.
+    /// - Parameter lane: the lane this tab works in. Its worktree is then where the agent runs.
     /// - Parameter flywheelIdentity: the agent name this tab runs under, or nil for every
     ///   non-flywheel caller (the default, and ~140 existing call sites). `createSession`'s claude
     ///   branch is the only caller that ever passes non-nil: see `flywheelIdentity(forNewTabIn:)`.
@@ -4670,7 +4872,7 @@ final class SessionStore: ObservableObject {
         waking: DisplayWakePolicy = .wakeIfNeeded, selecting: Bool = true,
         flywheelIdentity: FlywheelIdentity? = nil, overrides: LaunchOverrides? = nil,
         agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil,
-        swarmAgent: Bool = false
+        swarmAgent: Bool = false, lane: LaneRef? = nil
     ) -> Session {
         let url = recordedProject(url)
         guard ensureTerminalCreatable(waking) else {
@@ -4705,11 +4907,12 @@ final class SessionStore: ObservableObject {
         // second login or reassigns this project's default, which would silently move every
         // existing tab's conversation to a home it was never written in.
         var session = Session(
-            title: nextSessionTitle(), workingDirectory: url.path, transcriptDirectory: transcriptDirectory,
+            title: nextSessionTitle(), workingDirectory: url.path, transcriptDirectory: lane?.worktree ?? transcriptDirectory,
             agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity
         )
         session.launchOverrides = Self.kept(overrides)
         session.swarmAgent = swarmAgent
+        session.lane = lane
         let adapter = adapter(for: instance(for: session))
         // `createSession` has already refused an override this agent cannot apply, so a failure
         // here is unreachable from it; the plain preferences are the right answer for any other
@@ -4751,7 +4954,7 @@ final class SessionStore: ObservableObject {
     func createSession(
         agent: AgentID, in directory: String, at index: Int? = nil, account explicit: UUID? = nil,
         selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil,
-        swarmAgent: Bool = false
+        swarmAgent: Bool = false, lane: LaneRef? = nil
     ) async -> Result<UUID, AgentLaunchError> {
         let directory = recordedProject(URL(fileURLWithPath: directory, isDirectory: true)).path
         // Before anything else, covering both branches below: the codex branch calls
@@ -4766,6 +4969,11 @@ final class SessionStore: ObservableObject {
             return .failure(error)
         }
         let url = URL(fileURLWithPath: directory, isDirectory: true)
+        if let lane, !laneWorktreeExists(lane.worktree) {
+            let error = Self.laneError(lane.branch, Self.laneGone)
+            launchFailureReporter.report(error)
+            return .failure(error)
+        }
         // FIRST, before a draft exists and before anything codex-shaped is touched. A login
         // that cannot launch must not mint a title, must not spawn an app-server to negotiate
         // against, and must not leave a `codexCreationsInFlight` count behind — and the user
@@ -4815,7 +5023,7 @@ final class SessionStore: ObservableObject {
                 in: url, at: index, account: explicit, selecting: selecting,
                 flywheelIdentity: flywheelIdentity(forNewTabIn: directory), overrides: overrides,
                 agent: agent, resolved: resolution,
-                transcriptDirectory: transcriptDirectory, swarmAgent: swarmAgent
+                transcriptDirectory: transcriptDirectory, swarmAgent: swarmAgent, lane: lane
             )
             // Given a `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
             // already told the user. Its unfiled draft is not a tab, so this is not a success.
@@ -4832,11 +5040,13 @@ final class SessionStore: ObservableObject {
         // negotiation runs against — see `instance` below and `newSession` for why the stamp
         // cannot be deferred.
         //
-        // Its Flight Control name too: `prepare` gives a Flight Control tab's thread its hooks.
+        // Its Flight Control name too: `prepare` gives a Flight Control tab's thread its hooks. And its
+        // lane, whose folders the thread may write.
         var draft = Session(
-            title: nextSessionTitle(), workingDirectory: directory, transcriptDirectory: transcriptDirectory,
+            title: nextSessionTitle(), workingDirectory: directory, transcriptDirectory: lane?.worktree ?? transcriptDirectory,
             agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity(forNewTabIn: directory)
         )
+        draft.lane = lane
         // Before `prepare`, which tells a guided codex thread whether it is a worker.
         draft.swarmAgent = swarmAgent
         let options = launchOptions
@@ -4898,7 +5108,7 @@ final class SessionStore: ObservableObject {
             id: draft.id,
             title: draft.title,
             workingDirectory: directory,
-            transcriptDirectory: transcriptDirectory,
+            transcriptDirectory: draft.transcriptDirectory,
             pinnedConversationID: binding.conversationID,
             agent: agent,
             // Carried over from the draft, like `id`: the tab has to keep the account its
@@ -4909,6 +5119,7 @@ final class SessionStore: ObservableObject {
         )
         session.launchOverrides = Self.kept(overrides)
         session.swarmAgent = swarmAgent
+        session.lane = draft.lane
         if opensNewProject(session) { nameOpening(&session) }
         // One of the three places a codex pin is first established — see
         // `codexThreadsEverPinned`. Recorded here rather than left to `repinCodex`, which this
@@ -5031,7 +5242,10 @@ final class SessionStore: ObservableObject {
                 settings.flywheelEnabled = enabled ? true : nil
                 self.preferences?.setProjectSettings(project, settings)
             })
-        return await off.run(project: path)
+        let report = await off.run(project: path)
+        // Now, not at the next pass: a test goes on until somebody ends it, and its files stay held.
+        flightControlGraph?.landings?.service.turnedOff(path)
+        return report
     }
 
     var flightControlRemoval: FlightControlRepoRemoval {
@@ -6055,6 +6269,9 @@ final class SessionStore: ObservableObject {
         // below: one sheet for them, not one per tab, for the reason above.
         var guardedAccounts: Set<UUID> = []
 
+        // The branches with a tab that will not start, and why, for one alert each.
+        var refusedLanes: [String: String] = [:]
+
         // Re-read every login before a single tab is resumed on one: a `/login` as somebody
         // else may have happened while Flight Deck was not running.
         reconcileAccountIdentities()
@@ -6080,9 +6297,13 @@ final class SessionStore: ObservableObject {
             _ = ensureTerminalCreatable()
         }
 
+        // An older build saves no lane. The swarm's record still has it, and the swarm is not up yet.
+        let lanes = snapshot.sessions.contains { $0.swarmAgent == true && $0.lane == nil } ? savedLanes() : [:]
+
         // Pass two: file the sessions. `insertSession` appends a repo for any working
         // directory pass one did not cover, which is what keeps a v1 snapshot working.
         for entry in snapshot.sessions where directoryExists(entry.workingDirectory) {
+            let savedLane = entry.lane ?? lanes[entry.id]
             let url = URL(fileURLWithPath: entry.workingDirectory, isDirectory: true)
             let conversationID = entry.pinnedConversationID ?? entry.id
             // Absent means the snapshot predates the split, when the one field meant both.
@@ -6094,7 +6315,9 @@ final class SessionStore: ObservableObject {
             // start the watcher on a transcript nobody writes, persist it back out, and
             // leave the tab without titles or sub-agent counts until the first registry
             // tick happened to retarget it.
-            let transcriptDirectory = directoryExists(recorded) ? recorded : entry.workingDirectory
+            //
+            // A lane's tab has only its worktree to go back to, and no other folder (`readyInLane` below).
+            let transcriptDirectory = directoryExists(recorded) ? recorded : savedLane?.worktree ?? entry.workingDirectory
             var session = Session(
                 id: entry.id,
                 title: entry.title,
@@ -6112,6 +6335,7 @@ final class SessionStore: ObservableObject {
             )
             session.launchOverrides = entry.launchOverrides
             session.swarmAgent = entry.swarmAgent ?? false
+            session.lane = savedLane
             session.intake = entry.intake
             session.ownTitle = entry.ownTitle
             // Seeded from every restored codex pin, orphaned tabs included — see
@@ -6156,7 +6380,19 @@ final class SessionStore: ObservableObject {
             if guarded, let id = preferences?.resolvedAccountID(for: session.agent, in: session.accountID) {
                 guardedAccounts.insert(id)
             }
-            if deferred, !orphaned, !guarded { deferredCodexResumes.append(session.id) }
+            // An agent that still runs stays where it is, gone folder or not.
+            var isRefused = false
+            if !isLive, let lane = session.lane {
+                session.transcriptDirectory = recorded
+                let ready = readyInLane(session, directoryExists: directoryExists)
+                session = ready.session
+                if let why = ready.refusal {
+                    isRefused = true
+                    notStarted[session.id] = why
+                    refusedLanes[lane.branch] = why
+                }
+            }
+            if deferred, !orphaned, !guarded, !isRefused { deferredCodexResumes.append(session.id) }
             // `--plugin-dir` is claude's alone; codex picks its skill up from `CODEX_HOME`,
             // which `CodexDelegateSkill` keeps current without a command.
             if isLive, !orphaned, session.agent == .claude { adoptedClaudeTabs.insert(entry.id) }
@@ -6180,7 +6416,7 @@ final class SessionStore: ObservableObject {
                 ? nil : teleportRelaunchCommand(for: session)
             let reteleport = isLive ? nil : unmaterialised
             let initialInput: String
-            if orphaned || guarded || deferred || isLive || rebuildsWorktree {
+            if orphaned || guarded || deferred || isLive || rebuildsWorktree || isRefused {
                 initialInput = ""
             } else if let reteleport {
                 initialInput = reteleport
@@ -6203,7 +6439,7 @@ final class SessionStore: ObservableObject {
                     options(for: session, project: entry.workingDirectory)
                 )
             }
-            insertSession(session, in: url, initialInput: initialInput, deferSurface: rebuildsWorktree)
+            insertSession(session, in: url, initialInput: initialInput, deferSurface: rebuildsWorktree || isRefused)
             if rebuildsWorktree { rebuildLostTeleportWorktree(session.id) }
             if unmaterialised != nil { queueTeleportRename(session.id) }
             // Seeded here rather than after the loop so it covers exactly the sessions that
@@ -6275,7 +6511,7 @@ final class SessionStore: ObservableObject {
             // `teleportTranscriptExists`: a teleport tab with no transcript is owed exactly one
             // line, its `/rename`, and "Keep going" would start a model turn nobody asked for —
             // in the main checkout, when its worktree has gone.
-            if autoResume, !orphaned, !guarded, !isLive, teleportTranscriptExists(session),
+            if autoResume, !orphaned, !guarded, !isLive, !isRefused, teleportTranscriptExists(session),
                session.agent.textChannel != nil,
                let activity = restored.activity,
                Self.isResumable(activity: activity, hasBackgroundWork: hasBackgroundWork) {
@@ -6290,6 +6526,9 @@ final class SessionStore: ObservableObject {
         // `allCases` so two agents produce the same two alerts in the same order every run.
         for agent in AgentID.allCases where orphanedAgents.contains(agent) {
             launchFailureReporter.report(.accountMissing(agent.displayName))
+        }
+        for (branch, why) in refusedLanes.sorted(by: { $0.key < $1.key }) {
+            launchFailureReporter.report(Self.laneError(branch, why))
         }
         presentResumeRefusal(forAccounts: guardedAccounts)
 
@@ -6865,6 +7104,7 @@ final class SessionStore: ObservableObject {
                     cloudSessionID: $0.cloudSessionID?.rawValue,
                     launchOverrides: $0.launchOverrides,
                     swarmAgent: $0.swarmAgent ? true : nil,
+                    lane: $0.lane,
                     intake: $0.intake,
                     ownTitle: $0.ownTitle
                 )
@@ -7131,6 +7371,7 @@ final class SessionStore: ObservableObject {
             parkedSurfaces[id] = surface
         }
         surfaceBuiltAt[id] = nil
+        if notStarted[id] != nil { notStarted[id] = nil }
         reattachingSurfaces.remove(id)
         // Read, don't remove: the record has to survive until `reapSession` below has
         // actually confirmed the process is gone. See `reapSession`'s doc comment for why
@@ -7734,15 +7975,45 @@ final class SessionStore: ObservableObject {
     /// a `Session` for it — so `deferred` below, `negotiatesIdentity`, can answer true from any
     /// of the three.
     ///
+    /// `inPlace` is Restart Terminal on a lane's tab: the tab is in its project already and gets its
+    /// terminal there, by the same rules.
+    ///
     /// Returns true when it is a codex tab whose resume text still has to be settled.
     @discardableResult
     private func resumeExisting(
         _ session: Session,
         inProjectAt projectPath: String,
         at index: Int?,
-        directoryExists: (String) -> Bool
+        directoryExists: (String) -> Bool,
+        inPlace: Bool = false
     ) -> Bool {
         var session = session
+        func place(_ session: Session, typed: String, deferSurface: Bool = false) {
+            guard inPlace else {
+                insertSession(session, in: URL(fileURLWithPath: projectPath, isDirectory: true), initialInput: typed,
+                              at: index, deferSurface: deferSurface)
+                return
+            }
+            guard let at = locate(session.id) else { return }
+            repos[at.repo].sessions[at.session] = session
+            // The rest as `respawnSurface` does it for any other tab.
+            guard !deferSurface, makeAttachSurface(id: session.id, typed: typed) != nil else { return }
+            updatePluginReload { $0.forget(session.id) }
+            report(terminalSize, to: session.id)
+            provider?.tick()
+            if !accountIsMissing(for: session) { startWatching(tabID: session.id) }
+        }
+        func refuse(_ lane: LaneRef, _ why: String) -> Bool {
+            // A reopened project can bring back several of its tabs: one alert, as in `restore`.
+            let isKnown = !inPlace && repos.flatMap(\.sessions).contains { $0.lane?.worktree == lane.worktree && notStarted[$0.id] != nil }
+            notStarted[session.id] = why
+            place(session, typed: "", deferSurface: true)
+            if !isKnown { launchFailureReporter.report(Self.laneError(lane.branch, why)) }
+            return false
+        }
+        // As in `restore`: a lane whose worktree has gone has no other folder to start in.
+        // Asked before the login, whose sheet is no help to a tab that cannot start on any.
+        if let lane = session.lane, !directoryExists(lane.worktree) { return refuse(lane, Self.laneGone) }
         let orphaned = accountIsMissing(for: session)
         // As in `restore`: a tab on a login whose folder is signed in as someone else is
         // reopened, not resumed, and the sheet says why. Re-read first — this is a launch.
@@ -7762,7 +8033,13 @@ final class SessionStore: ObservableObject {
             rebuildLostTeleportWorktree(session.id)
             return false
         }
-        if !directoryExists(session.transcriptDirectory) {
+        if let lane = session.lane {
+            // A closed tab's agent may still be ending. Then its transcript moves once it has, when
+            // `insertSession` builds the terminal.
+            let ready = readyInLane(session, directoryExists: directoryExists, movesTranscript: pendingTeardowns[session.id] == nil)
+            if let why = ready.refusal { return refuse(lane, why) }
+            session = ready.session
+        } else if !directoryExists(session.transcriptDirectory) {
             session.transcriptDirectory = session.workingDirectory
         }
 
@@ -7811,12 +8088,7 @@ final class SessionStore: ObservableObject {
             }
         }
 
-        insertSession(
-            session,
-            in: URL(fileURLWithPath: projectPath, isDirectory: true),
-            initialInput: initialInput,
-            at: index
-        )
+        place(session, typed: initialInput)
         if reteleport != nil { queueTeleportRename(session.id) }
         return deferred && !orphaned && !guarded
     }
@@ -8332,6 +8604,7 @@ final class SessionStore: ObservableObject {
             transcriptPath: transcriptPath.isEmpty ? nil : transcriptPath,
             cloudSessionID: cloudSessionID
         )
+        session.lane = liveLane(session.pinnedConversationID, session.transcriptDirectory)
         if let move = pendingMove {
             switch performResumeMove(move, of: session, conversationID: conversationID) {
             case .moved(let moved):
@@ -8765,8 +9038,8 @@ final class SessionStore: ObservableObject {
         commitStatuses(statuses, backgroundWork: backgroundWorkSessions)
     }
 
-    func applyRegistryForTesting(_ next: [UUID: SessionStatus]) {
-        commitStatuses(next, backgroundWork: backgroundWorkSessions)
+    func applyRegistryForTesting(_ next: [UUID: SessionStatus], backgroundWork: Set<UUID>? = nil) {
+        commitStatuses(next, backgroundWork: backgroundWork ?? backgroundWorkSessions)
     }
 
     /// The hook watcher's dialog feed, without a hook log on disk.
@@ -10104,7 +10377,7 @@ final class SessionStore: ObservableObject {
         let trustScreen = agent.trustScreen
         // grok is here for its folder-trust screen alone (`GrokTrustScreen`); every other grok
         // dialog is answered by the transcript-derived path in `answerPrompt`.
-        guard agent == .claude || agent == .codex || trustScreen != nil, let driver = agent.dialogDriver
+        guard agent == .claude || agent == .codex || trustScreen?.isAnswerable == true, let driver = agent.dialogDriver
         else { return .unsupportedAgent }
         if answeredPromptTokens[id, default: []].contains(token) { return .duplicate }
         guard statuses[id]?.activity == .waiting else { return .notWaiting }
@@ -12540,7 +12813,9 @@ final class SessionStore: ObservableObject {
             // every tick reports that directory. Read as a move, it put the tab back in its old
             // project one tick after the user moved it (`moveSession`, `openConversation` with
             // `--project`).
-            if let reported = resolution.reportedDirectory,
+            //
+            // Never a lane's tab: the project it is filed under is the one whose task store it uses.
+            if session.lane == nil, let reported = resolution.reportedDirectory,
                Self.comparablePath(reported) != Self.comparablePath(session.workingDirectory),
                Self.comparablePath(reported) != Self.comparablePath(session.transcriptDirectory),
                let destination = indexOfRepo(
@@ -13335,8 +13610,11 @@ final class SessionStore: ObservableObject {
             // to sit out the debounce below: the screen is all there is, and it is unambiguous.
             if trustScreenTabs.contains(id) || registrylessTrustTabs.contains(id),
                let trust = trustScreen(for: id) {
-                calls[id] = trust.prompt.callID
-                offers[id] = trust.prompt
+                // No card for a screen that Flight Deck does not answer: `waitingFor` names it.
+                if session(for: id)?.agent.trustScreen?.isAnswerable == true {
+                    calls[id] = trust.prompt.callID
+                    offers[id] = trust.prompt
+                }
                 stuckPromptEpisodes[id] = nil
                 next[id]?.answerless = false
                 continue
@@ -13479,8 +13757,8 @@ final class SessionStore: ObservableObject {
     private struct TrustScreenSighting {
         var call: String
         var since: Date
-        /// Whether another account trusts this exact folder; nil until looked up, which happens
-        /// once per screen rather than every tick it stays up.
+        /// Whether another account's trust covers this folder (`ClaudeFolderTrust.carries`); nil until
+        /// looked up, which happens once per screen rather than every tick it stays up.
         var trustedElsewhere: Bool?
         var attempts = 0
         var lastAttempt: Date?
@@ -13503,14 +13781,14 @@ final class SessionStore: ObservableObject {
     static let trustScreenMaxAttempts = 3
 
     /// Answers a tab's folder-trust screen with yes when another claude account already trusts
-    /// **exactly** that folder (`ClaudeFolderTrust`). claude then records the trust under this
-    /// account itself. Runs after `commitStatuses`, because `answerScreenPrompt` refuses a tab
-    /// that is not `waiting`.
+    /// **exactly** that folder, or, for a lane's worktree, the project itself (`ClaudeFolderTrust`).
+    /// claude then records the trust under this account itself. Runs after `commitStatuses`, because
+    /// `answerScreenPrompt` refuses a tab that is not `waiting`.
     private func answerTrustScreensTrustedElsewhere() {
         let stamp = now()
         var seen: Set<UUID> = []
         for id in trustScreenTabs where statuses[id]?.activity == .waiting {
-            guard let trust = trustScreen(for: id) else { continue }
+            guard let trust = trustScreen(for: id), let session = session(for: id) else { continue }
             seen.insert(id)
             let call = trust.prompt.callID
             if trustScreenSightings[id]?.call != call {
@@ -13519,13 +13797,13 @@ final class SessionStore: ObservableObject {
             guard var sighting = trustScreenSightings[id],
                   stamp.timeIntervalSince(sighting.since) >= Self.trustScreenSettle,
                   sighting.attempts < Self.trustScreenMaxAttempts,
-                  sighting.lastAttempt.map({ stamp.timeIntervalSince($0) >= Self.trustScreenRetryInterval }) ?? true,
-                  let yes = trust.rows.firstIndex(of: ScreenPromptReader.trustFolderLabel)
+                  sighting.lastAttempt.map({ stamp.timeIntervalSince($0) >= Self.trustScreenRetryInterval }) ?? true
             else { continue }
             if sighting.trustedElsewhere == nil {
                 let homes = preferences?.preferences.accounts(for: .claude).map(\.home)
                     ?? [AgentID.claude.builtInHome]
-                sighting.trustedElsewhere = ClaudeFolderTrust.anyTrusts(trust.folder, homes: homes)
+                sighting.trustedElsewhere = ClaudeFolderTrust.carries(
+                    to: trust.folder, scope: trust.scope, lane: session.lane, project: session.workingDirectory, homes: homes)
             }
             guard sighting.trustedElsewhere == true else {
                 trustScreenSightings[id] = sighting
@@ -13535,7 +13813,7 @@ final class SessionStore: ObservableObject {
             sighting.lastAttempt = stamp
             trustScreenSightings[id] = sighting
             let outcome = answerScreenPrompt(
-                call, with: .option(index: yes, label: ScreenPromptReader.trustFolderLabel),
+                call, with: .option(index: trust.acceptRow, label: trust.rows[trust.acceptRow]),
                 in: id, token: UUID()
             )
             Self.folderTrustLogger.notice("folder trust carried from another account, attempt \(sighting.attempts, privacy: .public): \(String(describing: outcome), privacy: .public)")
@@ -13565,8 +13843,17 @@ final class SessionStore: ObservableObject {
             guard let raw = note.userInfo?["sessionID"] else { return }
             let id = (raw as? UUID) ?? (raw as? String).flatMap(UUID.init(uuidString:))
             guard let id else { return }
-            MainActor.assumeIsolated { self?.selectSession(id) }
+            MainActor.assumeIsolated { self?.openAlert(id) }
         }
+    }
+
+    /// What a click on a notification opens: its tab, or, for a landing, which has none, its intake.
+    func openAlert(_ id: UUID) {
+        if session(for: id) == nil, let landing = flightControlGraph?.landings?.service.intake(ofAlert: id),
+           let repo = indexOfRepo(for: URL(fileURLWithPath: landing.project, isDirectory: true)) {
+            return openIntake(landing.intake, inProject: repos[repo].id)
+        }
+        selectSession(id)
     }
 
     /// Returning to the app marks the tab you return *to* as read.
@@ -14097,6 +14384,8 @@ final class SessionStore: ObservableObject {
             guideGate?.turnAborted(tabID)
         case .loginRestored: resumeTabsStoppedOnLogin(after: tabID)
         case .outputSignals(let signals):
+            // First: it does nothing for any other tab, and the Integrator's need not be one that the rest is for.
+            flightControlGraph?.landings?.integrator.heard(signals, from: tabID)
             // Contested detection (L3-S §7). Only flywheel tabs count: building the service adds a
             // permanent WatchClock subscriber, which a stray `BLOCKED:` line in an ordinary tab
             // must never cause. A flywheel tab builds it, because the Observe enrichment reads
@@ -14232,7 +14521,7 @@ final class SessionStore: ObservableObject {
     /// `resolvingSymlinksInPath()` is a no-op for a path that does not exist on disk, so
     /// directories that are only ever named (tests, a project on an unmounted volume)
     /// still compare exactly as written.
-    private static func comparablePath(_ path: String) -> String {
+    static func comparablePath(_ path: String) -> String {
         URL(fileURLWithPath: path, isDirectory: true)
             .standardizedFileURL.resolvingSymlinksInPath().path
     }

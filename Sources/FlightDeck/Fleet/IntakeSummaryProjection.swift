@@ -34,6 +34,7 @@ enum IntakeSummaryProjection {
             // Beside the raw state, which stays: release only means planning finished.
             let progress = status ?? IntakeDisplayStatus.derive(i, taskStatuses: nil)
             s.execution = progress.execution?.rawValue
+            s.landingNeedsYou = progress.execution == .landing ? progress.landingNeedsYou : nil
             s.releasedTasksDone = progress.done
             if let first = progress.waitingOn.first {
                 s.waitingOn = progress.waitingOn.count > 1 ? "\(first) +\(progress.waitingOn.count - 1)" : first

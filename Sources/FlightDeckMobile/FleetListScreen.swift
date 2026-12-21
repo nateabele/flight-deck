@@ -506,7 +506,8 @@ struct FleetListScreen: View {
                 IntakeRow(summary: intake, offset: model.flightControl.macClockOffset, frozenAt: frozenAt,
                           collapsed: isOpen ? nil : .init(count: members.count, tally: IntakeGroupStyle.tally(members)),
                           swarm: IntakeSwarmLine.make(swarm, message: key.flatMap { model.swarmMessages[$0] },
-                                                      completed: intake.execution == "completed"),
+                                                      completed: intake.execution == "completed",
+                                                      landingNeedsYou: intake.landingNeedsYou),
                           swarmBusy: key.map { model.swarmInFlight.contains($0) } ?? false,
                           onSwarmControl: { control in
                               model.setSwarmPaused(control == .pause, project: project.id, swarm: swarm?.id)

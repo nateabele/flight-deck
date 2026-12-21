@@ -15,6 +15,8 @@ struct IntakeReviewSections: View {
     let live: Bool
     /// Reads the detail and the review again, after a command's ack.
     let refresh: () -> Void
+    /// The released card's branch and landing.
+    let branch: IntakeBranchLines
     /// Pushes a task's screen (the Now view's "Open task" and the banner).
     let open: (String) -> Void
 
@@ -134,12 +136,13 @@ struct IntakeReviewSections: View {
     /// tab, then the tab. Now is where it opens; with no map from the Mac the picker is Now | List.
     @ViewBuilder private func releasedSections(_ review: WireReleaseReview, rows: [WireReviewTask]) -> some View {
         let map = ReviewWaveMap(review)
-        let now = ReleasedNowModel(review: review, execution: detail.summary.execution, waitingOn: detail.summary.waitingOn)
+        let now = ReleasedNowModel(review: review, execution: detail.summary.execution, waitingOn: detail.summary.waitingOn,
+                                   landingNeedsYou: detail.summary.landingNeedsYou)
         let chosen = model.releasedTab ?? ReleasedNowModel.defaultTab(state: review.state)
         let tab = chosen == .map && map == nil ? ReleasedTab.list : chosen
         let canReply = detail.blockerReply == true
         Section {
-            ReleasedSummaryCard(now: now, review: review).releasedRow()
+            ReleasedSummaryCard(now: now, review: review, branch: branch).releasedRow()
             let banner = tab == .now ? nil : ReviewLayout.blockedLine(review).flatMap { line in
                 now.needsYou.first(where: { $0.task?.blocker != nil }).map { (line, $0) }
             }

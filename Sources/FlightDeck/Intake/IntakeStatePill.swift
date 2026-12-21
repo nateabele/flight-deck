@@ -56,7 +56,7 @@ struct IntakeStatePill: View {
     /// "Executing · 2 of 3" while tasks run, "Blocked", "Completed"; a partial release leads with
     /// "Partial" so the warning is never lost.
     private static func executionLabel(_ status: IntakeDisplayStatus, _ execution: IntakeDisplayStatus.Execution) -> String {
-        var label = execution.word
+        var label = status.word ?? execution.word
         if execution != .completed, let done = status.done, let total = status.total { label += " · \(done) of \(total)" }
         return status.isPartial ? "Partial · " + label : label
     }
@@ -85,18 +85,20 @@ struct IntakeStatePill: View {
     /// kept for a partial release; the stage's own name for every other state.
     static func stateName(_ status: IntakeDisplayStatus) -> String {
         guard let execution = status.execution else { return stateName(status.state) }
-        return status.isPartial ? "Partially released · \(execution.word)" : execution.word
+        let word = status.word ?? execution.word
+        return status.isPartial ? "Partially released · \(word)" : word
     }
 
     /// A derived status's colour: Completed is green, Blocked and Paused are orange (nothing moves
-    /// until a person acts), Waiting is neutral (it waits on other work, not on you), and Executing
-    /// the accent of work in progress. A partial release is the warning's orange
+    /// until a person acts), Waiting is neutral (it waits on other work, not on you), as is Landing until it
+    /// has stopped and needs you, and Executing the accent of work in progress. A partial release is the warning's orange
     /// whatever its tasks do.
     static func tint(for status: IntakeDisplayStatus) -> Color {
         guard let execution = status.execution, !status.isPartial else { return tint(for: status.state) }
         switch execution {
         case .executing, .starting: return .accentColor
         case .blocked, .waitingOnYou, .stalled, .unstaffed, .paused: return .orange
+        case .landing: return status.landingNeedsYou ? .orange : .secondary
         case .waiting: return .secondary
         case .completed: return .green
         }

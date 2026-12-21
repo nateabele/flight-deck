@@ -17,6 +17,8 @@ struct ReleasedNowModel: Equatable {
     /// The intake's execution, as the pill says it.
     enum Pill: Equatable {
         case running, waiting, blocked, paused, done
+        /// Its branch is on the way to main. Every task can be closed by then, and it is still not done.
+        case landing(needsYou: Bool)
 
         var word: String {
             switch self {
@@ -25,10 +27,12 @@ struct ReleasedNowModel: Equatable {
             case .blocked: "Blocked"
             case .paused: "Paused"
             case .done: "Done"
+            case .landing: "Landing"
             }
         }
 
-        /// The vocabulary's colour for the state it names; Paused borrows the gate's amber.
+        /// The vocabulary's colour for the state it names; Paused borrows the gate's amber, and so does a
+        /// landing that waits on you. One that goes on by itself is neutral.
         var tint: Color {
             switch self {
             case .running: ReleasedTaskState.running.tint
@@ -36,6 +40,7 @@ struct ReleasedNowModel: Equatable {
             case .blocked: ReleasedTaskState.blocked.tint
             case .paused: ReleasedTaskState.gate.tint
             case .done: ReleasedTaskState.done.tint
+            case .landing(let needsYou): needsYou ? ReleasedTaskState.gate.tint : .secondary
             }
         }
     }
@@ -76,7 +81,7 @@ struct ReleasedNowModel: Equatable {
     /// Done green, running blue, blocked red, gate orange, the rest grey (no count: no stretch).
     let segments: [Segment]
 
-    init(review: WireReleaseReview, execution: String? = nil, waitingOn: String? = nil, now: Date = Date()) {
+    init(review: WireReleaseReview, execution: String? = nil, waitingOn: String? = nil, landingNeedsYou: Bool? = nil, now: Date = Date()) {
         let index = ReleasedTaskIndex(review)
         self.index = index
         self.waitingOn = waitingOn
@@ -91,9 +96,13 @@ struct ReleasedNowModel: Equatable {
         doneCount = done.count
         progress = "\(doneCount) of \(total) done"
 
-        let pill = Self.pill(execution: execution ?? review.execution, index: index)
+        // The flag goes with the word it came with: the review can be the older read of the two.
+        let pill = execution == nil
+            ? Self.pill(execution: review.execution, landingNeedsYou: review.landingNeedsYou, index: index)
+            : Self.pill(execution: execution, landingNeedsYou: landingNeedsYou, index: index)
         self.pill = pill
-        eta = Self.eta(review: review, pill: pill, now: now)
+        // A last wave lands with every task closed: nothing is left to estimate.
+        eta = total > 0 && doneCount == total ? nil : Self.eta(review: review, pill: pill, now: now)
 
         let causeIsGate = gates.contains { index.holds($0.id) > 0 }
         let agentAsked = needsYou.contains { $0.task?.blocker != nil }
@@ -111,18 +120,20 @@ struct ReleasedNowModel: Equatable {
     // MARK: - Words
 
     /// The Mac's `execution` when it sent one; else what the tasks say.
-    static func pill(execution: String?, index: ReleasedTaskIndex) -> Pill {
+    static func pill(execution: String?, landingNeedsYou: Bool? = nil, index: ReleasedTaskIndex) -> Pill {
         switch execution {
         case "executing", "starting": return .running
         case "waiting": return .waiting
         case "blocked", "waitingOnYou", "stalled", "unstaffed": return .blocked
         case "paused": return .paused
         case "completed": return .done
+        case "landing": return .landing(needsYou: landingNeedsYou == true)
         default: break
         }
         if index.count(.blocked) > 0 { return .blocked }
         if index.count(.running) > 0 { return .running }
-        if index.planCount > 0, index.count(.done) == index.planCount { return .done }
+        // A word this build does not know is not `completed`, whatever its tasks say.
+        if index.planCount > 0, index.count(.done) == index.planCount { return execution == nil ? .done : .running }
         return .waiting
     }
 
@@ -149,15 +160,16 @@ struct ReleasedNowModel: Equatable {
     /// The intake LCD's word. Release only ends planning, so a released intake says what its
     /// tasks are doing (`execution`), never the planning tape's last position ("REVIEW"); from a Mac
     /// that sent none, only that it is released. nil in any other state: the tape's own word stands.
-    static func lcdWord(state: String, execution: String?, waitingOn: String?) -> String? {
+    static func lcdWord(state: String, execution: String?, waitingOn: String?, landingNeedsYou: Bool? = nil) -> String? {
         guard state == "released" || state == "partiallyReleased" else { return nil }
         guard let word = WireIntakeSummary.executionWord(execution)?.uppercased() else {
             return state == "released" ? "RELEASED" : "PARTLY RELEASED"
         }
         switch execution {
         case "waiting": return waitingOn.map { "WAITING ON \($0.uppercased())" } ?? word
-        // Only "blocked" lacks a word that already says whose move it is.
+        // These lack a word that already says whose move it is.
         case "blocked": return "\(word) · YOUR TURN"
+        case "landing": return landingNeedsYou == true ? "\(word) · YOUR TURN" : word
         default: return word
         }
     }

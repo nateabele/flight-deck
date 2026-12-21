@@ -220,6 +220,36 @@ final class HandoffHostTests: XCTestCase {
         })
     }
 
+    /// The half-done work is in the lane's checkout, and so are the locks the old agent had.
+    func testTheReplacementOpensInTheSameLane() async throws {
+        let (store, id, _) = try await storeWithTab(SessionStatus(activity: .idle))
+        let worktree = root.appendingPathComponent("app.fc/a-1a2b3c4d").path
+        try FileManager.default.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+        let lane = LaneRef(branch: "fc/a-1a2b3c4d", worktree: worktree, index: 1)
+        var task = TaskRef(id: "fd-1", project: root)
+        task.lane = lane
+        let preferences = PreferencesStore(persistence: PreferencesStoreTests.MemoryPersistence())
+        preferences.setProjectSettings(root.path, ProjectSettings(flywheelEnabled: true))
+        let flightControl = SessionStore(provider: nil, persistence: nil, preferences: preferences)
+        flightControl.transcriptsRootOverride = root
+        let spawner = StoreSwarmSpawner.live(store: flightControl)
+        let block = ExecutionBlock(kind: "tests", agent: .claude, model: "opus", pool: "claude-default",
+                                   source: AssignmentSource(by: .rule, reason: "r", at: Date()))
+        let new = try await spawner.createAgent(task: task, block: block, lease: nil).get()
+        XCTAssertEqual(flightControl.session(for: new.id)?.lane, lane)
+        XCTAssertEqual(flightControl.session(for: new.id)?.transcriptDirectory, worktree)
+
+        let host = StoreHandoffHost(store: store, logURL: FileManager.default.temporaryDirectory.appendingPathComponent("unused.jsonl"))
+        let locks = FakeSwarmLocks(log: SwarmCallLog())
+        host.locks = { locks }
+        host.carryLocks(from: SessionRef(id: id, agentName: "BlueLake"), to: new, task: task)
+        XCTAssertEqual(locks.carried.map(\.to.lane), ["fc/a-1a2b3c4d"])
+
+        let runner = UsageRecordingRunner()
+        _ = await BrHandoffCommands(runner: runner).reassign(task: task, to: "GreenFox")
+        XCTAssertEqual(runner.calls.map(\.cwd), [root.path], "the task store is the main checkout's")
+    }
+
     func testACommandFailureIsAWarningNamingTheCommand() async {
         let runner = UsageRecordingRunner()
         runner.exitCode = 1; runner.stdout = "VALIDATION_FAILED: no such issue\nmore"

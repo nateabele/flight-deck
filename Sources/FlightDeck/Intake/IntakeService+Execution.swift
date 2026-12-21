@@ -6,7 +6,7 @@ import IntakeKit
 /// `blocks` dependency that is not closed, and `waitingOn` the titles of those dependencies that
 /// are outside the intake. `swarm` is what the intake's own swarm is doing (`SwarmReconciler.view`;
 /// nil before the reconciler's first pass over its project), and `needTasks` its open tasks an
-/// unmet need blocks.
+/// unmet need blocks. `landing` is what main lacks of the intake's work.
 struct ExecutionRead: Equatable {
     var statuses: [String: String]?
     var blocked: Set<String>
@@ -14,6 +14,7 @@ struct ExecutionRead: Equatable {
     var waitingOn: [String] = []
     var swarm: IntakeSwarmView? = nil
     var needTasks: Set<String> = []
+    var landing: IntakeLanding? = nil
 }
 
 /// The watcher keeping one project's released tasks live, and the ids it was started for.
@@ -27,7 +28,7 @@ final class ExecutionBeat {}
 
 /// A released intake's display status (`IntakeDisplayStatus`), read from its tasks and its OWN
 /// swarm (never the project's): Executing, Starting, Blocked, Waiting on you, Stalled, Unstaffed,
-/// Waiting on gate, Paused or Completed (see `derive` for the precedence). Release only
+/// Landing, Waiting on gate, Paused or Completed (see `derive` for the precedence). Release only
 /// means planning finished, so the status follows the tasks, and the list, rail and phone show
 /// it whether or not anyone has the intake open. `IntakeState` itself is untouched.
 ///
@@ -42,7 +43,7 @@ extension IntakeService {
         let read = executionReads[i.id]
         return IntakeDisplayStatus.derive(i, taskStatuses: read?.statuses, blockedTasks: read?.blocked ?? [],
                                           waitingTasks: read?.waiting ?? [], waitingOn: read?.waitingOn ?? [],
-                                          needTasks: read?.needTasks ?? [], swarm: read?.swarm, now: now())
+                                          needTasks: read?.needTasks ?? [], swarm: read?.swarm, landing: read?.landing, now: now())
     }
 
     /// One clock beat: starts, replaces and stops the project watchers to match the released
@@ -62,7 +63,12 @@ extension IntakeService {
             executionWatches[key]?.watcher.stop()
             executionWatches[key] = ExecutionWatch(watcher: releasedTaskWatcher(project: group[0].projectPath, ids: ids), ids: ids)
         }
-        for key in executionWatches.keys where byProject[key] == nil {
+        let lanes = Set(laneProjects().map(Self.projectKey)).subtracting(byProject.keys)
+        for key in lanes where executionWatches[key]?.ids != [] {
+            executionWatches[key]?.watcher.stop()
+            executionWatches[key] = ExecutionWatch(watcher: releasedTaskWatcher(project: key, ids: []), ids: [])
+        }
+        for key in executionWatches.keys where byProject[key] == nil && !lanes.contains(key) {
             executionWatches.removeValue(forKey: key)?.watcher.stop()
         }
         var reads: [UUID: ExecutionRead] = [:]
@@ -75,7 +81,8 @@ extension IntakeService {
                 let (waiting, waitingOn) = Self.waiting(ids, in: snapshots)
                 reads[i.id] = ExecutionRead(statuses: snapshots?.mapValues(\.status).filter { ids.contains($0.key) },
                                             blocked: ids.filter { blockers[$0] != nil }, waiting: waiting,
-                                            waitingOn: waitingOn, swarm: swarmView(i.id), needTasks: needs.intersection(ids))
+                                            waitingOn: waitingOn, swarm: swarmView(i.id), needTasks: needs.intersection(ids),
+                                            landing: landing(i.projectPath, i.id))
             }
         }
         let moved = reads != executionReads
@@ -103,6 +110,15 @@ extension IntakeService {
                   let release = i.release, !release.idMap.isEmpty, isFlightControlOn(i.projectPath) else { return nil }
             return ReleasedIntakeRef(id: i.id, project: Self.projectKey(i.projectPath), releasedAt: release.releasedAt,
                                      idMap: release.idMap)
+        }
+    }
+
+    /// Every released intake of a project, archived or not. What its tasks did stays its own.
+    func releasedIntakes(inProject path: String) -> [ReleasedIntakeRef] {
+        let key = Self.projectKey(path)
+        return intakes.compactMap { i in
+            guard Self.projectKey(i.projectPath) == key, let release = i.release else { return nil }
+            return ReleasedIntakeRef(id: i.id, project: key, releasedAt: release.releasedAt, idMap: release.idMap)
         }
     }
 

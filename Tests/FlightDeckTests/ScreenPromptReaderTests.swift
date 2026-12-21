@@ -333,6 +333,52 @@ final class ScreenPromptReaderTests: XCTestCase {
         XCTAssertEqual(ScreenPromptReader.workspaceTrust(inViewport: screen)?.folder, probeFolder)
     }
 
+    /// 2.1.347 in a linked worktree: another yes row, which trusts the whole repository it names.
+    func testTheWorktreeTrustScreenNamesItsRepository() throws {
+        let trust = try XCTUnwrap(ScreenPromptReader.workspaceTrust(
+            inViewport: try captured("workspace-trust-worktree-347.captured")))
+        XCTAssertEqual(trust.folder, "/private/tmp/dialogcap/work/repo.fc/x-12345678")
+        XCTAssertEqual(trust.rows, ["No, exit", "Yes, I trust this folder and its repository"])
+        XCTAssertEqual(trust.focused, 0)
+        XCTAssertEqual(trust.acceptRow, 1)
+        XCTAssertEqual(trust.scope, .repository("/private/tmp/dialogcap/work/repo"))
+        guard case .question(let callID, let questions) = trust.prompt else { return XCTFail("a question") }
+        let words = try XCTUnwrap(questions.first?.question)
+        XCTAssertTrue(words.contains("repository /private/tmp/dialogcap/work/repo"), "a phone must see what a yes trusts: \(words)")
+        let after = try XCTUnwrap(ScreenPromptReader.workspaceTrust(
+            inViewport: try captured("workspace-trust-worktree-347-yes-focused.captured")))
+        XCTAssertEqual(after.focused, 1)
+        XCTAssertEqual(after.prompt.callID, callID)
+    }
+
+    /// At 50 columns claude breaks both paths, and draws a bar in front of each line of the repository's.
+    func testANarrowWorktreeTrustScreenStillNamesBothPaths() throws {
+        let trust = try XCTUnwrap(ScreenPromptReader.workspaceTrust(
+            inViewport: try captured("workspace-trust-worktree-347-narrow.captured")))
+        XCTAssertEqual(trust.folder, "/private/tmp/dialogcap/work/narrow-terminal-probe-fol/repo.fc/x-12345678")
+        XCTAssertEqual(trust.scope, .repository("/private/tmp/dialogcap/work/narrow-terminal-probe-fol/repo"))
+    }
+
+    /// What ends the repository's path, and the bar before it, can be in a folder's name.
+    func testTheFolderIsReadAsItIsDrawn() throws {
+        let screen = try captured("workspace-trust-worktree-347.captured")
+        for (drawn, folder) in [("/private/tmp/\n Saying yes/x", "/private/tmp/Saying yes/x"), ("/private/tmp/\n │odd", "/private/tmp/│odd")] {
+            let edited = screen.replacingOccurrences(of: "/private/tmp/dialogcap/work/repo.fc/x-12345678", with: drawn)
+            XCTAssertNotEqual(edited, screen)
+            let trust = ScreenPromptReader.workspaceTrust(inViewport: edited)
+            XCTAssertEqual(trust?.folder, folder)
+            XCTAssertEqual(trust?.scope, .repository("/private/tmp/dialogcap/work/repo"))
+        }
+    }
+
+    func testARepositoryThatCannotBeReadIsUnknownNotAbsent() throws {
+        let screen = try captured("workspace-trust-worktree-347.captured")
+            .replacingOccurrences(of: "This folder is part of the repository at:", with: "Part of:")
+        XCTAssertEqual(ScreenPromptReader.workspaceTrust(inViewport: screen)?.scope, .repository(nil))
+        XCTAssertEqual(ScreenPromptReader.workspaceTrust(
+            inViewport: try captured("workspace-trust-310.captured"))?.scope, .folder)
+    }
+
     /// Authored refusals. With no numbers to lean on, everything else must hold.
     func testAnythingShortOfTheWholeScreenIsNotATrustScreen() throws {
         let screen = try captured("workspace-trust-310.captured")

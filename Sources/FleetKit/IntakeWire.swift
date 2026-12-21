@@ -43,6 +43,10 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
     /// tasks it depends on that are not closed ("Sign-off", "Sign-off +1"). nil when it waits on
     /// nothing outside it, and from a Mac that predates it.
     public var waitingOn: String?
+    /// `execution == "landing"` only: true when the landing has stopped and waits on the person. Its own
+    /// field because `needsAttention` is about the intake, and is always true for a partial release. nil
+    /// when nothing lands and from a Mac that predates landings.
+    public var landingNeedsYou: Bool?
     /// `released`/`partiallyReleased` only: how many of `releasedTaskCount` are closed; nil until the
     /// Mac has read them.
     public var releasedTasksDone: Int?
@@ -66,7 +70,8 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         agentsDone: Int? = nil, agentsTotal: Int? = nil, questionCount: Int? = nil,
         releasedTaskCount: Int? = nil, createdAt: Date, threadsNeedingYou: Int? = nil,
         haltKind: String? = nil, haltReason: String? = nil,
-        execution: String? = nil, releasedTasksDone: Int? = nil, waitingOn: String? = nil
+        execution: String? = nil, releasedTasksDone: Int? = nil, waitingOn: String? = nil,
+        landingNeedsYou: Bool? = nil
     ) {
         self.id = id; self.title = title; self.state = state; self.needsAttention = needsAttention
         self.preset = preset; self.now = now; self.runStatus = runStatus; self.clockSince = clockSince
@@ -76,6 +81,7 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         self.threadsNeedingYou = threadsNeedingYou
         self.haltKind = haltKind; self.haltReason = haltReason
         self.execution = execution; self.releasedTasksDone = releasedTasksDone; self.waitingOn = waitingOn
+        self.landingNeedsYou = landingNeedsYou
     }
 
     /// The word for an `execution` value, the same as the Mac's (`IntakeDisplayStatus.Execution.word`);
@@ -90,6 +96,7 @@ public struct WireIntakeSummary: Codable, Equatable, Sendable, Identifiable {
         case "unstaffed": "Unstaffed"
         case "waiting": "Waiting on gate"
         case "paused": "Paused"
+        case "landing": "Landing"
         case "completed": "Completed"
         default: nil
         }

@@ -21,13 +21,28 @@ protocol SwarmBackend: AnyObject {
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool
     /// Unmet need beads a blocked agent's task may be linked to instead of filing a duplicate.
     func openNeeds(project: URL) async -> [OpenNeed]
-    /// A deferred need bead with `description` then the need's `fd-need` block; its id, or nil.
-    func createNeed(title: String, description: String, need: Need, project: URL) async -> String?
+    /// A deferred need bead with `description` then the need's `fd-need` block; its id, or nil. Asked again
+    /// with the same `key`, it answers the one it made then.
+    func createNeed(title: String, description: String, need: Need, key: String?, project: URL) async -> String?
     /// `dependent` waits on `dependency` (a `blocks` edge). An edge that already exists is success.
     func addDependency(_ dependent: String, on dependency: String, project: URL) async -> Bool
     func comment(_ id: String, _ text: String, project: URL) async -> Bool
     /// Every path `git status --porcelain` lists in the project's checkout.
     func dirtyPaths(project: URL) async -> [String]
+    /// A closed task goes back to open, with nobody on it and `comment` on it. True also for one that is
+    /// open already.
+    func reopen(_ id: String, comment: String, project: URL) async -> Bool
+    /// A new task of `intake` and its id, or nil. Asked again with the same `key`, also by an app that
+    /// restarted in between, it answers the task it made then.
+    func createTask(title: String, description: String, block: ExecutionBlock, intake: UUID, key: String, project: URL) async -> String?
+    /// How the task is to be run, as its own record says. Nil when that names nothing, or cannot be read.
+    func block(of id: String, project: URL) async -> ExecutionBlock?
+}
+
+extension SwarmBackend {
+    func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+        await createNeed(title: title, description: description, need: need, key: nil, project: project)
+    }
 }
 
 /// `br` through the same `FlywheelProcessRunner` seam Observe and release use. Every call runs with
@@ -123,11 +138,15 @@ final class BrSwarmBackend: SwarmBackend {
         return SwarmTaskDecoding.openNeeds(Data(out.stdout.utf8)) ?? []
     }
 
-    func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+    func createNeed(title: String, description: String, need: Need, key: String?, project: URL) async -> String? {
+        // Not an intake's stamp: a need is no part of one.
+        let reference = key.map { "flightdeck:" + $0 }
         let args = ["create", "--title", title, "-t", "task", "--status", "deferred",
                     "-l", need.labels.joined(separator: ","),
-                    "--description", NeedBlock.appending(need, to: description), "--actor", actor, "--json"]
-        guard let out = await run(brPath, args, project), out.exitCode == 0 else { return nil }
+                    "--description", NeedBlock.appending(need, to: description)]
+            + (reference.map { ["--external-ref", $0] } ?? []) + ["--actor", actor, "--json"]
+        guard let out = await run(brPath, args, project) else { return nil }
+        guard out.exitCode == 0 else { return reference.flatMap { BeadWriter.duplicateStampOwner(out.stdout, ref: $0) } }
         return SwarmTaskDecoding.detail(Data(out.stdout.utf8))?.id
     }
 
@@ -140,6 +159,32 @@ final class BrSwarmBackend: SwarmBackend {
 
     func comment(_ id: String, _ text: String, project: URL) async -> Bool {
         await run(brPath, ["comments", "add", id, text, "--actor", actor], project)?.exitCode == 0
+    }
+
+    /// The comment first: the swarm may hand the task out the moment it is open. `br reopen` keeps the last
+    /// assignee (probed, br 0.6.0), which would read as somebody's claim, so that is cleared after it.
+    func reopen(_ id: String, comment text: String, project: URL) async -> Bool {
+        guard await comment(id, text, project: project),
+              await run(brPath, ["reopen", id, "--actor", actor], project)?.exitCode == 0 else { return false }
+        return await returnToOpen(id, project: project)
+    }
+
+    func createTask(title: String, description: String, block: ExecutionBlock, intake: UUID, key: String, project: URL) async -> String? {
+        guard let context = try? ExecutionBlockCodec.encode(block, into: nil) else { return nil }
+        let stamp = IntakeStamp(intake: intake, tempId: key).externalRef
+        let args = ["create", "--title", title, "-t", "task", "-p", "1", "--description", description,
+                    "--agent-context", context, "--external-ref", stamp, "--actor", actor, "--json"]
+        guard let out = await run(brPath, args, project) else { return nil }
+        guard out.exitCode == 0 else { return BeadWriter.duplicateStampOwner(out.stdout, ref: stamp) }
+        return SwarmTaskDecoding.detail(Data(out.stdout.utf8))?.id
+    }
+
+    func block(of id: String, project: URL) async -> ExecutionBlock? {
+        struct Row: Decodable { var agent_context: String? }
+        guard let out = await run(brPath, ["show", id, "--json"], project), out.exitCode == 0,
+              let row = try? JSONDecoder().decode([Row].self, from: Data(out.stdout.utf8)).first,
+              case .success(let block) = ExecutionBlockCodec.decode(agentContext: row.agent_context) else { return nil }
+        return block
     }
 
     func dirtyPaths(project: URL) async -> [String] {

@@ -45,7 +45,9 @@ private final class LockWiringRig {
     }
 
     /// A swarm, not stopped, whose agents are these tabs, and the app listening.
-    func start(_ agents: [(session: UUID, name: String, task: String?)], state: SwarmState = .running, listening: Bool = true) async throws {
+    /// `lane`: a second swarm's agent, on its branch.
+    func start(_ agents: [(session: UUID, name: String, task: String?)], state: SwarmState = .running, listening: Bool = true,
+               lane: (agent: SwarmAgentRecord, ref: LaneRef)? = nil) async throws {
         let records = agents.map {
             var agent = SwarmAgentRecord(session: $0.session, agentName: $0.name, block: SwarmFixtures.block(), lease: nil,
                                          task: $0.task, state: $0.task == nil ? .idle : .working, stateSince: Date())
@@ -56,8 +58,18 @@ private final class LockWiringRig {
             if let task = agent.task { backend.statuses[task] = TaskStatusReading(status: "in_progress", assignee: agent.name) }
         }
         let saved = SwarmStore(root: self.state)
-        saved.save([SwarmRecord(id: UUID(), project: project.path, cap: 4, poolCaps: [:], filter: .allReady,
-                                state: state, agents: records, createdAt: Date())])
+        var swarms = [SwarmRecord(id: UUID(), project: project.path, cap: 4, poolCaps: [:], filter: .allReady,
+                                  state: state, agents: records, createdAt: Date())]
+        if let lane {
+            var second = SwarmRecord(id: UUID(), project: project.path, cap: 4, poolCaps: [:], filter: .intake(id: UUID(), tasks: []),
+                                     state: state, agents: [lane.agent], createdAt: Date())
+            second.lane = .branch(name: lane.ref.branch, worktree: lane.ref.worktree)
+            second.laneIndex = lane.ref.index
+            second.laneMade = true
+            swarms.append(second)
+            if let task = lane.agent.task { backend.statuses[task] = TaskStatusReading(status: "in_progress", assignee: lane.agent.agentName) }
+        }
+        saved.save(swarms)
         swarm = SwarmService(store: saved, backend: backend, launcher: FakeSwarmAgentLauncher(log: SwarmCallLog()),
                              spawner: nil, host: store, registry: store.routingCapabilities, clock: nil)
         swarm.dependencies = SwarmDependencies(makeRouter: { FakeRouter() }, kinds: FakeKindRegistry(),
@@ -219,6 +231,29 @@ final class LockWiringTests: XCTestCase {
         _ = await rig.swarm.turnOff(project: rig.project.path) // the swarm alone: the project is still on
         let after = await rig.edit("a.txt", as: b)
         XCTAssertEqual(after?.status, "unmanaged")
+    }
+
+    /// One path is two files in two checkouts. After a restart both are ready before the first edit, and the
+    /// commit check is told of both.
+    func testAnAgentOfALaneLocksInItsOwnCheckout() async throws {
+        let ref = LaneRef(branch: "fc/history-1a2b3c4d", worktree: rig.files.root.path + "/repo.fc/history-1a2b3c4d", index: 1)
+        try rig.files.git("worktree", "add", "-q", "-b", ref.branch, ref.worktree)
+        let agent = SwarmAgentRecord(session: b, agentName: "BlueLake", block: SwarmFixtures.block(), lease: nil, task: "fx-2",
+                                     state: .working, stateSince: Date())
+        try await rig.start([(a, "CopperDuck", "fx-1")], lane: (agent, ref))
+        let main = await rig.edit("a.txt", as: a)
+        XCTAssertEqual(main?.status, "ok")
+        let locks = rig.store.lockService
+        func edit(_ path: String) async -> WireLockReply {
+            await locks.handle(WireLockRequest(op: WireLockRequest.Op.edit, paths: [path]), caller: .session(b))
+        }
+        let own = await edit(ref.worktree + "/a.txt")
+        XCTAssertEqual(own.status, "ok", own.text ?? "")
+        XCTAssertEqual(locks.held(project: rig.project.path).map(\.pattern), ["a.txt", "a.txt"], "one lock in each checkout")
+        let other = await edit(rig.project.path + "/a.txt")
+        XCTAssertEqual(other.status, "held")
+        XCTAssertEqual(Set(rig.live ?? []), Set([rig.project.path, ref.worktree].compactMap(CheckoutPath.real)))
+        XCTAssertEqual(rig.store.liveLane(b, rig.project.path), ref)
     }
 
     func testADenialMarksTheRowContested() async throws {

@@ -58,6 +58,20 @@ final class HandoffPromptTests: XCTestCase {
         """), text)
     }
 
+    /// The work is in the branch's checkout. Looked for in the main one, it seems lost, and is done again there.
+    func testABranchsHandoffNamesItsCheckout() {
+        var r = request(transcript: nil, files: [])
+        XCTAssertEqual(r.task.checkout.path, "/p/proj")
+        r.task.lane = LaneRef(branch: "fc/history-1a2b3c4d", worktree: "/p/proj.fc/history-1a2b3c4d", index: 1)
+        XCTAssertEqual(r.task.checkout.path, "/p/proj.fc/history-1a2b3c4d")
+        let text = HandoffPrompt.render(r)
+        XCTAssertTrue(text.hasSuffix("""
+        You are working on the branch fc/history-1a2b3c4d in /p/proj.fc/history-1a2b3c4d. Commit there; never switch branches, and never edit files in another checkout of this project.
+        Run `git status` and `git diff` in /p/proj.fc/history-1a2b3c4d before changing anything. The work may be half done.
+        Then finish the task as described in `br show fd-3x9`.
+        """), text)
+    }
+
     func testNoPromptNamesAgentMail() {
         for files in [[], ["a.swift"]] {
             let text = HandoffPrompt.render(request(transcript: nil, files: files))
@@ -79,6 +93,29 @@ final class HandoffPromptTests: XCTestCase {
         let text = HandoffPrompt.render(request(transcript: nil, files: ["a\u{1B}\nb.swift"]))
         XCTAssertNil(PromptText.rejection(for: text))
         XCTAssertTrue(text.contains("a??b.swift."), text)
+    }
+
+    /// There the main checkout may show nothing of the old agent's work.
+    func testBesideOwnWorktreesTheNewAgentLooksThereToo() {
+        func text(_ folders: [String]?, lane: LaneRef? = nil) -> String {
+            var r = request(transcript: nil, files: [])
+            r.task.lane = lane
+            return HandoffPrompt.render(r, ownWorktrees: folders)
+        }
+        func line(_ folders: [String]) -> String { text(folders).components(separatedBy: "\n")[2] }
+        let rest = " is for this task, then run `git status` and `git diff` there and in the main checkout before changing anything. The work may be half done."
+        XCTAssertEqual(line(["/w/app/.worktrees/fd-3x9"]), "BlueLake's work may be in a worktree of its own: /w/app/.worktrees/fd-3x9. Check that it" + rest)
+        XCTAssertEqual(line(["/w/a b", "/w/b\u{1B}"]), "BlueLake's work may be in one of these worktrees: \"/w/a b\", /w/b?. Check which one" + rest)
+        XCTAssertEqual(line(["/w/a", "/w/b", "/w/c", "/w/d", "/w/e"]), "BlueLake's work may be in one of these worktrees: /w/a, /w/b, /w/c and 2 more. Check which one" + rest,
+                       "no prompt that is too long to type")
+        XCTAssertEqual(line([]), "BlueLake's work may be in a worktree of its own, and `git worktree list` shows where. Check that it" + rest)
+        // Everywhere else not one byte changes: the first test in this class pins the whole text.
+        XCTAssertEqual(text(nil), HandoffPrompt.render(request(transcript: nil, files: [])))
+        let lane = LaneRef(branch: "fc/a-1", worktree: "/p/proj.fc/a-1", index: 1)
+        XCTAssertEqual(text(["/w/a"], lane: lane), text(nil, lane: lane), "a lane's work is on its branch")
+        XCTAssertTrue(text(nil, lane: lane).contains("Run `git status` and `git diff` in /p/proj.fc/a-1 before"))
+        let spaced = LaneRef(branch: "fc/a-1", worktree: "/p/my proj.fc/a-1", index: 1)
+        XCTAssertTrue(text(nil, lane: spaced).contains("Run `git status` and `git diff` in \"/p/my proj.fc/a-1\" before"), text(nil, lane: spaced))
     }
 
     private func snapshot(lease: AccountLease?, task: TaskRef? = TaskRef(id: "fd-3x9", project: URL(fileURLWithPath: "/p/proj"))) -> SwarmAgentSnapshot {
@@ -120,5 +157,12 @@ final class HandoffPromptTests: XCTestCase {
         XCTAssertNil(planner(reader).request(for: snapshot(lease: nil)))
         reader.byPool["claude-default"] = [AccountHeadroom(account: UsageRefs.work, worstUtilization: 1, state: .overHard, resetsAt: nil)]
         XCTAssertNil(planner(reader).request(for: snapshot(lease: AccountLease(pool: "claude-default", account: UsageRefs.work), task: nil)))
+    }
+
+    /// The agent before it was told, and the new one knows nothing of that.
+    func testTheNewAgentIsToldOfTheSharedStack() {
+        let rule = "Before you use the web stack, run `flightdeck lock add stack:web`, and release it when you are done."
+        XCTAssertTrue(HandoffPrompt.render(request(transcript: nil, files: []), stack: "web").contains(rule))
+        XCTAssertFalse(HandoffPrompt.render(request(transcript: nil, files: [])).contains("stack"))
     }
 }

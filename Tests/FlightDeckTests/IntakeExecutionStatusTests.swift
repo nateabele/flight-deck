@@ -83,6 +83,22 @@ final class IntakeExecutionStatusTests: XCTestCase {
         svc.syncExecution()
     }
 
+    /// Its last intake is archived, and Run Ready Tasks may still claim what waits for the lane's code.
+    func testAProjectThatKeepsALaneIsReadWithoutAnIntake() async throws {
+        let svc = service(GraphRunner(Self.list("closed", "open")))
+        try await beat(svc)
+        XCTAssertNil(svc.projectGraph(project.path), "nobody needs it")
+        svc.laneProjects = { [project] in [project!.path] }
+        try await beat(svc)
+        XCTAssertEqual(svc.projectGraph(project.path)?.beads["fd-2"]?.status, "open")
+        let watcher = svc.executionWatches.values.first?.watcher
+        try await beat(svc)
+        XCTAssertTrue(watcher != nil && svc.executionWatches.values.first?.watcher === watcher, "one watcher, not one per beat")
+        svc.laneProjects = { [] }
+        try await beat(svc)
+        XCTAssertNil(svc.projectGraph(project.path))
+    }
+
     private func execution(_ svc: IntakeService, _ id: UUID) -> IntakeDisplayStatus.Execution? {
         svc.displayStatus(svc.intake(id)!).execution
     }
@@ -113,6 +129,39 @@ final class IntakeExecutionStatusTests: XCTestCase {
         try await beat(svc)
         XCTAssertEqual(execution(svc, id), .completed)
         XCTAssertEqual(svc.intake(id)?.state, .released, "the persisted state is the planner's, and does not move")
+    }
+
+    /// On every surface at once: the Mac's status and attention, the phone's row and its review.
+    func testALandingKeepsAnIntakeFromReadingCompleted() async throws {
+        let id = try released()
+        let svc = service(GraphRunner(Self.list("closed", "closed")))
+        var landing: IntakeLanding? = .open(needsYou: false)
+        svc.landing = { [project] in $0 == project!.path && $1 == id ? landing : nil }
+        func wire() async throws -> (WireIntakeSummary, WireReleaseReview) {
+            let i = try XCTUnwrap(svc.intake(id))
+            return (try XCTUnwrap(IntakeSummaryProjection.summaries(for: [i], service: svc).first), try await svc.phoneReview(id).get())
+        }
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .landing)
+        XCTAssertEqual(svc.executionAttention, [])
+        var (row, review) = try await wire()
+        XCTAssertEqual([row.execution, review.execution], ["landing", "landing"])
+        XCTAssertEqual([row.landingNeedsYou, review.landingNeedsYou], [false, false])
+        XCTAssertFalse(row.needsAttention)
+
+        landing = .open(needsYou: true)
+        try await beat(svc)
+        XCTAssertEqual(svc.executionAttention, [id])
+        (row, review) = try await wire()
+        XCTAssertEqual([row.landingNeedsYou, review.landingNeedsYou], [true, true])
+        XCTAssertTrue(row.needsAttention)
+
+        landing = nil
+        try await beat(svc)
+        XCTAssertEqual(execution(svc, id), .completed)
+        (row, review) = try await wire()
+        XCTAssertNil(row.landingNeedsYou)
+        XCTAssertNil(review.landingNeedsYou)
     }
 
     func testBrBlockedStatusBlocksAndAReopenedTaskUnCompletes() async throws {

@@ -48,11 +48,13 @@ final class SwarmUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "project-header").firstMatch
     }
 
-    private func menu(_ app: XCUIApplication, _ item: String) {
-        header(app).rightClick()
+    private func menu(_ app: XCUIApplication, _ item: String, file: StaticString = #filePath, line: UInt = #line) {
+        let header = header(app)
+        guard header.requireUncovered("the project header", file: file, line: line) else { return }
+        header.rightClick()
         let entry = app.menuItems[item]
-        XCTAssertTrue(entry.waitForExistence(timeout: 5), "no \(item) in the project menu")
-        entry.click()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "no \(item) in the project menu", file: file, line: line)
+        entry.clickUnlessCovered("the \(item) menu item", file: file, line: line)
     }
 
     private func popoverTexts(_ app: XCUIApplication) -> [String] {
@@ -86,11 +88,14 @@ final class SwarmUITests: XCTestCase {
 
         // Launch from the sheet with a cap of 2.
         menu(app, "Run Ready Tasks…")
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "swarm-launch-sheet").firstMatch.waitForExistence(timeout: 10))
+        let sheet = app.descendants(matching: .any).matching(identifier: "swarm-launch-sheet").firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
         XCTAssertTrue(app.descendants(matching: .any)["launch-row-fx-a"].waitForExistence(timeout: 10))
         shot(app, "1-launch-sheet")
         app.steppers["launch-cap"].decrementArrows.firstMatch.click()
-        app.buttons["launch-swarm"].click()
+        app.buttons["launch-swarm"].clickUnlessCovered("the Launch button")
+        // The sheet closes only once the swarm started, so this tells "never launched" from "no chips".
+        XCTAssertTrue(waitUntil(10) { !sheet.exists }, "the launch sheet is still up: the swarm did not start")
 
         // Two agents start, each with its task chip; the header says 2/2.
         XCTAssertTrue(waitUntil(60) { chips(app).count >= 2 }, "chips: \(chips(app))")

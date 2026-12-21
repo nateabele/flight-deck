@@ -33,7 +33,8 @@ enum FlightControlScopeLevel: String, CaseIterable, Identifiable {
     /// A tab's agent manages Flight Control for the project its tab belongs to, and no other,
     /// unless `ControlScopeLevel` is read-only.
     case ownProject
-    /// A tab's agent reads Flight Control (requests are never refused) but changes none of it.
+    /// A tab's agent reads Flight Control but changes none of it. The only request this refuses is a
+    /// landing's `retry`: the others read, and the Integrator's answers are its job.
     case readOnly
 
     var id: String { rawValue }
@@ -235,8 +236,8 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .bookmarkRead, .bookmarkAdd, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .bugReportOpen, .bugReportStatus, .slashCommands, .imageUpload, .guideConfirmBrief, .guideStage, .tower:
-            // `.lock` included: a planning runner holds no locks.
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions, .swarmWhy, .lock, .landing, .bugReportOpen, .bugReportStatus, .slashCommands, .imageUpload, .guideConfirmBrief, .guideStage, .tower:
+            // `.lock` and `.landing` included: a planning runner holds no locks and lands nothing.
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
             return false
@@ -249,7 +250,10 @@ enum ControlScope {
     /// that write follow the own-session rule instead (see their arm). Every other request only
     /// reads and is always allowed.
 
-    static func permits(_ request: FleetRequest, level: ControlScopeLevel, caller: ControlCaller) -> Bool {
+    static func permits(
+        _ request: FleetRequest, level: ControlScopeLevel, caller: ControlCaller,
+        flightControl: FlightControlScopeLevel = .followsLevel
+    ) -> Bool {
         // Before the full-scope and read shortcuts: a runner holds no tab's trust, so those
         // shortcuts do not apply to it.
         if case .intakeRunner = caller { return runnerPermits(request, level: level) }
@@ -292,6 +296,20 @@ enum ControlScope {
             switch caller {
             case .human: return true
             case .session: return level != .readOnly
+            case .invalid, .intakeRunner: return false
+            }
+        case .landing(let landing):
+            // `status` and `log` are open to every caller, as `.lock`'s reads are. The Integrator's
+            // answers pass for a session at every setting: the landing service alone knows which tab is
+            // the project's Integrator, and refuses the rest. Any other op, `retry` and one this build
+            // does not know, changes Flight Control, so either read-only setting refuses it to a session.
+            guard !WireLandingRequest.Op.readOps.contains(landing.op) else { return true }
+            switch caller {
+            case .human: return true
+            case .session:
+                if WireLandingRequest.Op.integratorOps.contains(landing.op) { return true }
+                // `.ownProject` needs the intake's project, so the landing service checks it.
+                return level != .readOnly && flightControl != .readOnly
             case .invalid, .intakeRunner: return false
             }
         case .bugReportOpen(let report):

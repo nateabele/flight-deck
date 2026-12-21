@@ -374,13 +374,15 @@ final class LockEndToEndRig {
 
 /// The app's own spawner, with an agent that is ready for its prompt as soon as its tab opens.
 @MainActor
-private final class BootingSpawner: SwarmSpawner, SwarmAgentLauncher {
+final class BootingSpawner: SwarmSpawner, SwarmAgentLauncher {
     private let inner: StoreSwarmSpawner
     private let backend: SwarmBackend
     var opened: (UUID) -> Void = { _ in }
     var prompted: (UUID, String) -> Void = { _, _ in }
     var discard: (UUID) -> Void = { _ in }
     var canType: () -> Bool = { true }
+    /// Before anything is typed at a tab, also at one that no swarm opened.
+    var typing: (UUID) -> Void = { _ in }
 
     init(inner: StoreSwarmSpawner, backend: SwarmBackend) { self.inner = inner; self.backend = backend }
 
@@ -392,6 +394,7 @@ private final class BootingSpawner: SwarmSpawner, SwarmAgentLauncher {
     func deliver(_ prompt: String, to session: UUID) async -> Result<Void, SpawnError> {
         // Where nothing can be typed the app waits two minutes, really, and then says so.
         guard canType() else { return .failure(.composerTimeout) }
+        typing(session)
         let sent = await inner.deliver(prompt, to: session)
         if case .success = sent { prompted(session, prompt) }
         return sent
@@ -412,24 +415,41 @@ private final class BootingSpawner: SwarmSpawner, SwarmAgentLauncher {
 
 /// `br`, as a table of tasks in memory. It keeps every command that was run through it.
 final class TaskTable: FlywheelProcessRunner, @unchecked Sendable {
-    private struct Row { var status = "open"; var assignee: String?; var context: String?; var changes = 0 }
+    private struct Row {
+        var status = "open"; var assignee: String?; var context: String?
+        var title: String?; var description: String?; var reference: String?
+        var waitsFor: Set<String> = []
+        /// As br moves `updated_at` at every write.
+        var written = 0
+    }
     private let lock = NSLock()
     private var rows: [String: Row] = [:]
+    private var writes = 0
     private var commented: [(task: String, text: String)] = []
     private var recorded: [[String]] = []
+    private var folder: URL?
 
     /// Every command, its executable first.
     var commands: [[String]] { lock.withLock { recorded } }
     var comments: [(task: String, text: String)] { lock.withLock { commented } }
+    var tasks: [String] { lock.withLock { rows.keys.sorted() } }
     func status(_ task: String) -> String? { lock.withLock { rows[task]?.status } }
     func assignee(_ task: String) -> String? { lock.withLock { rows[task]?.assignee } }
+    func title(_ task: String) -> String? { lock.withLock { rows[task]?.title } }
+    func description(_ task: String) -> String? { lock.withLock { rows[task]?.description } }
+    func reference(_ task: String) -> String? { lock.withLock { rows[task]?.reference } }
 
-    func add(_ task: String, _ context: String?) { lock.withLock { rows[task] = Row(context: context) } }
+    /// The project's `.beads`, whose files then change as br changes them: the app looks at those first.
+    func keep(in folder: URL) { lock.withLock { self.folder = folder; write(nil) } }
+
+    func add(_ task: String, _ context: String?) { lock.withLock { rows[task] = Row(context: context); write(task) } }
     /// As its agent closes it: `br close`.
-    func close(_ task: String) { lock.withLock { rows[task]?.status = "closed"; rows[task]?.changes += 1 } }
-    func put(_ task: String, inProgress agent: String) { lock.withLock { rows[task] = Row(status: "in_progress", assignee: agent) } }
+    func close(_ task: String) { lock.withLock { rows[task]?.status = "closed"; write(task) } }
+    func put(_ task: String, inProgress agent: String) { lock.withLock { rows[task] = Row(status: "in_progress", assignee: agent); write(task) } }
 
-    func run(_ executable: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+    func run(_ executable: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) { answer(executable, args) }
+
+    func answer(_ executable: String, _ args: [String]) -> (stdout: String, exitCode: Int32) {
         lock.withLock {
             recorded.append([executable] + args)
             guard (executable as NSString).lastPathComponent == "br" else { return ("", 127) }
@@ -437,42 +457,103 @@ final class TaskTable: FlywheelProcessRunner, @unchecked Sendable {
             func listed(_ status: String?) -> [[String: Any]] {
                 rows.keys.sorted().filter { status == nil || rows[$0]?.status == status }.map(json)
             }
+            func change(_ task: String?, _ body: (inout Row) -> Void) -> (stdout: String, exitCode: Int32) {
+                guard let task, var row = rows[task] else { return ("not found", 1) }
+                body(&row)
+                rows[task] = row
+                write(task)
+                return ("{}", 0)
+            }
+            let task = args.count > 1 ? args[1] : nil
             switch args.first {
-            case "ready": return (text(listed("open")), 0)
+            case "ready":
+                return (text(listed("open").filter { row in
+                    rows[row["id"] as? String ?? ""]?.waitsFor.allSatisfy { rows[$0]?.status == "closed" } ?? false
+                }), 0)
             case "scheduler": return (#"{"schema":"br.scheduler.v1","recommendations":[]}"#, 0)
             case "list":
-                // Needs are deferred tasks: none here.
+                // Needs are deferred tasks.
                 return (text(["issues": listed(args.contains("--all") ? nil : value("--status"))]), 0)
+            case "graph": return (text(["components": components()]), 0)
             case "show":
-                guard args.count > 1, rows[args[1]] != nil else { return ("not found", 1) }
-                return (text([json(args[1])]), 0)
-            case "update":
-                guard args.count > 1, var row = rows[args[1]] else { return ("not found", 1) }
-                if args.contains("--claim") {
-                    guard row.status == "open" else { return (#"{"error":{"code":"VALIDATION_FAILED"}}"#, 1) }
-                    row.status = "in_progress"
-                    row.assignee = value("--actor")
+                guard let task, rows[task] != nil else { return ("not found", 1) }
+                return (text([json(task)]), 0)
+            case "create":
+                let reference = value("--external-ref")
+                if let reference, let owner = rows.first(where: { $0.value.reference == reference })?.key {
+                    return ("External reference '\(reference)' already exists on issue \(owner)", 1)
                 }
-                if let status = value("--status") { row.status = status }
-                if let assignee = value("--assignee") { row.assignee = assignee.isEmpty ? nil : assignee }
-                row.changes += 1
-                rows[args[1]] = row
-                return ("{}", 0)
+                // A plan's task is called as the plan calls it, so that a test can say which one it means.
+                let planned = IntakeStamp.parse(reference)?.tempId
+                let id = planned.flatMap { $0.count < 6 && rows[$0] == nil ? $0 : nil } ?? "fd-\(rows.count + 1)"
+                rows[id] = Row(status: value("--status") ?? "open", context: value("--agent-context"), title: value("--title"),
+                               description: value("--description"), reference: reference)
+                write(id)
+                return (text(json(id)), 0)
+            case "update":
+                if args.contains("--claim") {
+                    guard let task, let row = rows[task] else { return ("not found", 1) }
+                    guard row.status == "open" else { return (#"{"error":{"code":"VALIDATION_FAILED"}}"#, 1) }
+                }
+                return change(task) { row in
+                    if args.contains("--claim") { (row.status, row.assignee) = ("in_progress", value("--actor")) }
+                    if let status = value("--status") { row.status = status }
+                    if let assignee = value("--assignee") { row.assignee = assignee.isEmpty ? nil : assignee }
+                    if let context = value("--agent-context") { row.context = context }
+                    if let reference = value("--external-ref") { row.reference = reference }
+                }
+            case "close": return change(task) { $0.status = "closed" }
+            // It keeps the assignee (probed, br 0.6.0).
+            case "reopen": return change(task) { $0.status = "open" }
+            case "dep":
+                guard args.count > 3, rows[args[3]] != nil else { return ("not found", 1) }
+                return change(args[2]) { $0.waitsFor.insert(args[3]) }
             case "comments":
-                if args.count > 3 { commented.append((args[2], args[3])) }
+                guard args.count > 3 else { return ("", 0) }
+                commented.append((args[2], args[3]))
+                _ = change(args[2]) { _ in }
                 return ("", 0)
+            // Each write has put it there already.
+            case "sync": return ("", 0)
             default: return ("", 1)
             }
         }
     }
 
+    /// `br graph --all`: the dependencies among tasks that are connected, unless all of those are closed.
+    private func components() -> [[String: Any]] {
+        var left = Set(rows.keys), found: [[String: Any]] = []
+        while let start = left.first {
+            var group: Set<String> = [], next = [start]
+            while let task = next.popLast() {
+                guard left.remove(task) != nil else { continue }
+                group.insert(task)
+                next += Array(rows[task]?.waitsFor ?? []) + rows.filter { $0.value.waitsFor.contains(task) }.map(\.key)
+            }
+            guard group.contains(where: { rows[$0]?.status != "closed" }) else { continue }
+            found.append(["edges": group.sorted().flatMap { task in (rows[task]?.waitsFor ?? []).sorted().map { [task, $0] } }])
+        }
+        return found
+    }
+
+    private func write(_ task: String?) {
+        writes += 1
+        if let task { rows[task]?.written = writes }
+        guard let folder else { return }
+        // Both, wherever br was run: in a branch's folder it changes the main checkout's files (probed, br 0.6.0).
+        let lines = rows.keys.sorted().map { text(json($0)) + "\n" }.joined()
+        for (name, text) in [("issues.jsonl", lines), ("beads.db", "\(writes)")] { try? Data(text.utf8).write(to: folder.appendingPathComponent(name)) }
+    }
+
     private func json(_ task: String) -> [String: Any] {
         let row = rows[task] ?? Row()
-        var json: [String: Any] = ["id": task, "title": "Task \(task)", "status": row.status, "priority": 1, "issue_type": "task",
-                                   "description": "Do \(task).", "acceptance_criteria": "- done", "labels": [String](),
-                                   "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:0\(row.changes % 10)Z"]
+        var json: [String: Any] = ["id": task, "title": row.title ?? "Task \(task)", "status": row.status, "priority": 1, "issue_type": "task",
+                                   "description": row.description ?? "Do \(task).", "acceptance_criteria": "- done", "labels": [String](),
+                                   "created_at": "2026-12-01T00:00:00Z",
+                                   "updated_at": String(format: "2026-12-01T%02d:%02d:%02dZ", row.written / 3_600, row.written / 60 % 60, row.written % 60)]
         json["assignee"] = row.assignee
         json["agent_context"] = row.context
+        json["external_ref"] = row.reference
         return json
     }
 

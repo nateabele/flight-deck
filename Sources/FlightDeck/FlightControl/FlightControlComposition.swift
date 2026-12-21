@@ -88,6 +88,8 @@ final class FlightControlGraph {
     let usage: UsageService
     private(set) var host: StoreHandoffHost?
     private(set) var driver: HandoffDriver?
+    /// What brings the branches of lanes to main. Held here: the swarm points at it weakly.
+    private(set) var landings: LiveLandings?
     /// `CapacityPreferences.confirmSurfaceExists`, settable so a test can drive the driver's
     /// confirmation machinery, which production keeps off until something can answer it.
     var confirmSurfaceExists = CapacityPreferences.confirmSurfaceExists
@@ -119,6 +121,8 @@ final class FlightControlGraph {
         host.kindLookup = { [weak routing] block, project in routing?.kind(for: block, project: project) }
         host.catalogProvider = { [weak routing] in await routing?.catalogs() ?? AdapterCatalogs([]) }
         host.locks = { [weak swarm] in swarm?.locks }
+        host.stackLookup = { [weak swarm] in swarm?.sharedStack(project: $0.project.path) }
+        host.worktreeLookup = { [weak swarm] in await swarm?.ownWorktrees?.folders(of: $0.id, in: $0.project.path) }
         let allocator = self.allocator
         let now = self.now
         host.onHandedOff = { [weak swarm, weak host] done in
@@ -169,6 +173,7 @@ final class FlightControlGraph {
         swarm.leaseHealth = { leases.health($0) }
         self.host = host
         self.driver = driver
+        landings = LiveLandings(store: store, swarm: swarm, routing: routing, preferences: preferences, now: now)
     }
 }
 

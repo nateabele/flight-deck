@@ -431,10 +431,18 @@ repositories in about 12 s, with no refusal or warning, matching the dry run. Le
 - **Agent Mail leaves untracked files the cutover does not touch:** its Windows launchers
   (`.githooks/*.cmd`, `*.ps1`) and its `__pycache__` in one project, and `.agent-mail.yaml` in five
   (tracked in two). All are inert.
-- **SwarmUITests fail on master and on the branch alike** on the UI-test Mac: an
-  `NSInvalidArgumentException` ("Can't do regex matching on object 3") inside XCTest's element query
-  in the right-click menu helper, and the hand-off test's task chip not found. So the drawer and the
-  sidebar mark have still not been seen in that suite.
+- Fixed since: SwarmUITests failed on master and on the branch alike. Both cases pass on the UI-test Mac
+  since 2026-12-15, and the drawer and the sidebar mark were seen there. Three causes:
+  - The `NSInvalidArgumentException` ("Can't do regex matching on object 3") in the right-click menu
+    helper was XCTest reading another app's window (f.lux's update window), not a fault of the query, as
+    an earlier version of this note had it. The helper now fails and names such a window.
+  - The hand-off test lost its task chip because the fixture's working agent had never started a turn,
+    so the swarm took its task back within 16 s. The fixture is corrected.
+  - The last cause was in the app: a task that closed while its agent still counted as starting kept its
+    agent and slot until something else was written to `br`.
+- **The fixture's stub agent reads a prompt line by line.** Its `read -t 0.5` is an error in macOS's bash
+  3.2, which takes whole seconds only, so each further line of a prompt is one more short turn, and the
+  error text shows in the tab. No test depends on it.
 - **A test read this Mac's materialized plugin copy** (`GrokHomeFilesTests`), so it passed or failed
   with whichever build last refreshed it. Fixed in 52799a286; other tests may still read
   `ClaudePluginLocation.materializedDirectory` through a default argument.
@@ -3588,6 +3596,8 @@ different things — `ReleaseCounts` is the one count ("Release 3 New Tasks" ove
     only, and a single shared stack, with the integrator testing against whichever applies.
 - Design Level 3 so both modes share the task/claim/tending surfaces and differ only in the
   landing path (commit-to-main vs. integrator merge).
+- **Built 2026-12-15 (phase 3, below), one branch for each intake, not for each agent.** A project's first
+  intake stays on main. Two of the three stack options are built; the stack for selected worktrees is not.
 
 ## Flight Control — unverified in the GUI (gathered 2026-09-28)
 
@@ -5743,6 +5753,9 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   It failed once in the full logic lane (2,672 passed): the thread was still `.answering` just after the
   stopped turn's `endedAt` was set. It then passed 3 of 3 runs alone. The test waits on `endedAt` but asserts
   the thread status, which is written after it. Wait on both, or write them in one transaction.
+  **Fixed in the test (2026-12-20):** it now waits for the turn to end and the thread to leave `answering`, then asserts
+  `open`. Shown by a 0.3 s pause put between the two writes for one run: the old test failed with the lane's message,
+  the new one passed.
 - **GitX leaked about 2,900 pipes** and used up the kernel's pipe memory (new pipes got 512 bytes).
   That stalled every `xcodebuild` at CreateBuildDescription until GitX quit. A 'Pipe Leak' tab is fixing
   it in `~/Projects/OpenSource/gitx` on a branch and writes `docs/pipe-leak-analysis.md` there.
@@ -5750,9 +5763,9 @@ way the retention tests do, so it still tests slot eviction rather than the reap
 
 ## Flight Control parallel intakes, phase 1 (2026-12-07)
 
-Phase 2 (Flight Deck's own locks, with Agent Mail removed) is the next section. Phases 3 and 4 (lanes and the
-integrator, the coordinator) are in `docs/superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md`.
-Each needs its own plan.
+Phase 2 (Flight Deck's own locks, with Agent Mail removed) and phase 3 (branches and landing) are the next two
+sections. Phase 4 (the coordinator) is in `docs/superpowers/specs/2026-12-06-flight-control-parallel-intakes-design.md`
+and needs its own plan.
 
 - **Turning a project on while its Turn Off still runs** leaves it on but unwatched until the app relaunches
   (`FlightControlDisable.run` flips the setting first and calls `stopObserving` last). Keep a per-project
@@ -5860,7 +5873,8 @@ A to E are the five projects that had Flight Control on. Left:
   - A file with `*` or `?` in its name, or a `:` before any `/`, is not freed by its commit, only with its task or tab.
   - Every `lock wait` poll runs its own `git status`, and caller-named paths are resolved on the main actor. Neither
     cost is measured.
-  - A refused edit suggests `lock wait` even to an agent with no task, which is then refused that too.
+  - ~~A refused edit suggests `lock wait` even to an agent with no task, which is then refused that too.~~ **Fixed in
+    phase 3** (`LockText`, `canWait`).
   - If the swarm cannot record a hand-off (the new agent has no name), the old agent still counts as holding the
     task, and can take the locks back.
   - An agent shown waiting because it said BLOCKED: can stay so until the next lock or `br` change.
@@ -5893,6 +5907,159 @@ A to E are the five projects that had Flight Control on. Left:
   - A new agent can get a dead agent's name, about 1 chance in 10,000, if the project's tasks have not been read yet.
   - `br` has no conditional update, so a claim made just as a release takes a task back can be lost.
   - A notice that a Claude inbox holds for approval more than a second later counts as told.
+
+## Flight Control parallel intakes, phase 3 (2026-12-15)
+
+A second intake works on its own branch, and its waves land on main through the project's tests (ARCHITECTURE.md,
+"Lanes and landing"). Built on `feat/fc-lanes`, merged to master, not yet installed; the live trial with real agents is still to come. Left:
+
+- **Not tried with a real agent or in a real project, and no landing has run against the real `br`.** Every git
+  test uses real git in a temporary repository. The first real run should look at these: which wave counts as closed, whether the test
+  command finds its tools, what the Integrator is told, and the Trash (no test calls the real `trashItem`).
+- **The tests can still reach the control socket.** `GateRunner.environment` leaves `FLIGHT_DECK_CONTROL_SOCKET` out,
+  but `flightdeck` is on `PATH` and, with no variable, finds the default state folder's `control.sock`
+  (`Sources/FlightDeckTool/main.swift`); a caller with no token counts as a person. To close it: no `flightdeck` on the
+  tests' `PATH`, or a caller kind for the tests that the socket refuses. Until then the approval screen is the control.
+- **A stopped agent can wait for the approval and nobody is told** (R3). When the settings wait for approval and an agent
+  stopped for code that is on main, main does not come in (right), but a lane with no closed wave has no landing and no
+  standstill line: neither card nor alert names the approval until the person opens Settings. Fix: say
+  `LandingText.needsApproval` on the card when the name is `.unapproved` and a stopped agent waits.
+- **A finished intake whose lane was kept comes back to life at the next start of the app** (R5). A kept lane is tried
+  again at each start; if the settings wait for approval then, `hasUnlandedWork` is true and `landAgain` launches its swarm,
+  and the person gets "Landing stopped" for work that landed long ago. It ends by itself after the approval, but not when
+  the settings file is gone (for example the main checkout is on another branch, or the file was deleted on purpose): then it
+  stands until the project is set up again or the person stops the swarm. Fix: in `retire`, leave the record alone when
+  the name is `.unapproved`.
+- **A tag with main's name stops every landing** (R6). `symbolic-ref --short` answers `heads/main` when a tag `main` exists,
+  so `notOn` says the main checkout is on `heads/main`, not on `main`, until the tag is deleted. It fails safe. Fix: ask
+  `symbolic-ref -q HEAD` and compare with `refs/heads/` plus the branch name.
+- **An approved file with no `main` follows git's default, which can change with no question** (R7). The person approves
+  "which is now trunk", then switches the main checkout to another branch, and that branch is merged into lanes and landed
+  on; a first `origin/HEAD` that names another local branch does the same. It is the one state in which a branch that the
+  person never saw named is acted on. Fix: write the resolved name into the file at the approval, or keep it beside the digest.
+- **A landing that halted because `main` did not exist stays halted after the name is put right** (R8). `.missing` halts
+  with no cause, so an approval in Settings does not end it: the card keeps saying that the branch is missing until Retry or
+  a new wave. The person was alerted, and Retry works. Fix: give that halt the settings as its cause.
+- **`stack` and `stackName` are outside the approval.** A change needs no approval and is not on the review screen. With
+  `perLane` the tests no longer wait for the shared stack, so a pull that flips it changes what runs at the same time.
+- **If every slot is held by a stopped agent, the task they wait for gets no slot,** step back or not (the lane's cap is
+  full of waiting agents). The alarm of a landing, or the card of a branch with no landing, is the only way out.
+- **Owed on the UI-test Mac, which was offline again:** the full app suite and the UI suite on the merged branch.
+  `SwarmUITests` passed there after its repairs (above), but master has moved since, and its new Tower, Guide, Bug
+  Report and Stage classes were not run with this branch, since they open windows. The landing service's classes
+  were run only as window-free classes here.
+- **Owed on a phone:** MOBILE.md item 107. The new VoiceOver announcement of a stopped landing was never heard.
+- **For whoever merges: a fault that master has too is fixed only here.** claude 2.1.347 prints the footer of its dialogs in
+  lower case ("esc to cancel"), and a prompt could be typed into its folder-trust screen. Commits `a2af53407`, `8567024ea`
+  and `dfb0c6ab3`, with their three captures, can go to master alone.
+- **Left out on purpose:**
+  - a stack for *selected* branches only. Shared, and one for each branch, are built;
+  - a cap on agents for the whole project;
+  - Retry on the phone, which says to handle it on the Mac;
+  - footprints and the coordinator (phase 4). Until then two branches that change one file meet at landing.
+- **Codex, for every tab and on master too: Flight Deck widens a read-only account.** With no sandbox chosen in
+  Preferences, its control grant replaces `sandbox_mode = "read-only"` (and full access) from the account's
+  `config.toml` with workspace-write. Fix: read that setting first (`CodexUserConfig` already does, for lanes) and
+  send no grant, or a read-only one.
+- **Routing shims are not first on `PATH`** in a zsh under nix-darwin, whose `/etc/zshenv` replaces `PATH`, nor in
+  `bash -lc`. The cause is `RouteShims.shellIntegration`, so ordinary zsh tabs there are probably affected. fish works.
+- **Branches and worktrees:**
+  - **A project that ignores its whole `.beads/` folder cannot commit in a branch's worktree** while the task sync hook is
+    installed: `git add -A .beads` fails. Its main checkout has the same fault today. Such a project should ignore
+    `/.beads/*` instead (tested).
+  - agy asks for folder trust in every new worktree, and a tab that nobody answers is closed after 2 minutes. Three in a
+    row pause the swarm; the banner says why.
+  - Commands of Codex and OpenCode do not see `BEADS_DB`. They find the right store through the empty `.beads`.
+  - A commit that an agent makes on another branch, before it returns to its own, is not noticed. It never lands.
+  - Tabs of a removed branch stay open, with their folder in the Trash.
+  - A removed branch with submodules makes two items in the Trash. To read the second, name its folder to git
+    (`--git-dir`, `--work-tree`). The disk space of either comes back only when the Trash is emptied.
+  - A branch that could not be removed is tried again only at the next start of the app.
+  - An upstream set on a branch can make `git branch -d` refuse, so a landed branch can stay.
+  - Agents of main that were prompted before the first branch started are not told to take turns with the shared stack.
+- **Waiting for code:**
+  - A branch that has not taken main in for 30 days, and then gets a new prerequisite closed before that, starts without
+    its code: the record is gone. Fix: forget a record only when every branch has its commit.
+  - After a branch is squashed into main by hand and deleted, its closes hold nothing anywhere, also for a branch that
+    has not taken main in.
+  - **A squash made by hand with the branch kept** still holds a dependent task. `git cherry` sees a copy or a rebase of
+    each commit, not one commit that holds several. A task in another checkout that depends on it stays hidden, with
+    its reason on the task, until the code arrives or the branch is gone, and nothing lets a person say that
+    nothing is missing there. (A landing's card has Retry for that.) Fix idea: ask `git merge-tree --write-tree <main> <commit>`
+    whether merging the commit changes nothing. It said yes for a squash, and it needs no limit of 200 commits. It
+    says no when main changed the same lines later, so keep `git cherry` for that.
+  - **`git cherry` can take near-identical commits for the same, in three narrow cases.** The copy on main differs
+    only in white space, since git's patch id leaves it out; a commit that changes only a file's mode; and main took
+    the change and reverted it later (a real merge gives the same answer, so this one is not counted). Each needs a
+    commit on main that is nearly the same. The harm is a wave noted as landed too early, or a dependent task that
+    begins without its code. Nothing is deleted on that answer: removing a branch goes by `contains`. Above 200
+    commits the answer is no, which is the safe side.
+  - **A wait that no task stands for is not woken by a landing.** `BlockedAgentWaker` wakes an agent for a task that it
+    names or that its own task depends on, and in a lane only once the code is in its checkout (so a rebase or an
+    amend of the branch that closed the task is followed). An agent that stopped for a commit, a branch or a
+    person's merge, with no task id, stays stopped until a person answers. This is what is left of the old item
+    "a BLOCKED agent is not looked at again after a landing" (seen: days, for commits that reached main under new ids
+    after a rebase). The two entries in "Swarm agents that wait for each other" cover the rest.
+  - `closes/` has no writer lock, unlike `locks/`. Two app instances that overlap in a swap could overwrite each other's
+    records.
+- **Locks:**
+  - `lock list` and `lock why` do not say which checkout a lock is in. Needs an optional field on `WireLock`.
+  - After a restart, the locks of a stopped swarm's worktree are not checked against git. They end with the task or the
+    tab.
+- **Landing:**
+  - In a project whose log has lines over 4,096 bytes (Xcode's), the list of failures counts as incomplete. So a main that
+    is red goes to the Integrator each time. Safe, but slow. A test command that prints less avoids it.
+  - A login shell of tcsh refuses `-lc`, so its user's tests can never pass. Fix: run them through `/bin/sh` when the
+    login shell is not one of the known ones.
+  - A test process that starts a session of its own is not ended with the run, and one in its own process group only while
+    an app runs. One that belongs to another user can go on using `_landing`; that was tested only with a simulated error.
+  - A file that git always shows as changed (line endings that are not normalized) stops a landing while it is so in the
+    main checkout and the branch changes it. Commit it once in its right form.
+  - A rename that changes only letter case is not seen on this file system, and the old spelling comes back.
+  - Where `.beads` is neither tracked nor ignored, the cleaning of `_landing` removes its empty `.beads`. A test command
+    that runs `br` there can then use another store.
+  - **An ordinary agent tab is not refused** a commit of what a stopped landing left. The refusal covers the agents
+    of a swarm only, because only they carry a claim.
+  - **A very short first turn of a tab that is new to the app is missed:** the landing does not see that the tab was
+    at work.
+  - **A landing's file inside an untracked nested repository is not named** when git stops halfway. It cannot get
+    into main that way: `land` then says that the file is in the way.
+  - **A rename by case, or a link, that git left half done on a volume that ignores case** cannot be seen by any git
+    command: git itself finds main's file there. A rename with other text in it is named.
+  - **Not tested:** the longer time limit of the look at a halfway landing (a filter would have to run more than a
+    minute); the three guards of round 3 (a commit between two git calls, the "landed" check by main's name, the
+    start of the first look beside an answer of the Integrator), which are races between two awaits.
+  - **A claim in a lane costs one `br show` for each working agent.** A landing pass (every 20 s) also asks `br` for the
+    dependencies of each stopped agent while the project has closed tasks, where the waker asks once a minute. An
+    unreadable answer skips that agent until the next pass.
+  - **The stopped agent's note about main is kept in memory:** a relaunch of the app tells it once more.
+  - **A lock with no file beside it is called a dead git's after 30 seconds**, by the lock file's time against the
+    Mac's clock. That is a guess at "an agent's own git is done".
+- **Projects whose agents use their own worktrees:**
+  - The rule is a guess from names and dates. A project that names its worktrees by the end of a task id only
+    (`app-lt-3x9`) is not recognised, and is offered branches. One with two old leftovers used lately can be held back
+    wrongly. Either costs one decision in Settings (Set Up Anyway, or Stop Using Branches).
+  - A swarm that started on main for this reason stays there while it runs, whatever the person sets up later.
+  - The card of an intake that shares main for this reason offers no Set Up. The settings do.
+- **Tests that fail without this branch:**
+  - **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation`** fails when it runs alone
+    (20 re-diffs for 20 updates, not 0), 3 of 3 on this branch and 3 of 3 on plain master, and passes in the whole
+    phone suite. It depends on what ran before it, and it needs an owner on master. See "A closed project is one line".
+  - **The two `IntakeThreadServiceTests` that see the thread runner started twice** fail the same way on master. The
+    service starts it on its first tick, and the test's `pollTapes` starts it again. The app is not affected:
+    `IntakeRunnerController.ensureRunning` returns at once for a runner that lives. Fix the tests to count runners.
+  - **Two tests failed once in a full run under load and passed alone:** `ThreadRunnerTests.testStopTurnEndsOnlyThatThreadsTurn
+    AndItIsNotRequeued` (a race between the end of a turn and the status write) and `IntakeSteerCommandServiceTests.
+    testCreateRefusesAnUnknownProjectAndOneWithFlightControlOff` (a 15-second timeout with the main actor starved).
+    Neither is touched by this branch.
+- **Status and screens:**
+  - The phone and the command line say "Waiting on gate" when only code is missing. The Mac says what it waits for.
+  - A swarm in a branch that paused itself alerts after 30 minutes, as every system pause does.
+  - A landing that is still stopped when a block over it ends is announced twice on the phone: it cannot tell the two
+    apart. At the largest type sizes the phone's intake row needs a second layout, with the button under the text.
+  - On a narrow card the swarm's own line is cut, and so is the project picker in Settings. Both are older.
+- **The edit hook's timing, recorded:** 50 runs on the installed app, for a caller that takes no lock: p50 26 ms, p95
+  79 ms, max 116 ms. The budget is p50 60 ms and p95 150 ms. Not measured there: an edit that takes a lock.
 
 ## Phone file viewer froze on a long table (2026-12-09)
 - **Fixed in the file viewer only** (a56cde8a8): a long table is drawn in pieces of 12 rows or 8 KB. The plan
@@ -5972,6 +6139,10 @@ A to E are the five projects that had Flight Control on. Left:
   intakes (`WireIntakeSummary.sessions`); the Mac reads the tab's own stamp.
 - **`AgentLoginProxyTests.testManyLargeBodiesToAStalledUpstreamStayBounded` crashed the logic lane once**, with this
   Mac's load average near 95. The class passed alone straight after.
+  **Its "threads stay bounded" failures (+65, +81 against 40) were the test's own threads (2026-12-20):** it counted its
+  64 client threads and its sampler. The proxy had 16, its cap. On a busy Mac the 48 clients over the cap are not yet
+  turned away when a sample is taken, so up to all 64 were counted. The test now leaves out the threads it starts, and
+  the limit stays 40. With a cap of 64 it fails (+71).
 - **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation` is worse on master**: 20
   re-diffs for 20 updates, where the note above says 2.
 - **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
@@ -5994,6 +6165,52 @@ A to E are the five projects that had Flight Control on. Left:
   `ThreadRunnerTests.testRunnerSurvivesAppAndResumesCursor` failed once and passed on a rerun. The two
   `IntakeThreadServiceTests` recorded above still fail on master.
 - **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
+
+## Two IntakeThreadServiceTests fail on master (2026-12-19)
+
+- `testInReviewAFailedJobWithRunsLeftStartsTheThreadRunner` and `testInReviewASuggestedJobStartsTheThreadRunner` fail on
+  master 42fc397b9 itself, on both Macs: at line 628 the session id appears twice where the test expects it once. The
+  cause is unknown; no branch of Flight Control parallel intakes touched them.
+
+## Phase 3 final gate: what is left (2026-12-19)
+
+- **`ScrollbackPagingTests.testHistoryLandsAboveAReaderPartWayDown` and its sibling with the 2 s wait fail under load.**
+  Each waits a fixed 2 to 3 s; on a heavily loaded Mac they failed in 2 of 8 runs on the branch and 2 of 8 on master.
+  Fix: wait for the condition, not for a time.
+- **`BookmarksScreenTests` failed in 2 of 11 runs on the branch and 0 of 9 on master**: the client got bytes that are not
+  TLS from its own test port, before any app data. The branch changes no TLS, listener or connect code. The cause is not
+  proven; both listeners allow local endpoint reuse, which is the first thing to rule out.
+- **`BugReportVocabulary.symbol` keeps a name whose pieces are all shorter than 3 characters**, so a name such as `x1y2z3`
+  or `Q3` stays readable in a hang's stack line, where the image and the function belong. On master since before this
+  branch; it makes `BugReportClosedWorldTests` fail at times. Smallest fix: drop the allowance for short pieces and list
+  the real ones.
+- **`scripts/swap-release.sh` ends a landing's test run.** The tests start in their own session but stay a direct child
+  of the app, and the script ends every descendant by parent pid (SIGTERM, then SIGKILL). The run writes no result, so
+  the landing counts it as cut off, not failed, and starts it again from the beginning; the second cut-off in one landing
+  halts it. Read from the code, not seen. Cost: the run's time, and the one allowed cut-off. Fix: the script leaves the
+  test session alone. Until then, check that no landing is testing before an install ("Before arming a swap").
+- **Flight Deck logs refused and released file locks, but not the taking of one.**
+- **The end-to-end proofs do not cover an archived intake whose still running swarm takes the reopened task** (the landing
+  then says that it waits for the fix). Only the other order is tested.
+
+## Logic tests that failed once under load (2026-12-20)
+
+Three logic tests failed in one whole run on c80cfdadb and passed alone and in every later whole lane, with no change to
+the code under them. The cause of none is proven.
+
+- **`HookShapeTests.testAHookInFlightSurvivesRemove`** (`1` where `0`): the hook that is in flight sleeps 1 s, and the
+  remove must finish inside that window. The time the remove took is not logged. Fix: log it, or hold the hook until the
+  test has removed.
+- **`AgentContainerIntegrationTests.testTheTurnsContainersStopWhenFlightDecksHeartbeatStopsEvenWithThePidsUsedUp`**
+  (181 s against the limit of 70): its wait loop makes two Docker calls a second, and 181 s over at most 120 rounds means
+  each round took 1.5 s or more, so Docker answered slowly. Both "stopped itself" asserts passed. A slow watchdog is not
+  ruled out.
+- **`AgentContainerIntegrationTests.testCodexsProxyPassesOnlyTheGETRoutingCheckAmongWhamPaths`** (`the turn's login proxy
+  didn't start`): the error is thrown by three different steps (the proxy's `docker run`, the wait for its CA file, the
+  network connect) and does not say which. Fix: name the step.
+- **Other container tests may wait a fixed time, as the decoy-login test did** until 301ccb6c3 (the agent's command was a
+  `sleep 15` and the searches began after a pause, so a slow Docker found the container gone). Look for a fixed sleep in
+  a command whose container the test then inspects; let the agent wait for a file, as that test now does.
 
 ## Container tests fail when Docker has no free subnet (2026-12-20)
 

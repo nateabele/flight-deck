@@ -8,6 +8,11 @@ enum ClaudeLaunchOverrides {
     static func apply(_ overrides: LaunchOverrides, to options: AgentOptions) -> RoutingCapability<AgentOptions> {
         guard case .claude(var flags) = options else { return .unsupported(reason: "claude was handed codex options") }
         if let model = overrides.model { flags.values["--model"] = .value(model) }
+        if let readable = overrides.readable, !readable.isEmpty {
+            var folders: [String] = []
+            if case .list(let own)? = flags.values["--add-dir"] { folders = own }
+            flags.values["--add-dir"] = .list(folders + readable.filter { !folders.contains($0) })
+        }
         for (knob, value) in overrides.knobs.sorted(by: { $0.key < $1.key }) {
             switch knob {
             case "effort": flags.values["--effort"] = .value(value)

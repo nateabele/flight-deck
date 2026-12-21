@@ -313,6 +313,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// answered with `ServerFrame.lock`. Only the local CLI asks, and the Mac answers a phone
     /// `out_of_scope`; a Mac from before it answers `unsupported`.
     case lock(WireLockRequest)
+    /// A question or an answer about a branch on its way to main (`flightdeck landing …`), answered
+    /// with `ServerFrame.landing`. Only the local CLI asks, and the Mac answers a phone
+    /// `out_of_scope`; a Mac from before it answers `unsupported`.
+    case landing(WireLandingRequest)
     /// Opens a bug report's DRAFT in the app (`flightdeck bug-report open`), answered at once with
     /// `ServerFrame.bugReport`. Nothing is sent: a person does that in the app's sheet. Only the
     /// local CLI asks, and the Mac answers a phone `out_of_scope`.
@@ -360,7 +364,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case threadID, since, fresh
         case visualID, revision, part
         case data, format
-        case task, lock, wait, change
+        case task, lock, landing, wait, change
         case id, report
         case bookmark, bookmarkRequest
         case tower
@@ -398,6 +402,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case swarmOptions = "swarm.options"
         case swarmWhy = "swarm.why"
         case lock = "lock.request"
+        case landing = "landing.request"
         case bugReportOpen = "bugReport.open"
         case bugReportStatus = "bugReport.status"
         case slashCommands = "session.commands"
@@ -524,6 +529,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .lock(let request):
             try c.encode(Op.lock, forKey: .op)
             try c.encode(request, forKey: .lock)
+        case .landing(let request):
+            try c.encode(Op.landing, forKey: .op)
+            try c.encode(request, forKey: .landing)
         case .bugReportOpen(let report):
             try c.encode(Op.bugReportOpen, forKey: .op)
             try c.encode(report, forKey: .report)
@@ -672,6 +680,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                              task: try c.decode(String.self, forKey: .task))
         case .lock:
             self = .lock(try c.decode(WireLockRequest.self, forKey: .lock))
+        case .landing:
+            self = .landing(try c.decode(WireLandingRequest.self, forKey: .landing))
         case .bugReportOpen:
             self = .bugReportOpen(try c.decode(WireBugReportDraft.self, forKey: .report))
         case .bugReportStatus:

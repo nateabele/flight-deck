@@ -65,6 +65,72 @@ final class TaskPromptTests: XCTestCase {
         }
     }
 
+    /// Both are rules, so a long task never cuts them.
+    func testTheLaneAndTheStackAreNamed() {
+        let lane = LaneRef(branch: "fc/history-1a2b3c4d", worktree: "/w/app.fc/history-1a2b3c4d", index: 2)
+        let branchRule = "You are working on the branch fc/history-1a2b3c4d in /w/app.fc/history-1a2b3c4d. "
+            + "Commit there; never switch branches, and never edit files in another checkout of this project."
+        let stackRule = "Before you use the dev-db stack, run `flightdeck lock add stack:dev-db`, and release it when you are done."
+        for body in ["Short.", String(repeating: "word ", count: 4_000)] {
+            let task = TaskDetail(id: "fd-1", title: "T", description: body, acceptance: body, status: "open", assignee: nil)
+            let text = TaskPrompt.text(for: task, lane: lane, stack: "dev-db")
+            XCTAssertTrue(text.contains("\n" + branchRule + "\n"), text)
+            XCTAssertTrue(text.contains("\n" + stackRule + "\n"), text)
+            XCTAssertTrue(text.contains(TaskPrompt.waitRules), "an agent in a lane stops for other work as any other does, and it is never cut")
+            XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
+            XCTAssertNil(PromptText.rejection(for: text))
+            let main = TaskPrompt.text(for: task)
+            XCTAssertFalse(main.contains("branch fc/"), "an agent in the main checkout has no branch of its own")
+            XCTAssertFalse(main.contains("stack"), main)
+        }
+    }
+
+    private static let everywhere = TaskPrompt.waitRules
+        + "\nIf only a person can unblock you, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules + "\n" + TaskPrompt.needRules
+
+    private static let locked = """
+        Flight Deck locks each file when you first edit it and frees it when you commit it. If an edit is refused, another agent is in that file: the message says who, and what to do. Commit small and often, and name your files: git commit -m "…" -- <files>.
+        When the acceptance criteria hold and your work is committed, run `br close fd-1`.
+        """ + "\n" + everywhere
+
+    /// Each says what is true where the agent works. In a normal project and in a lane not one byte changes
+    /// because the agents of some projects have worktrees.
+    func testEachKindOfProjectGetsWhatIsTrueThere() {
+        let task = TaskDetail(id: "fd-1", title: "T", description: "", acceptance: "", status: "open", assignee: nil)
+        let lane = LaneRef(branch: "fc/a-1", worktree: "/w/app.fc/a-1", index: 1)
+        XCTAssertEqual(TaskPrompt.text(for: task), "Your task is fd-1: T.\n\n" + Self.locked)
+        let inLane = "Your task is fd-1: T.\n\nYou are working on the branch fc/a-1 in /w/app.fc/a-1. Commit there; never switch branches, "
+            + "and never edit files in another checkout of this project.\n\n" + Self.locked
+        XCTAssertEqual(TaskPrompt.text(for: task, lane: lane), inLane)
+        let spaced = LaneRef(branch: "fc/a-1", worktree: "/w/my app.fc/a-1", index: 1)
+        XCTAssertEqual(TaskPrompt.text(for: task, lane: spaced), inLane.replacingOccurrences(of: "/w/app.fc/a-1", with: "\"/w/my app.fc/a-1\""))
+        XCTAssertEqual(TaskPrompt.text(for: task, lane: lane, ownWorktrees: true), inLane, "a lane's files are locked, and it lands by itself")
+        XCTAssertEqual(TaskPrompt.text(for: task, ownWorktrees: true), """
+            Your task is fd-1: T.
+
+            Flight Deck's file locks cover the main checkout only: there, a file is locked when you first edit it and freed when you commit it, and a refused edit says who is in that file and what to do. For work in a worktree of your own, and for how to merge it, follow this project's own instructions. Commit small and often, and name your files: git commit -m "…" -- <files>.
+            When the acceptance criteria hold and your work is committed, and merged if those instructions ask for that, run `br close fd-1`.
+            """ + "\n" + Self.everywhere)
+    }
+
+    func testThePromptBesideOwnWorktreesKeepsItsRulesInTheBudget() {
+        let long = String(repeating: "word ", count: 4_000)
+        let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: long, acceptance: long, status: "open", assignee: nil),
+                                   stack: "web", ownWorktrees: true)
+        XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
+        XCTAssertNil(PromptText.rejection(for: text))
+        XCTAssertTrue(text.contains("follow this project's own instructions"), "never cut")
+        XCTAssertTrue(text.hasSuffix(TaskPrompt.needRules))
+    }
+
+    func testAWorktreePathWithAControlCharacterPassesThePromptsGate() {
+        let lane = LaneRef(branch: "fc/a", worktree: "/w/a\u{1B}pp.fc/a", index: 1)
+        let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: "", acceptance: "",
+                                                   status: "open", assignee: nil), lane: lane, stack: "d\u{1B}b\n")
+        XCTAssertNil(PromptText.rejection(for: text))
+        XCTAssertTrue(text.contains("Before you use the d?b? stack, run `flightdeck lock add stack:d?b?`"), text)
+    }
+
     func testPromptStillWithinBudget() {
         let long = String(repeating: "word ", count: 4_000)
         let text = TaskPrompt.text(for: TaskDetail(id: "fd-1", title: "T", description: long, acceptance: long,

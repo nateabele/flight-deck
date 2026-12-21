@@ -84,6 +84,8 @@ final class CLIRunner {
     private var intakeEditRunner: IntakeEditRunner?
     /// The lock verb in flight, which `lock wait` keeps alive across polls and an app restart.
     private var lockRunner: LockCommandRunner?
+    /// The landing verb in flight, which says what a dropped socket means for it.
+    private var landingRunner: LandingCommandRunner?
     /// Raw run output to the CLI's own stdout/stderr, and `route-exec`'s exec of the real binary.
     private let write: (String, Data) throws -> Void
     private let execReal: (String, [String]) -> Void
@@ -256,6 +258,7 @@ final class CLIRunner {
             guard delegateRunner.disconnected() else { return fail("disconnected") }
             return
         }
+        if case .landing = invocation.command, landingRunner?.disconnected() == true { return }
         switch invocation.command {
         case .tail, .wait, .lock(.wait):
             lockRunner?.disconnected()
@@ -479,6 +482,15 @@ final class CLIRunner {
                         self.project(token).flatMap { id in self.fleet.projects.first { $0.id == id }?.path }
                     }))
             lockRunner = runner
+            runner.start()
+        case .landing(let command):
+            let runner = LandingCommandRunner(
+                command: command, wantsJSON: wantsJSON, askedJSON: askedForJSON,
+                hooks: LandingRunnerHooks(
+                    send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
+                    out: out, err: err, fail: { self.fail($0, $1) }, finish: { self.finish($0) },
+                    resolveProject: { self.project($0) }, resolveIntake: { self.intakeID($0) }))
+            landingRunner = runner
             runner.start()
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
@@ -1005,6 +1017,7 @@ final class CLIRunner {
             case .swarmOptions(_, let options): self.out(CLIOutput.json(options))
             case .swarmWhy(_, let why): self.out(CLIOutput.json(why))
             case .lock(_, let reply): self.out(CLIOutput.json(reply))
+            case .landing(_, let reply): self.out(CLIOutput.json(reply))
             case .bugReport(_, let report): self.out(CLIOutput.json(report))
             case .bookmarked(_, let added): self.out(CLIOutput.json(added))
             case .slashCommands(_, let commands): self.out(CLIOutput.json(commands))

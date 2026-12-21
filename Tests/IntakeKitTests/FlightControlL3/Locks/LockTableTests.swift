@@ -63,6 +63,25 @@ final class LockTableTests: XCTestCase {
         XCTAssertEqual(t.blocking(["a.swift"], mode: .exclusive, by: b).count, 1)
     }
 
+    /// One path in two checkouts is two files. A token is one thing, whatever the lane.
+    func testOneSessionsLocksInTwoLanesAreTwo() {
+        var t = LockTable()
+        var inLane = a
+        inLane.lane = "fc/x"
+        _ = t.take(["a.swift", "stack:db"], mode: .exclusive, by: a, byHand: false, at: t0)
+        _ = t.take(["a.swift", "stack:db"], mode: .exclusive, by: inLane, byHand: false, at: t0 + 5)
+        XCTAssertEqual(t.entries.filter { $0.resource == "a.swift" }.map(\.holder), [a, inLane])
+        XCTAssertEqual(t.entries.filter { $0.resource == "a.swift" }.map(\.touchedAt), [t0, t0 + 5])
+        XCTAssertEqual(t.entries.filter { $0.resource == "stack:db" }.count, 1)
+
+        let c = LockHolder(session: UUID(), agentName: "NewAgent", task: "t1", lane: "fc/x")
+        _ = t.take(["a.swift"], mode: .exclusive, by: c, byHand: false, at: t0 + 6)
+        XCTAssertEqual(t.carry(from: a.session, to: c), 2)
+        XCTAssertEqual(Set(t.entries.filter { $0.resource == "a.swift" }.map(\.holder.lane)), ["main", "fc/x"], "a carried lock stays in its checkout")
+        XCTAssertEqual(t.entries.count, 3)
+        XCTAssertTrue(t.entries.allSatisfy { $0.holder.session == c.session })
+    }
+
     func testTheSameTaskTakesItsOwnLockOver() {
         var t = LockTable()
         let c = LockHolder(session: UUID(), agentName: "NewAgent", task: "t1", lane: "main")

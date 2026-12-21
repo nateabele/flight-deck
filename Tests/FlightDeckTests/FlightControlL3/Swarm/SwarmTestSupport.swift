@@ -100,7 +100,9 @@ final class FakeSwarmBackend: SwarmBackend {
     /// Task → what it depends on; `dependencyFails` answers nil.
     var dependsOn: [String: [String]] = [:]
     var dependencyFails = false
-    func dependencies(of id: String, project: URL) async -> [String]? { dependencyFails ? nil : dependsOn[id] ?? [] }
+    /// How often br was asked.
+    private(set) var dependencyAsks = 0
+    func dependencies(of id: String, project: URL) async -> [String]? { dependencyAsks += 1; return dependencyFails ? nil : dependsOn[id] ?? [] }
     func claim(_ id: String, actor: String, project: URL) async -> ClaimOutcome {
         await during?("claim \(id)")
         claims.append(ClaimCall(task: id, actor: actor)); log.add("claim \(id) \(actor)")
@@ -132,10 +134,19 @@ final class FakeSwarmBackend: SwarmBackend {
         if estimateFails.contains(id) { return false }
         estimates.append((id, minutes)); return true
     }
-    func openNeeds(project: URL) async -> [OpenNeed] { openNeedsCalls += 1; return needs }
-    func createNeed(title: String, description: String, need: Need, project: URL) async -> String? {
+    /// Runs inside `openNeeds`, before it answers.
+    var onOpenNeeds: (() async -> Void)?
+    func openNeeds(project: URL) async -> [OpenNeed] {
+        openNeedsCalls += 1
+        await onOpenNeeds?()
+        return needs
+    }
+    private(set) var needKeys: [String: String] = [:]
+    func createNeed(title: String, description: String, need: Need, key: String?, project: URL) async -> String? {
         await onCreateNeed?()
         if createNeedFails { return nil }
+        if let known = key.flatMap({ needKeys[$0] }) { return known }
+        if let key { needKeys[key] = "need-\(createdNeeds.count + 1)" }
         let id = "need-\(createdNeeds.count + 1)"
         createdNeeds.append(CreatedNeed(id: id, title: title, description: description, need: need)); log.add("create-need \(id)")
         return id
@@ -151,7 +162,38 @@ final class FakeSwarmBackend: SwarmBackend {
         write(id)
         comments.append((id, text)); log.add("comment \(id)"); return true
     }
-    func dirtyPaths(project: URL) async -> [String] { dirty }
+    /// The checkouts `dirtyPaths` was asked about.
+    private(set) var dirtyAsked: [String] = []
+    func dirtyPaths(project: URL) async -> [String] { dirtyAsked.append(project.path); return dirty }
+
+    struct CreatedTask: Equatable { let id: String; let title: String; let description: String; let intake: UUID; let key: String }
+    private(set) var reopened: [(id: String, comment: String)] = []
+    private(set) var createdTasks: [CreatedTask] = []
+    var reopenFails: Set<String> = []
+    var createTaskFails = false
+    private(set) var createTaskCalls = 0
+    var blocks: [String: ExecutionBlock] = [:]
+    /// Runs after a task was reopened or made, so a rig can keep its graph in step.
+    var onOpened: ((String) -> Void)?
+    func reopen(_ id: String, comment: String, project: URL) async -> Bool {
+        if reopenFails.contains(id) { return false }
+        reopened.append((id, comment)); log.add("reopen \(id)")
+        statuses[id] = TaskStatusReading(status: "open", assignee: nil)
+        write(id)
+        onOpened?(id)
+        return true
+    }
+    func createTask(title: String, description: String, block: ExecutionBlock, intake: UUID, key: String, project: URL) async -> String? {
+        createTaskCalls += 1
+        if createTaskFails { return nil }
+        if let known = createdTasks.first(where: { $0.intake == intake && $0.key == key }) { return known.id }
+        let id = "made-\(createdTasks.count + 1)"
+        createdTasks.append(CreatedTask(id: id, title: title, description: description, intake: intake, key: key)); log.add("create-task \(id)")
+        statuses[id] = TaskStatusReading(status: "open", assignee: nil)
+        onOpened?(id)
+        return id
+    }
+    func block(of id: String, project: URL) async -> ExecutionBlock? { blocks[id] ?? SwarmFixtures.block() }
 }
 
 /// The spawner as a script. With nothing scripted, a creation succeeds as `Agent<n>`.
@@ -175,7 +217,7 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     /// The same, with time for the agent to do something: the prompt is typed before `deliver` returns.
     var duringDeliver: ((UUID) async -> Void)?
     /// Structs rather than tuples so tests can map them with key paths.
-    struct CreateCall { let task: String; let block: ExecutionBlock; let lease: AccountLease? }
+    struct CreateCall { let task: String; let block: ExecutionBlock; let lease: AccountLease?; let lane: LaneRef? }
     struct DeliverCall { let session: UUID; let prompt: String }
     private(set) var created: [CreateCall] = []
     private(set) var delivered: [DeliverCall] = []
@@ -191,7 +233,7 @@ final class FakeSwarmAgentLauncher: SwarmAgentLauncher {
     func name(_ id: UUID) -> String { names[id] ?? "?" }
 
     func createAgent(task: TaskRef, block: ExecutionBlock, lease: AccountLease?) async -> Result<SessionRef, SpawnError> {
-        created.append(CreateCall(task: task.id, block: block, lease: lease))
+        created.append(CreateCall(task: task.id, block: block, lease: lease, lane: task.lane))
         onCreateAttempt?()
         let result = createResults.isEmpty
             ? .success(SessionRef(id: UUID(), agentName: "Agent\(created.count)"))
@@ -237,6 +279,13 @@ final class FakeSwarmHost: SwarmHost {
     func isAgentWorking(_ id: UUID) -> Bool { existing.contains(id) && busy.contains(id) }
     var ended: Set<UUID> = []
     var unreachable: Set<UUID> = []
+    /// Tabs that ask whether to trust their folder.
+    var askTrust: Set<UUID> = []
+    /// Tabs of a lane that no swarm's record names, by worktree.
+    var laneTabs: [String: [UUID]] = [:]
+    func tabs(inLane worktree: String) -> [UUID] { laneTabs[worktree] ?? [] }
+    func knowsActivity(_ id: UUID) -> Bool { !statusless.contains(id) }
+    func waitsForFolderTrust(_ id: UUID) -> Bool { askTrust.contains(id) }
     private(set) var askedEnded: [UUID] = []
     func agentProcessEnded(_ id: UUID) -> Bool { askedEnded.append(id); return ended.contains(id) }
     func canReach(_ id: UUID) -> Bool { !unreachable.contains(id) }
@@ -383,6 +432,14 @@ final class SwarmRig {
     func run(_ controller: SwarmController) async {
         await controller.tick()
         await controller.settle()
+    }
+}
+
+extension SwarmController {
+    /// The watcher's report, as `SwarmService` passes it on.
+    func taskSetChanged(inProgress: Set<String>) async {
+        deps.inProgress.take(inProgress)
+        await taskSetChanged()
     }
 }
 

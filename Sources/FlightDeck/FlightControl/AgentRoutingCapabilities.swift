@@ -18,6 +18,11 @@ enum AccountModel: String, Sendable { case login, providerKeys, none }
 struct LaunchOverrides: Equatable, Sendable, Codable {
     var model: String?
     var knobs: [String: String]
+    /// Folders outside its own that the agent may read without asking. Claude only; nil, as in every tab but
+    /// the Integrator's, adds none. Here, so that a tab that starts again still has them.
+    var readable: [String]? = nil
+
+    var isEmpty: Bool { model == nil && knobs.isEmpty && readable?.isEmpty != false }
 }
 
 /// What routing, rollover and the swarm need from an agent. Separate from `AgentAdapter`

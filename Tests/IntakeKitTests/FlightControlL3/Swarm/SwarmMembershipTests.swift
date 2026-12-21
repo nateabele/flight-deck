@@ -73,4 +73,13 @@ final class SwarmMembershipTests: XCTestCase {
         XCTAssertNil(SwarmMembership.owners(list, graph: g)["z1"])
         XCTAssertEqual(SwarmMembership.resolve(list, graph: g)[a], ["a1", "z1"])
     }
+
+    /// An archived intake, or one in the Trash, is in no list. Its tasks are its own still.
+    func testEveryOwnerReadsTheStampAlone() {
+        let gone = UUID()
+        let graph = graph([bead("x", ref: IntakeStamp(intake: gone, tempId: "n").externalRef), bead("y", ref: IntakeStamp(intake: a, tempId: "n").externalRef),
+                           bead("z"), bead("w", ref: "JIRA-1")])
+        XCTAssertEqual(SwarmMembership.everyOwner(intakes(["n": "y", "m": "z"]), graph: graph), ["x": gone, "y": a, "z": a])
+        XCTAssertNil(SwarmMembership.owners(intakes(["n": "y"]), graph: graph)["x"])
+    }
 }

@@ -1176,6 +1176,72 @@ public enum CLIHelp {
                     options: [("--dry-run", "required: only Flight Deck itself makes the change")]
                 ),
                 Page(
+                    name: "landing status", summary: "show where each branch's landing stands",
+                    usage: ["flightdeck landing status [P] [--json]"],
+                    about: """
+                    When an intake shares its project with another, it works on a branch of its own, and Flight Deck \
+                    lands each finished wave on main. This asks Flight Deck, now, for every such branch: its intake, \
+                    its branch, the wave and what the landing is doing, in Flight Deck's own words. A landing that \
+                    has stopped and waits on you says so. A pipe gets JSON.
+                    """,
+                    arguments: [projectArg],
+                    options: [("--json", "print the answer as JSON")],
+                    examples: ["flightdeck landing status", "flightdeck landing status . --json"]
+                ),
+                Page(
+                    name: "landing log", summary: "show the log of an intake's landing",
+                    usage: ["flightdeck landing log I"],
+                    about: "Prints the path of the file that holds the log of the intake's landing, then its last lines when Flight Deck has them.",
+                    arguments: [intakeArg]
+                ),
+                Page(
+                    name: "landing retry", summary: "land a stopped branch again",
+                    usage: ["flightdeck landing retry I"],
+                    about: "Tries again the landing of the intake's branch after it has stopped and waits on you. Exits 1, with the reason, when it has not stopped or cannot be tried again.",
+                    arguments: [intakeArg]
+                ),
+                Page(
+                    name: "landing integrator", summary: "the Integrator: resolved, blame, file, not-ours",
+                    usage: ["flightdeck landing resolved [--about ID]",
+                            "flightdeck landing blame TASK... [--about ID] --reason TEXT",
+                            "flightdeck landing file [--about ID] --title TEXT [--body TEXT]",
+                            "flightdeck landing not-ours [--about ID] --reason TEXT"],
+                    about: """
+                    For the Integrator, the agent that Flight Deck asks when a landing needs a hand: a merge with \
+                    conflicts, or a test that fails after the merge. It answers the question it was asked with one \
+                    of these. Flight Deck knows which landing it is from the tab, and refuses these from anyone \
+                    else. Nothing here names an intake except for a person who answers in the Integrator's place. \
+                    --about names the question, as Flight Deck gave it: an answer to an earlier one is refused, and \
+                    only a person may leave it out.
+
+                    resolved: every conflict is settled, and each such file is added with git add. Flight Deck \
+                    commits the merge.
+
+                    blame: the failure comes from these tasks, which go back to an agent with your reason.
+
+                    file: the branch caused the failure, but no one task did; opens a new task on the branch.
+
+                    not-ours: the branch caused none of the failures, and the logs show that all the other tests \
+                    ran. Say for each failure why: main has it too, the machine failed in that one test, or the \
+                    test is flaky. The branch goes to main as it is.
+
+                    When none of these is true, or something that the branch did not cause stopped the tests \
+                    early, the Integrator writes a line that starts with BLOCKED: instead, and a person decides.
+
+                    A text of - alone is read from stdin, so a long reason or body can be piped in; any other \
+                    text, one that starts with - or -- too, is taken as it is. --title is always one line of \
+                    its own words and is never read from stdin.
+                    """,
+                    arguments: [("TASK", "a task id, as the task list shows it")],
+                    options: [("--about ID", "the question this answers; a person may leave it out, for the one that is open"),
+                              ("--reason TEXT", "why; - reads stdin"),
+                              ("--title TEXT", "the new task's title"),
+                              ("--body TEXT", "the new task's description; - reads stdin"),
+                              ("--file PATH", "read the text of --body or --reason from a file instead"),
+                              ("--intake I", "for a person: the intake whose landing this answers")],
+                    examples: ["flightdeck landing blame fd-12 fd-14 --reason \"both edit the parser's token table\""]
+                ),
+                Page(
                     name: "project flight-control", summary: "turn Flight Control on or off for a project",
                     usage: ["flightdeck project flight-control P on", "flightdeck project flight-control P off [--yes]"],
                     about: """
@@ -1459,6 +1525,8 @@ public enum CLIHelp {
                about: "A project's swarm works the tasks a released intake wrote. Start runs them with agents, as the Run Tasks sheet does."),
         Family(name: "lock", summary: "see and manage file locks",
                about: "Keeps agents of a swarm from editing one file at the same time. Editing a file locks it for the agent, and committing it frees it."),
+        Family(name: "landing", summary: "see and retry how a branch reaches main",
+               about: "An intake that shares its project with another works on a branch of its own, and Flight Deck lands each finished wave on main. status, log and retry are yours; resolved, blame, file and not-ours are the Integrator's (help landing integrator)."),
         Family(name: "bug-report", summary: "report a problem with Flight Deck",
                about: "Open a draft report for a person to send, and ask what became of it. No verb sends one."),
         Family(name: "bookmark", summary: "add, list and remove bookmarked documents",
@@ -1480,6 +1548,7 @@ public enum CLIHelp {
         for count in stride(from: min(words.count, 2), through: 1, by: -1) {
             let candidate = words.prefix(count).joined(separator: " ")
             if candidate == "account ls" { return "account list" }
+            if count == 2, words[0] == "landing", LandingArguments.integratorVerbs.contains(words[1]) { return LandingArguments.integratorTopic }
             if pages.contains(where: { $0.name == candidate }) || families.contains(where: { $0.name == candidate }) {
                 return candidate
             }

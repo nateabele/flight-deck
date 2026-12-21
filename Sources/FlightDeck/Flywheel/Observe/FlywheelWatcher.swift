@@ -64,6 +64,8 @@ final class FlywheelWatcher {
     /// outlasts the debounce window, or `repollNow()` called directly while a scheduled one
     /// is running). Same guard shape as `TranscriptWatcher.poll()`.
     private var isPolling = false
+    /// Whether a repoll was refused meanwhile. Its change was noted as seen, so no later beat asks for it.
+    private var pollAgain = false
 
     init(
         project: String,
@@ -100,6 +102,7 @@ final class FlywheelWatcher {
     func stop() {
         clock?.remove(self)
         debounceTask?.cancel()
+        pollAgain = false
     }
 
     /// One watched path's current mtime, or `nil` if the store doesn't exist yet. Shared by
@@ -172,18 +175,27 @@ final class FlywheelWatcher {
         debounceTask = Task { [weak self] in
             try? await Task.sleep(for: debounce)
             guard !Task.isCancelled else { return }
+            // The next change ends a wait, never a poll: br would be killed, and the poll have no answer.
+            self?.debounceTask = nil
             await self?.repollNow()
         }
     }
 
     /// Bypasses the mtime gate and shells out unconditionally — used to prime the first
     /// snapshot on `start()`/tab focus, and by `scheduleRepoll()` once the debounce settles.
-    /// Always exactly two shell-outs. The `events` lane has no source here (`ObserveEnrichment`).
+    /// Always exactly two shell-outs, and two more each time it was asked for again meanwhile. The
+    /// `events` lane has no source here (`ObserveEnrichment`).
     func repollNow() async {
-        guard !isPolling else { return }
+        guard !isPolling else { pollAgain = true; return }
         isPolling = true
         defer { isPolling = false }
+        repeat {
+            pollAgain = false
+            await poll()
+        } while pollAgain
+    }
 
+    private func poll() async {
         // Snapshot the baseline BEFORE issuing the reads, not after. The reads are a real
         // subprocess round-trip with an async gap the mtime gate has no visibility into — if a
         // genuine external write lands during that gap, recording the baseline afterward would

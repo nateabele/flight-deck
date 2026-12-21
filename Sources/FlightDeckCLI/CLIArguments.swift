@@ -96,6 +96,8 @@ public enum CLICommand: Equatable {
     case lifecycle(LifecycleCommand)
     /// `lock list|why|add|release|wait|cutover`, and the two that hooks run (`LockCommand.swift`).
     case lock(LockCommand)
+    /// `landing status|log|retry`, and the Integrator's `resolved|blame|file|not-ours` (`LandingCommand.swift`).
+    case landing(LandingCommand)
     /// `bug-report open|status` (`BugReportCommand.swift`).
     case bugReport(BugReportCommand)
     /// `bookmark add|list|remove` (`BookmarkCommands.swift`).
@@ -456,6 +458,8 @@ public enum CLIArguments {
             return try SwarmStartArguments.parse(&c)
         case "lock":
             return try LockArguments.parse(&c)
+        case "landing":
+            return try LandingArguments.parse(&c, input: input)
         case "bug-report":
             return try BugReportArguments.parse(&c, input: input)
         case "bookmark":
@@ -712,9 +716,11 @@ public enum CLIArguments {
         "--out", "--screen", "--viewport", "--intake", "--visual",
         // Flight Control (IntakeArguments, IntakeEditArguments).
         "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
+        // Landing (LandingArguments).
+        "--reason", "--title", "--body", "--about",
         "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
-        // Bug reports (BugReportArguments); --kind, --intake and --session are above. --title is bookmark's too.
-        "--area", "--title", "--description-file",
+        // Bug reports (BugReportArguments); --kind, --intake and --session are above, --title is the landing's.
+        "--area", "--description-file",
     ]
     private static let valueFlags = Set(valueFlagList)
 

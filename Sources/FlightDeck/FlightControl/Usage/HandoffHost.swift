@@ -19,6 +19,10 @@ protocol HandoffHost: AnyObject {
     func catalogs() async -> AdapterCatalogs
     /// The files the agent has locked. Nil keeps the planner's list.
     func reservedFiles(of session: SessionRef) -> [String]?
+    /// The one stack that all lanes of the task's project share, while it has a lane.
+    func sharedStack(for task: TaskRef) -> String?
+    /// The worktrees that name the task, where the project's agents work in their own; nil elsewhere.
+    func ownWorktrees(for task: TaskRef) async -> [String]?
     /// A warning, or nil when it worked.
     func reassign(task: TaskRef, to agentName: String) async -> String?
     /// The old agent's file locks become the new one's.
@@ -105,6 +109,8 @@ final class StoreHandoffHost: HandoffHost {
     var kindLookup: (ExecutionBlock, URL) -> TaskKind? = { _, _ in nil }
     var catalogProvider: () async -> AdapterCatalogs = { AdapterCatalogs([]) }
     var locks: () -> (any SwarmLocks)? = { nil }
+    var stackLookup: (TaskRef) -> String? = { _ in nil }
+    var worktreeLookup: (TaskRef) async -> [String]? = { _ in nil }
     var onHandedOff: (CompletedHandoff) -> Void = { _ in }
 
     init(store: SessionStore, commands: BrHandoffCommands = BrHandoffCommands(), logURL: URL = StoreHandoffHost.defaultLogURL) {
@@ -151,10 +157,12 @@ final class StoreHandoffHost: HandoffHost {
     func kind(for block: ExecutionBlock, project: URL) -> TaskKind? { kindLookup(block, project) }
     func catalogs() async -> AdapterCatalogs { await catalogProvider() }
     func reservedFiles(of session: SessionRef) -> [String]? { locks()?.paths(heldBy: session.id) }
+    func sharedStack(for task: TaskRef) -> String? { stackLookup(task) }
+    func ownWorktrees(for task: TaskRef) async -> [String]? { await worktreeLookup(task) }
     func reassign(task: TaskRef, to agentName: String) async -> String? { await commands.reassign(task: task, to: agentName) }
     func carryLocks(from old: SessionRef, to new: SessionRef, task: TaskRef) {
         let name = new.agentName.flatMap { $0.isEmpty ? nil : $0 } ?? "a new agent"
-        locks()?.carry(from: old.id, to: LockHolder(session: new.id, agentName: name, task: task.id, lane: "main"))
+        locks()?.carry(from: old.id, to: LockHolder(session: new.id, agentName: name, task: task.id, lane: task.lane?.branch ?? "main"))
     }
     func stopAgent(_ session: SessionRef) async -> Bool {
         // `.sent`/`.queued` mean the command was ACCEPTED FOR DELIVERY (a queued one goes out when

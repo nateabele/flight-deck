@@ -27,12 +27,39 @@ final class SwarmController {
         var ownedByIntake: (String) -> Bool = { _ in false }
         /// The agents' file locks. A closure, because the app sets them after it makes the swarm.
         var locks: () -> (any SwarmLocks)? = { nil }
+        /// The watcher's last report, which the project's swarms share.
+        var inProgress = InProgressReport()
         /// How long an agent that holds a claim may take to be reset before its task goes back.
         var resetPatience: TimeInterval = SwarmTiming.resetPatience
         /// Whether the agent said BLOCKED: and sits idle since.
         var waitsOnPerson: (UUID) -> Bool = { _ in false }
         /// What the agent's transcript says about a turn since `Date`.
         var turnEvidence: (UUID, Date) -> TurnEvidence = { _, _ in .unknown }
+        /// Why a task that br calls ready must still wait: its code is not in this checkout, or that is not
+        /// known yet. Nil when it may be claimed, and always where no swarm has a branch.
+        var hidden: (String) -> TaskWhy? = { _ in nil }
+        /// Whether a lane has work that main lacks. Only asked about a lane. Yes unless somebody knows better:
+        /// a lane that finished is removed.
+        var hasUnlandedWork: (UUID) async -> Bool = { _ in true }
+        /// How the lane's worktree stands to its branch; nil when git could not say.
+        var place: (SwarmRecord) async -> LandingGit.Place? = { _ in nil }
+        /// Whether a tab of the lane works, or may: it can still commit.
+        var isAtWork: (SwarmRecord) -> Bool = { _ in false }
+        /// An agent of this swarm closed the task.
+        var closed: (String, SwarmRecord) async -> Void = { _, _ in }
+        /// Before a lane claims anything, after one of its tasks closed: a landing that is due now holds it.
+        var beforeClaims: (UUID) async -> Void = { _ in }
+        /// Makes the lane's worktree (`LaneKeeper.prepare`), and ends that when the swarm is stopped.
+        var prepareLane: (SwarmRecord) async -> Result<Void, LaneKeeper.Failure> = { _ in .success(()) }
+        var stopLane: (SwarmRecord) -> Void = { _ in }
+        var worktreeExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        /// The stack that all lanes share, while there is a lane.
+        var stack: () -> String? = { nil }
+        /// Whether the project's agents work in worktrees of their own, where Flight Deck locks and lands nothing.
+        var usesOwnWorktrees: () async -> Bool = { false }
+        /// A file as a task's comment may name it. br keeps comments in `.beads`, which a project may
+        /// publish, so never an absolute path.
+        var publicPath: (String) -> String = { ($0.hasPrefix("/") ? ($0 as NSString).lastPathComponent : $0) }
         /// Whether the agent said WAITING: and sits idle since.
         var waitsOnWork: (UUID) -> Bool = { _ in false }
         /// Whether the swarm may start work yet: not right after a launch of the app (`SwarmService`).
@@ -46,9 +73,9 @@ final class SwarmController {
     }
 
     private(set) var record: SwarmRecord
-    private let deps: Dependencies
+    let deps: Dependencies
     private let store: SwarmStore
-    private let now: () -> Date
+    let now: () -> Date
     /// The service persists `swarms.json` (every swarm in one file) and republishes.
     var onChange: (SwarmRecord) -> Void = { _ in }
 
@@ -76,15 +103,29 @@ final class SwarmController {
     /// Task → the released agent still holding it: a need release whose give-back failed. Every
     /// tick retries exactly these, while br still says that agent holds the task.
     private var unreturned: [String: String] = [:]
+    /// The agent whose task br last gave no answer about.
+    private var unanswered: UUID?
+    /// The last report whose ended tasks were looked for.
+    private var handledReport = 0
     /// Tasks going on hold, which we may still write to ourselves.
     private var goingOnHold: Set<String> = []
     /// Config → the tasks whose agents never took their prompts. Whether that was the config's fault or
     /// the task's is not known until an agent on that config gets to work (`blameFailedLaunches`), or three
     /// in a row do not.
     private var failedLaunches: [String: [(task: String, session: UUID)]] = [:]
+    /// Its lane's work under way, one thing at a time (`SwarmControllerLane.swift`): making the worktree,
+    /// looking at it, or asking whether all is landed.
+    var laneTask: Task<Void, Never>?
+    /// When it last asked what is left to land.
+    var unlandedAskedAt: Date?
+    /// Whether to look at the lane's worktree before anything is claimed, also when the swarm starts. How
+    /// often that was set tells a look from before the last close.
+    var looksFirst: Bool { didSet { if looksFirst { looksAsked += 1 } } }
+    var looksAsked = 0
 
     init(record: SwarmRecord, store: SwarmStore, deps: Dependencies, now: @escaping () -> Date = Date.init) {
         self.record = record; self.store = store; self.deps = deps; self.now = now
+        looksFirst = record.laneRef != nil
     }
 
     var project: URL { URL(fileURLWithPath: record.project, isDirectory: true) }
@@ -102,6 +143,12 @@ final class SwarmController {
     /// Whether it may start new work yet, whatever its state (`Dependencies.mayStart`).
     var mayStart: Bool { deps.mayStart() }
     var inFlightTasks: Set<String> { Set(launches.keys) }
+    /// No agent is on a task and none is being started.
+    var isQuiet: Bool { record.activeCount == 0 && launches.isEmpty && pendingSpawnCount == 0 }
+    /// An agent is being started: not every agent that is left is one that stopped.
+    var isStarting: Bool { !launches.isEmpty || pendingSpawnCount != 0 }
+    /// Whether it may start work: a held swarm goes on with what it has, and takes nothing new.
+    var mayClaim: Bool { record.state == .running && record.hold == nil }
     /// Tasks whose claim failed, or may have landed: br has not said yet.
     var unsettledClaims: Set<String> { Set(record.agents.filter { unreconciled.contains($0.session) }.compactMap(\.pendingClaim)) }
 
@@ -116,26 +163,53 @@ final class SwarmController {
         await retryUnreconciled()
         await retryUnreturned()
         await sweepClosedTabs()
+        _ = await freeEndedTasks()
         await returnLostTasks()
         noteWaits()
         retryLaunches()
         switch record.state {
-        case .running: if mayStart { await fillSlots() }
+        case .running: if mayStart, laneIsReady() { await fillSlots() }
         case .draining: finishDrainIfIdle()
-        case .paused, .idle, .stopped: break
+        // A parked lane's worktree is made again too: until then nothing can say what its tasks wait for.
+        case .idle: _ = laneIsReady()
+        case .paused, .stopped: break
         }
         changed()
     }
 
-    /// Called with the Observe watcher's in-progress task ids for this project. A working agent
-    /// whose task left that set is asked about through `br show`, because "left in_progress"
-    /// means closed, reopened, or merely a watcher snapshot that predates the claim.
-    func taskSetChanged(inProgress: Set<String>) async {
+    /// The Observe watcher reported this project's in-progress tasks (`Dependencies.inProgress`).
+    func taskSetChanged() async {
+        let freed = await freeEndedTasks()
+        changed()
+        if freed { await tick(); await settle() }
+    }
+
+    /// A working agent whose task the last report lacks is asked about through `br show`, because that
+    /// means closed, reopened, or merely a report that predates the claim. True when an agent was freed.
+    ///
+    /// The pass ends at the first read with no answer: br may hang, each read then takes a minute, and
+    /// the tick waits for it. The next pass begins with the agent after that one, so that a task br can
+    /// never read keeps no other agent.
+    ///
+    /// `isAskingAll`: also about a task that the report still lists. The report can be older than a close that
+    /// another part of the app already recorded, and that is what lets the next wave through.
+    private func freeEndedTasks(isAskingAll: Bool = false) async -> Bool {
+        let handled = deps.inProgress.number
+        defer { handledReport = max(handledReport, handled) }
         var freed = false
-        for agent in record.agents where agent.state == .working {
+        var agents = record.agents.filter { $0.state == .working }
+        if let last = agents.firstIndex(where: { $0.session == unanswered }) {
+            agents = Array(agents[(last + 1)...] + agents[...last])
+        }
+        for agent in agents {
             // A task being reclaimed reads as open before its agent is retired.
-            guard let task = agent.task, !inProgress.contains(task), !deps.inHandoff(task), !reclaiming.contains(agent.session),
-                  let reading = await deps.backend.status(task, project: project) else { continue }
+            guard let task = agent.task, isAskingAll || deps.inProgress.lacks(task), !deps.inHandoff(task),
+                  !reclaiming.contains(agent.session) else { continue }
+            let report = deps.inProgress.number
+            guard let reading = await deps.backend.status(task, project: project) else {
+                unanswered = agent.session
+                break
+            }
             // The loop walks a snapshot. A sweep (closed tab) or stop() may have retired this
             // agent during the read, releasing its lease; setting it idle again would revive it
             // with that lease, and the next sweep would release it a second time.
@@ -148,9 +222,10 @@ final class SwarmController {
                 launchWorked(agent)
                 log(.close, task: task, session: agent.session, detail: agent.agentName)
                 freeLocks(task: task, because: "task \(task) was closed")
+                await noteClose(task)
                 freed = true
             } else if reading.status == "in_progress", reading.assignee == agent.agentName {
-                continue
+                deps.inProgress.confirm(task, in: report)
             } else {
                 // Spec §4: back to open (or taken over) while its agent still held it.
                 record.update(agent.session) { $0.state = .idle; $0.task = nil; $0.stateSince = now() }
@@ -162,8 +237,7 @@ final class SwarmController {
                 freed = true
             }
         }
-        changed()
-        if freed { await tick(); await settle() }
+        return freed
     }
 
     /// A tab the user closed (Review Focus): its claim goes back to open unless the task is
@@ -253,7 +327,7 @@ final class SwarmController {
 
     private func fillSlots() async {
         // With a task on hold it is read anyway, to see whether someone changed that task.
-        guard launchesAllowed > 0 || !record.held.isEmpty else { return }
+        guard launchesAllowed > 0 || !record.held.isEmpty || record.hold == .lastWave else { return }
         let returns = record.returns, unsettled = goingOnHold
         let ready: [ReadyTask]
         switch await deps.backend.readyTasks(project: project) {
@@ -282,10 +356,12 @@ final class SwarmController {
             .union(inFlightTasks)
         let candidates = SwarmPlanner.candidates(ready, filter: record.filter, excluding: taken)
             .filter { !deps.inHandoff($0.id) && (record.filter.intakeID != nil || !deps.ownedByIntake($0.id)) }
+        // There is work again: a task was reopened, or the intake got more.
+        if record.hold == .lastWave, !candidates.isEmpty { setHold(nil) }
         var waiting: [WaitingTask] = []
         var unroutable: [WaitingTask] = []
         for task in candidates {
-            guard record.state == .running else { break }
+            guard mayClaim else { break }
             let block: ExecutionBlock
             switch task.block {
             case .success(let decoded?): block = decoded
@@ -305,6 +381,10 @@ final class SwarmController {
                 let left = failure.until.timeIntervalSince(now())
                 if left > 0, left <= failure.wait { continue }
             }
+            if let why = deps.hidden(task.id) {
+                waiting.append(WaitingTask(task: task.id, reason: Self.reason(why)))
+                continue
+            }
             // Out of slots: keep classifying (a block-less task must still be listed as
             // unroutable) but stop starting launches, and never lease for one we cannot start.
             guard launchesAllowed > 0 else { continue }
@@ -320,6 +400,8 @@ final class SwarmController {
         record.waiting = waiting.filter { !claimed.contains($0.task) }
         record.unroutable = unroutable
         let claimable = candidates.count - unroutable.count
+        // A landing that holds it may still send it work.
+        guard record.hold == nil || record.hold == .lastWave else { return }
         if record.state == .running, SwarmPlanner.isFinished(claimable: claimable, waiting: waiting.count,
                                                               active: record.activeCount,
                                                               launching: launches.count + pendingSpawnCount) {
@@ -340,8 +422,12 @@ final class SwarmController {
             guard record.state == .running else { return }
             switch SwarmPlanner.ending(members: members, statuses: statuses) {
             case .finish:
+                // Git has to be asked, and nobody who waits for this tick may wait for that.
+                if record.laneRef != nil { return finishLane() }
                 stop(reason: members == nil ? "nothing left to do" : "every task is closed", cause: .finished)
-            case .park: park()
+            case .park:
+                if record.hold == .lastWave { setHold(nil) }
+                park()
             case .keepGoing: break
             }
         }
@@ -394,6 +480,8 @@ final class SwarmController {
         record.spawnFailures = [:]
         failedLaunches = [:]
         record.launchRetry = nil
+        looksFirst = record.laneRef != nil
+        unlandedAskedAt = nil
         log(.resume)
         changed()
         await tick()
@@ -436,13 +524,16 @@ final class SwarmController {
     /// `cause` is recorded as the record's `stopCause`; a call that names none is by hand.
     func stop(reason: String, cause: SwarmStopCause = .byHand) {
         guard record.state != .stopped else { return }
+        let held = record
         record.state = .stopped
         record.stopCause = cause
+        record.hold = nil
         for agent in record.agents where agent.state != .done && agent.state != .handedOff {
             retire(agent)
         }
         for agent in record.agents { record.update(agent.session) { $0.dropNotice() } }
         log(.stop, detail: reason)
+        laneStopped(held, cause: cause)
         changed()
     }
 
@@ -465,6 +556,7 @@ final class SwarmController {
         next.handedOffFrom = old
         next.turnSeen = true
         record.agents.append(next)
+        noteConversation(new.id)
         log(.handoff, task: previous.task, session: new.id, detail: "\(previous.agentName) → \(newName)")
         changed()
         return true
@@ -499,7 +591,8 @@ final class SwarmController {
         }
         // Best-effort context for the next agent, not part of the gate: the edge is in, so a
         // comment that fails is logged and the release goes on.
-        let note = Self.needComment(need: needID, summary: summary, dirty: await deps.backend.dirtyPaths(project: project))
+        let note = Self.needComment(need: needID, summary: summary, dirty: await deps.backend.dirtyPaths(project: checkout),
+                                    branch: record.laneRef?.branch)
         if !(await deps.backend.comment(task, note, project: project)) {
             log(.error, task: task, session: session, detail: "could not comment on \(task)")
         }
@@ -531,12 +624,13 @@ final class SwarmController {
         return retired
     }
 
-    /// The bead comment a released task carries: the agent's reason, then what the shared checkout
+    /// The bead comment a released task carries: the agent's reason, then what the swarm's checkout
     /// holds uncommitted. Listed, never stashed or reset: the files may be another agent's.
-    static func needComment(need: String, summary: String, dirty: [String]) -> String {
+    static func needComment(need: String, summary: String, dirty: [String], branch: String? = nil) -> String {
         let text = "Blocked on \(need): \(summary)"
         guard !dirty.isEmpty else { return text }
-        return text + "\n\nUncommitted in the shared checkout (not necessarily this agent's):\n" + bullets(dirty)
+        let place = branch.map { "in the worktree of \($0)" } ?? "in the shared checkout"
+        return text + "\n\nUncommitted \(place) (not necessarily this agent's):\n" + bullets(dirty)
     }
 
     private static func bullets(_ paths: [String]) -> String {
@@ -568,7 +662,7 @@ final class SwarmController {
             return false
         }
         // As late as it can be: the agent may have edited a file while br answered.
-        let left = (deps.locks()?.paths(heldBy: session) ?? []).map(LockText.shown)
+        let held = deps.locks()?.paths(heldBy: session) ?? [], left = held.map(LockText.shown)
         // stop() may have retired the agent during the write, releasing its lease then.
         if isLive(session), let lease = record.agent(session)?.lease { deps.allocator.release(lease.lease) }
         // Nobody is there to read it, or the swarm is over.
@@ -586,7 +680,8 @@ final class SwarmController {
         lost(task, by: session)
         log(.reclaim, task: task, session: session, detail: "\(agent.agentName): \(reason)")
         changed()
-        let note = Self.reclaimComment(agent: agent.agentName, reason: reason, tabOpen: deps.host.sessionExists(session), left: left)
+        let note = Self.reclaimComment(agent: agent.agentName, reason: reason, tabOpen: deps.host.sessionExists(session),
+                                       left: held.map { LockText.shown(deps.publicPath($0)) })
         if !(await deps.backend.comment(task, note, project: project)) {
             log(.error, task: task, session: session, detail: "could not comment on \(task)")
         }
@@ -633,7 +728,7 @@ final class SwarmController {
     }
 
     /// A lease's reason is either how the agent was ("silent for 60 minutes") or what happened to it
-    /// ("its process ended").
+    /// ("its process ended"). `left` as `Dependencies.publicPath` names them.
     static func reclaimComment(agent: String, reason: String, tabOpen: Bool, left: [String]) -> String {
         var text = "Returned by Flight Deck: \(agent) " + (reason.hasPrefix("its ") ? "stopped (\(reason))." : "was \(reason).")
         if tabOpen { text += " Its tab is still open." }
@@ -682,7 +777,7 @@ final class SwarmController {
         let catalogs = await deps.catalogs()
         // The swarm may have been paused or stopped during that await; no lease for a spawn that
         // will not start.
-        guard record.state == .running else { return .waiting("the swarm is no longer running") }
+        guard mayClaim else { return .waiting("the swarm is no longer running") }
         let spill = deps.makeRouter().spill(block, kind: kind, project: project, exhausted: [block.pool],
                                       catalogs: catalogs, now: now())
         // An unroutable spill has pool "": leasing it would hand out nothing and name no pool.
@@ -759,12 +854,12 @@ final class SwarmController {
         let key = ConfigKey(block)
         // A launch runs as its own task, after the tick that planned it: a pause or stop that
         // landed in between must not open a tab. The lease it was planned with goes back.
-        guard record.state == .running else {
+        guard mayClaim else {
             pendingSpawns[block.pool] = max(0, (pendingSpawns[block.pool] ?? 1) - 1)
             if let lease { deps.allocator.release(lease) }
             return
         }
-        let created = await deps.launcher.createAgent(task: TaskRef(id: task.id, project: project), block: block, lease: lease)
+        let created = await deps.launcher.createAgent(task: TaskRef(id: task.id, project: project, lane: record.laneRef), block: block, lease: lease)
         pendingSpawns[block.pool] = max(0, (pendingSpawns[block.pool] ?? 1) - 1)
         // An agent with no name cannot claim (br would record an empty actor), so a launch that
         // returns none is a failed launch; its tab is left alone, as with any failed spawn.
@@ -777,7 +872,7 @@ final class SwarmController {
         switch outcome {
         case .failure(let error):
             if let lease { deps.allocator.release(lease) }
-            noteSpawnFailure(key, error: error)
+            noteSpawnFailure(key, because: Self.describe(error))
         case .success(let (ref, name)):
             // The failure count is NOT reset here: a tab that opens but never shows a composer
             // is a failed launch too (spec §10), and resetting on the tab alone let a stuck
@@ -803,7 +898,7 @@ final class SwarmController {
         // either — waking the tab and typing `/clear` is the start of new work — so the agent goes
         // back to idle, reusable on resume.
         guard isLive(session) else { return }
-        guard record.state == .running else { becomeIdle(session); return }
+        guard mayClaim else { becomeIdle(session); return }
         // Whatever it still holds is from its last task, and would block every other agent.
         freeLocks(of: session, because: "its agent has a new task")
         // Its last claim failed, so it has nothing to forget. Not woken either: this claim may fail too,
@@ -829,7 +924,7 @@ final class SwarmController {
     /// Spec §10: a new agent instead of one that could not be reset. The task is unclaimed.
     private func replace(_ agent: SwarmAgentRecord, for task: ReadyTask) async {
         log(.resetFailed, task: task.id, session: agent.session, detail: "spawning a fresh agent instead")
-        if record.state == .running,
+        if mayClaim,
            case .spawn(let block, let lease) = await plan(task, block: agent.block.block, allowReuse: false) {
             pendingSpawns[block.pool, default: 0] += 1
             await spawn(block, lease: lease, for: task)
@@ -886,9 +981,20 @@ final class SwarmController {
     /// is woken and reset between the claim and the prompt.
     private func claimAndPrompt(_ task: ReadyTask, session: UUID, resetting: Bool = false) async {
         guard let agent = record.agent(session), agent.state != .done else { return }
+        // A wave can end while br lists the next one's tasks, or while the agent starts. Its landing is asked
+        // before any of those is claimed (`look`), so nothing may be waited for between this and the claim.
+        if record.laneRef != nil {
+            _ = await freeEndedTasks(isAskingAll: true)
+            guard isLive(session) else { return }
+        }
         // The swarm may have been paused, drained or stopped while the spawn or reset ran (R4).
         switch record.state {
-        case .running: break
+        case .running where record.hold == nil && record.laneRef != nil && looksFirst:
+            becomeIdle(session)
+            await tick()
+            return
+        case .running where record.hold == nil: break
+        case .running: becomeIdle(session); return
         case .stopped: retire(agent); return
         case .paused, .idle, .draining: becomeIdle(session); return
         }
@@ -945,6 +1051,8 @@ final class SwarmController {
             // One that was retired meanwhile gives the task back below.
             if reset != .done, isLive(session) { return await notReset(agent, holding: task, marker: reset.marker) }
         }
+        // Asked before the last look at whether the agent is still there, as it may wait for git.
+        let ownWorktrees = record.laneRef == nil ? await deps.usesOwnWorktrees() : false
         let detail = await deps.backend.taskDetail(task.id, project: project)
             ?? TaskDetail(id: task.id, title: task.title, description: "", acceptance: "",
                           status: "in_progress", assignee: agent.agentName)
@@ -964,7 +1072,7 @@ final class SwarmController {
         // From here a turn it starts is this task's.
         record.update(session) { $0.neverPrompted = nil; $0.turnSeen = nil; $0.waitsOnPerson = nil; $0.waitsOnWork = nil; $0.workWait = nil }
         changed()
-        switch await deps.launcher.deliver(TaskPrompt.text(for: detail), to: session) {
+        switch await deps.launcher.deliver(TaskPrompt.text(for: detail, lane: record.laneRef, stack: deps.stack(), ownWorktrees: ownWorktrees), to: session) {
         case .success:
             // The failure count is not reset yet: a prompt that was typed may still be lost.
             // `turnStarted` resets it.
@@ -972,6 +1080,7 @@ final class SwarmController {
             // keeps its claim (stop never returns claims) but stays retired.
             guard isLive(session) else { return }
             record.update(session) { $0.state = .working; $0.stateSince = now() }
+            noteConversation(session)
             log(.prompt, task: task.id, session: session)
         case .failure(let error):
             await deliveryFailed(session, config: agent.config, task: task.id, error: error)
@@ -1010,6 +1119,8 @@ final class SwarmController {
     }
 
     private func deliveryFailed(_ session: UUID, config: ConfigKey, task: String, error: SpawnError) async {
+        // Read before anything else: the tab may be closed below.
+        let why = error == .composerTimeout && deps.host.waitsForFolderTrust(session) ? Self.untrusted : Self.describe(error)
         // Spec §10: the claim goes back to open and the agent is left alone (not killed), but a
         // tab that never showed a composer is never typed into again.
         let returned = await deps.backend.returnToOpen(task, project: project)
@@ -1021,13 +1132,13 @@ final class SwarmController {
         }
         exclude(session, marker: error == .composerTimeout ? "stuck at start" : "prompt failed")
         freeLocks(of: session, because: "task \(task) was returned")
-        log(error == .composerTimeout ? .stuck : .error, task: task, session: session, detail: Self.describe(error))
+        log(error == .composerTimeout ? .stuck : .error, task: task, session: session, detail: why)
         if returned { failedLaunches[config.rawValue, default: []].append((task, session)) }
         closeTrialTab(session)
         // A tab that never took its prompt is a failed launch (spec §10). Counted, so a config
         // that is stuck every time pauses the swarm after three instead of opening a fresh tab
         // per slot every two minutes forever.
-        noteSpawnFailure(config, error: error)
+        noteSpawnFailure(config, because: why)
     }
 
     /// Idle and never reused again (spec §10). Such an agent never takes work, so its lease goes
@@ -1039,10 +1150,10 @@ final class SwarmController {
         record.update(session) { $0.excludedFromReuse = true; $0.marker = marker; $0.lease = nil }
     }
 
-    private func noteSpawnFailure(_ key: ConfigKey, error: SpawnError) {
+    private func noteSpawnFailure(_ key: ConfigKey, because why: String) {
         let count = (record.spawnFailures[key.rawValue] ?? 0) + 1
         record.spawnFailures[key.rawValue] = count
-        log(.spawnFailed, detail: "\(key): \(Self.describe(error))")
+        log(.spawnFailed, detail: "\(key): \(why)")
         // Spec §10: three in a row on one config pause the swarm, so a broken login does not chew
         // through every ready task. Only a running swarm pauses: a launch that fails after stop()
         // must not resurrect the swarm as paused.
@@ -1054,7 +1165,7 @@ final class SwarmController {
         failedLaunches[key.rawValue] = nil
         record.state = .paused
         record.launchRetry = LaunchRetry(config: key.rawValue, pauses: pauses, at: at)
-        record.banner = "Paused: \(count)\(Self.launchPauseMark)\(key) — \(Self.describe(error))"
+        record.banner = "Paused: \(count)\(Self.launchPauseMark)\(key) — \(why)"
             + " · Tries again at \(at.formatted(date: .omitted, time: .shortened))"
         log(.pause, detail: record.banner ?? "")
     }
@@ -1081,6 +1192,7 @@ final class SwarmController {
     func turnStarted(_ session: UUID) {
         guard isLive(session), let agent = record.agent(session), agent.task != nil, agent.turnSeen != true else { return }
         record.update(session) { $0.turnSeen = true }
+        noteConversation(session)
         launchWorked(agent)
         changed()
     }
@@ -1184,7 +1296,7 @@ final class SwarmController {
             failedLaunches[agent.config.rawValue, default: []].append((task, agent.session))
             log(.stuck, task: task, session: agent.session, detail: "\(agent.agentName) never started; the task is open again")
             closeTrialTab(agent.session)
-            noteSpawnFailure(agent.config, error: .launchFailed("the agent never started on its prompt"))
+            noteSpawnFailure(agent.config, because: "the agent never started on its prompt")
         }
     }
 
@@ -1224,6 +1336,7 @@ final class SwarmController {
             var next = SwarmAgentRecord(session: agent.session, agentName: agent.agentName, block: agent.block.block,
                                         lease: lease, task: task, state: live ? .working : .done, stateSince: now())
             next.marker = "adopted"
+            next.conversations = agent.conversations
             next.turnSeen = true
             next.excludedFromReuse = lease == nil
             record.agents.append(next)
@@ -1295,6 +1408,10 @@ final class SwarmController {
             guard let reading = await deps.backend.status(task, project: project) else { return false }
             readings.append((task, reading))
         }
+        // By this agent, that is: one it was only about to claim may have been closed elsewhere.
+        for (task, reading) in readings where reading.status == "closed" && reading.assignee == agent.agentName {
+            await noteClose(task)
+        }
         var allReopened = true
         for (task, reading) in readings where shouldReopen(reading) {
             if await deps.backend.returnToOpen(task, project: project) {
@@ -1304,6 +1421,9 @@ final class SwarmController {
         }
         return allReopened
     }
+
+    /// agy asks this of every new worktree, and only a person can answer.
+    static let untrusted = "its tab waited for you to trust the folder, and nobody answered within two minutes"
 
     private func becomeIdle(_ session: UUID) {
         record.update(session) { $0.pendingClaim = nil; $0.task = nil; $0.state = .idle; $0.stateSince = now() }
@@ -1322,7 +1442,13 @@ final class SwarmController {
         store.append(SwarmLogEntry(at: now(), kind: kind, task: task, session: session, detail: detail), swarm: record.id)
     }
 
-    private func changed() { onChange(record) }
+    func changed() { onChange(record) }
+
+    /// For the lane's half of the controller, which is in a file of its own.
+    func change(_ body: (inout SwarmRecord) -> Void) {
+        body(&record)
+        changed()
+    }
 }
 
 /// What an agent's transcript says about whether it has started a turn since it was prompted.

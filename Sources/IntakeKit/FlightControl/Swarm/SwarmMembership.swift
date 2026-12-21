@@ -33,6 +33,14 @@ public enum SwarmMembership {
         return out
     }
 
+    /// Task → the intake whose work it is, also of one that is archived, in the Trash or not listed: the stamp
+    /// alone says it. For questions about a branch, whose tasks stay its own whatever became of the intake.
+    public static func everyOwner(_ intakes: [ReleasedIntakeRef], graph: GraphSnapshot) -> [String: UUID] {
+        var out = owners(intakes, graph: graph)
+        for (id, bead) in graph.beads where out[id] == nil { out[id] = IntakeStamp.parse(bead.externalRef)?.intake }
+        return out
+    }
+
     /// Intake → its admitted open non-gate task ids: its own, plus open non-gate transitive
     /// prerequisites that no other live intake owns. A shared prerequisite goes to the intake
     /// released first.
