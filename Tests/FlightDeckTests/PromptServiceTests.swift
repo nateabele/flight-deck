@@ -625,9 +625,8 @@ final class PromptServiceTests: XCTestCase {
     /// While a re-widen is in flight, an earlier *refusal* for the same tab is still served,
     /// so a stuck episode is not reset by a transcript that keeps growing under it — a reset
     /// on every append would mean `answerless` could never reach its 5s rung on exactly the
-    /// tabs it exists for. An earlier *call* is not served: offering a phone a dialog that
-    /// may be gone is the dangerous direction, and "not known yet" is the safe one.
-    func testAPendingWidenServesTheLastRefusalButNeverTheLastCall() async throws {
+    /// tabs it exists for. An earlier *call* has its own rule, in the two tests below.
+    func testAPendingWidenServesTheLastRefusal() async throws {
         let (service, store, _, id) = makeService(activity: .waiting)
         try writeTranscript(for: store, id, [bookkeepingLine()])
         let small = (0..<8).map { _ in SourceLine(offset: 0, text: bookkeepingLine()) }
@@ -660,18 +659,20 @@ final class PromptServiceTests: XCTestCase {
         await fulfillment(of: [settled], timeout: 5)
     }
 
-    /// The other half of the rule above: a cached *call* is never served while a re-widen is
-    /// in flight. The dialog it names may be the one the user just answered in the terminal.
-    func testAPendingWidenNeverServesTheLastCall() async throws {
+    /// A question left open while background agents work collects bookkeeping records behind it,
+    /// and eight of them push it out of the first window. Answering "not known yet" there sent
+    /// the phone `noPrompt` for a tick and then the same call again, so the card blinked out and
+    /// back on every such append (159 of 810 real questions had eight or more records behind them).
+    func testAPendingWidenKeepsACallNothingHasAnswered() async throws {
         let (service, store, _, id) = makeService(activity: .waiting)
-        try writeTranscript(for: store, id, [bashLine("toolu_A")])
+        try writeTranscript(for: store, id, [askLine("toolu_A")])
         let small = (0..<8).map { _ in SourceLine(offset: 0, text: bookkeepingLine()) }
-        let open = [SourceLine(offset: 0, text: bashLine("toolu_A"))]
+        let open = [SourceLine(offset: 0, text: askLine("toolu_A"))]
         let firstLimit = PromptService.tailRecords
         let phase = ReadCount()  // 0 → the call is in the first window; 1 → it has scrolled out
         service.tail = { _, limit in
             if phase.value == 0 { return (open, false) }
-            return limit == firstLimit ? (small, true) : (small, false)
+            return limit == firstLimit ? (small, true) : (open + small, false)
         }
         XCTAssertEqual(try service.polledOpenPrompt(inSession: id)?.get().callID, "toolu_A")
 
@@ -679,6 +680,34 @@ final class PromptServiceTests: XCTestCase {
         let settled = expectation(description: "the re-widen lands")
         service.onPolledSettled = { settled.fulfill() }
         try appendTranscript(for: store, id, bookkeepingLine())
+        XCTAssertEqual(try service.polledOpenPrompt(inSession: id)?.get().callID, "toolu_A",
+                       "nothing new mentions the call, so it is still the one on screen")
+        XCTAssertEqual(try service.polledOpenPrompt(inSession: id)?.get().callID, "toolu_A",
+                       "and a second poll while the widen is in flight says the same")
+        await fulfillment(of: [settled], timeout: 5)
+        XCTAssertEqual(try service.polledOpenPrompt(inSession: id)?.get().callID, "toolu_A")
+    }
+
+    /// The other half: a call whose result is in the first window is never served while a
+    /// re-widen is in flight. It is the one the user just answered in the terminal.
+    func testAPendingWidenNeverServesAnAnsweredCall() async throws {
+        let (service, store, _, id) = makeService(activity: .waiting)
+        try writeTranscript(for: store, id, [bashLine("toolu_A")])
+        let small = [SourceLine(offset: 0, text: resultLine("toolu_A"))]
+            + (0..<7).map { _ in SourceLine(offset: 0, text: bookkeepingLine()) }
+        let open = [SourceLine(offset: 0, text: bashLine("toolu_A"))]
+        let firstLimit = PromptService.tailRecords
+        let phase = ReadCount()  // 0 → the call is open; 1 → answered, the call scrolled out
+        service.tail = { _, limit in
+            if phase.value == 0 { return (open, false) }
+            return limit == firstLimit ? (small, true) : (open + small, false)
+        }
+        XCTAssertEqual(try service.polledOpenPrompt(inSession: id)?.get().callID, "toolu_A")
+
+        phase.value = 1
+        let settled = expectation(description: "the re-widen lands")
+        service.onPolledSettled = { settled.fulfill() }
+        try appendTranscript(for: store, id, resultLine("toolu_A"))
         XCTAssertNil(service.polledOpenPrompt(inSession: id),
                      "not known yet — never the call the file has since moved past")
         await fulfillment(of: [settled], timeout: 5)

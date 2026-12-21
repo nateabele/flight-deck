@@ -4541,6 +4541,16 @@ Known gaps in the subagent model (2026-10-06):
   dialogs). A fill-in is no longer a change, and an edge skips a dialog raised within
   `SessionStore.dialogRetireGrace` (1s). Remaining limit: a dialog answered within 1s of
   appearing keeps its attribution until the next edge.
+- **Fixed (2026-12-21): a question on the phone was replaced by another dialog, or blinked.**
+  - claude reports the end of a wait 1.6 s after the answer (median), and that late edge retired
+    the NEXT dialog. A subagent's Bash call was then offered over an open question, and Allow
+    chose the question's first option. An edge within `SessionStore.answeredDialogGrace` (5s) of an
+    answer now retires nothing, and Allow presses nothing on a question screen
+    (`allow-on-question` in the answer log). Remaining limit: about 1 edge in 25 is later than 5s.
+  - Records written behind an open question pushed it out of the first read, and the phone was
+    told `noPrompt` until the wider read landed. See `PromptService.lastAnswer`.
+  - The phone's card kept the last dialog's page and picks until the first tap. They are now kept
+    per call (`PromptDrafts`).
 - **`@Published subagentTrees` publishes trees that differ only in `SubagentNode.modified`.** This
   invalidates the sidebar up to 2 Hz for each conversation with a writing agent. The cost is not
   measured. Fix: keep the raw tree unpublished, and publish only when the display projection

@@ -628,9 +628,9 @@ final class PromptService {
     ///
     /// When `polled`, only the first window is read inline (the common case, and the one that
     /// keeps a freshly blocked tab's card from arriving a poll late); a widen goes to
-    /// `widenQueue`. While one is in flight the last *refusal* is served, so a stuck episode
-    /// is not reset by a transcript that keeps growing under it — but never the last *call*:
-    /// offering a phone a dialog that may be gone is the dangerous direction.
+    /// `widenQueue`. While one is in flight the last answer is served, so neither a stuck
+    /// episode nor an open card is reset by a transcript that keeps growing under it — but never
+    /// a call that may have been answered. See `lastAnswer`.
     private func derive(_ session: UUID, polled: Bool) -> Result<OpenPrompt, TimelineErrorCode>? {
         // Entries for tabs no longer waiting are dead weight and, worse, would be served as a
         // stale refusal at the start of the tab's next episode.
@@ -670,20 +670,39 @@ final class PromptService {
             derived[session] = Derived(url: read.url, stamp: stamp, auxiliary: auxiliary, result: result)
             return result
         }
-        if widening.contains(session) { return staleRefusal(session) }
+        if widening.contains(session) { return lastAnswer(session, read) }
         switch Self.scan(read, tail: tail, reads: 1) {
         case .settled(let result):
             derived[session] = Derived(url: read.url, stamp: stamp, auxiliary: auxiliary, result: result)
             return result
         case .needsWider(let step):
+            let last = lastAnswer(session, read)
             widen(session, read, stamp: stamp, auxiliary: auxiliary, from: step)
-            return staleRefusal(session)
+            return last
         }
     }
 
-    private func staleRefusal(_ session: UUID) -> Result<OpenPrompt, TimelineErrorCode>? {
-        guard let last = derived[session]?.result, case .failure = last else { return nil }
-        return last
+    /// What to say while a widen is in flight: the last answer, unless it named a call the
+    /// newest records mention.
+    ///
+    /// **A question left open collects records behind it.** Background agents finish and claude
+    /// writes `queue-operation`, `pr-link` and the like after the open call, until the first
+    /// window no longer holds it. Saying "not known yet" there put `noPrompt` on the wire for a
+    /// tick, so the phone's card went away and came back on every such append.
+    ///
+    /// A call that has been answered has its result among the newest records, and any mention of
+    /// the id at all is treated as that: nil, as before. What gets past is an answer with a whole
+    /// window of records after it, for the moment the widen takes, and a tap in that moment is
+    /// still refused, because `answer` re-derives.
+    private func lastAnswer(
+        _ session: UUID, _ read: TranscriptRead
+    ) -> Result<OpenPrompt, TimelineErrorCode>? {
+        guard let last = derived[session] else { return nil }
+        guard case .success(let open) = last.result else { return last.result }
+        guard last.url == read.url,
+              !tail(read.url, Self.tailRecords).lines.contains(where: { $0.text.contains(open.callID) })
+        else { return nil }
+        return last.result
     }
 
     private func widen(

@@ -142,6 +142,49 @@ final class SessionStoreSubagentLifecycleTests: XCTestCase {
         XCTAssertNil(store.pendingDialog(for: session.id), "B's own edge retires it")
     }
 
+    /// The phone's answer already dropped A from the queue, naming B. claude's status file then
+    /// takes a second or more to say the wait moved (median 1.6 s, p95 4.3 s over 705 answers),
+    /// and that edge is still A's. Retiring on it dropped a question that was on screen, so the
+    /// next subagent dialog was offered in its place and an Allow tap answered the question
+    /// (2026-12-20).
+    func testTheLateEdgeOfAnAnsweredDialogDoesNotRetireTheNextOne() {
+        let (store, session) = make()
+        let conversation = session.pinnedConversationID
+        let question = PendingDialog(agentID: nil, callID: "toolu_QUESTION")
+        store.ingestDialogChangesForTesting([.raised(conversation, dialog)])
+        store.applyRegistryForTesting([
+            session.id: SessionStatus(activity: .waiting, waitingFor: "permission prompt")])
+        advance(60)
+        // A left the queue by name, so B is its new front.
+        store.ingestDialogChangesForTesting([.raised(conversation, question)])
+        advance(4)
+        store.applyRegistryForTesting([
+            session.id: SessionStatus(activity: .waiting, waitingFor: "input needed")])
+        XCTAssertEqual(store.pendingDialog(for: session.id), question, "that edge was A's")
+        advance(30)
+        store.applyRegistryForTesting([session.id: SessionStatus(activity: .busy)])
+        XCTAssertNil(store.pendingDialog(for: session.id), "B's own edge retires it")
+    }
+
+    /// The same late edge with nothing queued behind A: the next dialog is raised after A was
+    /// answered and before claude's status says so.
+    func testTheLateEdgeOfAnAnsweredDialogDoesNotRetireOneRaisedAfterIt() {
+        let (store, session) = make()
+        let conversation = session.pinnedConversationID
+        let next = PendingDialog(agentID: "a28ad87b", callID: "toolu_NEXT")
+        store.ingestDialogChangesForTesting([.raised(conversation, dialog)])
+        store.applyRegistryForTesting([
+            session.id: SessionStatus(activity: .waiting, waitingFor: "permission prompt")])
+        advance(60)
+        store.dialogAnswered(in: session.id, callID: dialog.callID)
+        XCTAssertNil(store.pendingDialog(for: session.id))
+        advance(0.5)
+        store.ingestDialogChangesForTesting([.raised(conversation, next)])
+        advance(2)
+        store.applyRegistryForTesting([session.id: SessionStatus(activity: .busy)])
+        XCTAssertEqual(store.pendingDialog(for: session.id), next, "that edge was A's")
+    }
+
     func testAPromptSubmitRetiresTheMainAgentsDialogAndIsRemembered() {
         let (store, session) = make()
         let conversation = session.pinnedConversationID

@@ -21,6 +21,10 @@ struct ClaudeDialogDriver: AgentDialogDriver {
                                             marker: ChoiceDialog.claudeMarker)
     }
 
+    func showsQuestion(inViewport viewport: String) -> Bool {
+        ChoiceDialog.showsQuestion(inViewport: viewport, marker: ChoiceDialog.claudeMarker)
+    }
+
     /// **The first row, and only ever the first row.** Claude's permission dialog is ordered
     /// "Yes" / (sometimes) "Yes, and don't ask again for …" / "No, and tell Claude …", so row
     /// 0 is the plain approval and any middle row is a DURABLE GRANT. Checked against the six

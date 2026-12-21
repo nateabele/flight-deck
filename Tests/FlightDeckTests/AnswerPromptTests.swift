@@ -545,6 +545,31 @@ final class AnswerPromptTests: XCTestCase {
         XCTAssertTrue(spy.events.isEmpty)
     }
 
+    /// **The phone showed a permission card and the terminal showed a question** (2026-12-20):
+    /// a subagent's Bash call was named while the main agent's question was on screen. The
+    /// cursor was on row 0, which was all `.allow` checked, so Return chose the question's first
+    /// option. Every captured question screen with a readable cursor must refuse.
+    func testAllowPressesNothingOnAnyCapturedQuestionScreen() throws {
+        for name in ClaudeDialogVetoTests.dialogs where name.hasPrefix("question-") {
+            let (store, spy, id) = makeStore(activity: .waiting)
+            spy.viewportOverride = try TimelineFixtureTests.text("\(name).captured", in: "Claude")
+            XCTAssertEqual(store.answerPrompt(permission, with: .allow, in: id, token: UUID()),
+                           .unreadableScreen, name)
+            XCTAssertTrue(spy.events.isEmpty, name)
+        }
+    }
+
+    /// And no captured permission dialog reads as a question, even below an earlier question
+    /// still in the scrollback.
+    func testAPermissionScreenIsNotReadAsAQuestion() throws {
+        let earlier = try TimelineFixtureTests.text("question-single.captured", in: "Claude")
+        for name in ClaudeDialogVetoTests.dialogs where name.hasPrefix("permission-") {
+            let screen = try TimelineFixtureTests.text("\(name).captured", in: "Claude")
+            XCTAssertFalse(ClaudeDialogDriver().showsQuestion(inViewport: screen), name)
+            XCTAssertFalse(ClaudeDialogDriver().showsQuestion(inViewport: earlier + "\n" + screen), name)
+        }
+    }
+
     /// The same mismatch as `testAnOptionAgainstAPermissionDialogIsRefused`, the other way
     /// round. `allow` means "the permission dialog's first row"; against a question, row 0 is
     /// whatever the first option happens to say, which is a decision nobody made.

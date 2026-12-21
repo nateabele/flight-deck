@@ -188,6 +188,28 @@ enum ChoiceDialog {
         return parse(markerLine, marker: marker) != nil
     }
 
+    /// Whether the select list on screen is an `AskUserQuestion`, or the review page that ends a
+    /// set of them, rather than a permission dialog.
+    ///
+    /// Told by rows claude draws itself: `Chat about this` closes every question, whatever its
+    /// options, and `Submit answers` opens the review page. Read from the last marker line down,
+    /// so a question left in the scrollback above a permission dialog is not mistaken for it, and
+    /// as a whole row, so an option or a command that contains the words is not either.
+    static func showsQuestion(inViewport viewport: String, marker: Character) -> Bool {
+        let lines = viewport.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let cursor = lines.lastIndex(where: { $0.first == marker }) else { return false }
+        return lines[cursor...].contains { line in
+            var row = Substring(line)
+            if row.first == marker { row = row.dropFirst().drop { $0 == " " } }
+            let number = row.prefix { $0.isASCII && $0.isNumber }
+            if !number.isEmpty, row.dropFirst(number.count).hasPrefix(". ") {
+                row = row.dropFirst(number.count + 2)
+            }
+            return row == "Chat about this" || row == "Submit answers"
+        }
+    }
+
     // MARK: - Reading the screen
 
     /// One row of a select list.

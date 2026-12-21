@@ -790,6 +790,11 @@ protocol AgentDialogDriver {
     /// compiler catches one that forgets.
     var allowRow: Int { get }
 
+    /// Whether the list on screen is one of this agent's own QUESTIONS rather than a permission
+    /// dialog: `.allow` must press nothing there. A question's first row is an answer nobody
+    /// chose. False when unsure, which leaves `.allow` with the checks it already had.
+    func showsQuestion(inViewport viewport: String) -> Bool
+
     /// Refusal with no reading at all — one key event, no viewport parse, no row arithmetic.
     /// It is the path a worried person reaches for from a pocket, and it is deliberately the
     /// one path that cannot be wrong about which row it is on, because it is not on a row.
@@ -798,6 +803,13 @@ protocol AgentDialogDriver {
     /// presses nothing when it cannot find it.
     @discardableResult
     func deny(_ injector: TextInjecting) -> Bool
+}
+
+extension AgentDialogDriver {
+    /// Defaulted, unlike `allowRow`: a missing answer here adds no keypress, it only fails to
+    /// refuse one. Claude is the agent whose permission cards are named by a hook log rather than
+    /// by the screen, so it is the one that can be wrong about which dialog is up.
+    func showsQuestion(inViewport viewport: String) -> Bool { false }
 }
 
 /// Whether a failed turn is worth retrying, and what revives it. See

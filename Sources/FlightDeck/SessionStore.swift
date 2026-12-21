@@ -10214,13 +10214,25 @@ final class SessionStore: ObservableObject {
                 recordEarlyAbort(.unreadableBeforePress)
                 return .unreadableScreen
             }
+            // **The card said permission; the screen must not say question.** `open` is a claim
+            // built from the hook log and the transcripts, and it has been wrong about which of
+            // two dialogs is drawn: on 2026-12-20 an Allow for a subagent's Bash call pressed
+            // Return on the main agent's question and chose its first option for the person.
+            // Asked again after the move, since the settle leaves time for a dialog to change.
+            guard !driver.showsQuestion(inViewport: viewport) else {
+                recordEarlyAbort(.allowOnQuestion, injector: injector)
+                return .unreadableScreen
+            }
             guard let current = driver.focusedRow(inViewport: viewport) else {
                 recordEarlyAbort(.noFocusedRow, injector: injector)
                 return .unreadableScreen
             }
             return drive(
                 from: current, to: driver.allowRow,
-                confirm: { driver.focusedRow(inViewport: $0) == driver.allowRow },
+                confirm: {
+                    driver.focusedRow(inViewport: $0) == driver.allowRow
+                        && !driver.showsQuestion(inViewport: $0)
+                },
                 driver: driver, injector: injector, id: id, token: token,
                 settleRetries: agent == .codex ? 9 : 0
             )
@@ -12454,9 +12466,16 @@ final class SessionStore: ObservableObject {
         for change in changes {
             switch change {
             case .raised(let conversation, let dialog):
+                // A new front where another call was named means that call was answered: a
+                // request joining the queue never moves the front.
+                if let was = pendingDialogs[conversation], was != dialog {
+                    dialogAnsweredAt[conversation] = now()
+                }
                 pendingDialogs[conversation] = dialog
                 pendingDialogRaisedAt[conversation] = now()
-            case .cleared(let conversation): pendingDialogs[conversation] = nil
+            case .cleared(let conversation):
+                pendingDialogs[conversation] = nil
+                dialogAnsweredAt[conversation] = now()
             case .promptSubmitted(let conversation, let at):
                 // A subagent's dialog outlives the parent's next turn — see
                 // `DialogAttribution`'s UserPromptSubmit case, which also reports the new
@@ -12485,10 +12504,13 @@ final class SessionStore: ObservableObject {
     /// recommits while the tab still reads `busy`. A rule of "clear while not waiting" would
     /// erase every fresh attribution in that window, before the wait it belongs to began.
     ///
-    /// **Two edges that are not this dialog's, and are skipped.**
+    /// **Three edges that are not this dialog's, and are skipped.**
     /// - A reason filling in where there was none (`waitingFor` nil or empty → a value) is the
     ///   same wait: the registry may write `waiting` before it writes why. Only a change between
     ///   two non-empty reasons is a new wait.
+    /// - An edge within `answeredDialogGrace` of a dialog leaving the queue because it was
+    ///   answered is that dialog's, which has been retired already. Whatever is named now is the
+    ///   next dialog.
     /// - A dialog raised within `dialogRetireGrace` of the edge belongs to the NEXT wait. With
     ///   back-to-back dialogs, B's PermissionRequest is ingested on the same 500ms tick as a
     ///   registry read that still says `busy`; the waiting → busy edge is A's. Retiring on it
@@ -12505,6 +12527,8 @@ final class SessionStore: ObservableObject {
             let conversation = repos[at.repo].sessions[at.session].pinnedConversationID
             if let raised = pendingDialogRaisedAt[conversation],
                now.timeIntervalSince(raised) < Self.dialogRetireGrace { continue }
+            if let answered = dialogAnsweredAt[conversation],
+               now.timeIntervalSince(answered) < Self.answeredDialogGrace { continue }
             // The watcher persists its attribution across launches; an ended wait must not
             // come back as a restored dialog on the next one. Only the dialog on screen is
             // retired: one queued behind it (a parallel call's) is the next one claude draws.
@@ -12531,6 +12555,7 @@ final class SessionStore: ObservableObject {
         guard next != current else { return }
         pendingDialogs[conversation] = next
         pendingDialogRaisedAt[conversation] = next == nil ? nil : now()
+        dialogAnsweredAt[conversation] = now()
         recommitStatuses()
     }
 
@@ -12539,6 +12564,18 @@ final class SessionStore: ObservableObject {
 
     /// When each conversation's pending dialog was ingested, for `dialogRetireGrace`.
     private var pendingDialogRaisedAt: [UUID: Date] = [:]
+
+    /// How long after an answer an edge is still taken for the answered dialog's.
+    ///
+    /// claude writes a wait's end to its status file well after the answer: median 1.6 s, 95th
+    /// percentile 4.3 s over the 705 phone answers in the prompt log (2026-12-21). With only the
+    /// 1 s above, 505 of those edges came too late to be excused, and any of them could retire
+    /// the NEXT dialog, still on screen. Someone who answers that next dialog in the terminal
+    /// inside this window leaves its entry until its `PostToolUse`.
+    static let answeredDialogGrace: TimeInterval = 5.0
+
+    /// When each conversation last had a dialog answered: by the Mac, or as the hook log saw it.
+    private var dialogAnsweredAt: [UUID: Date] = [:]
 
     /// Fans one hook-log tick out to every live claude runtime. The log carries no account —
     /// only the conversation id each `ClaudeRuntime.sources` is keyed by — so unlike
@@ -14635,6 +14672,8 @@ struct AnswerAbort: Equatable {
         case noInjector          = "no-injector"
         case tabBusy             = "tab-busy"
         case allowNotPermission  = "allow-not-permission"
+        /// `.allow` for a permission dialog, with a question on screen instead.
+        case allowOnQuestion     = "allow-on-question"
         case noFocusedRow        = "no-focused-row"
         case setNotQuestion      = "set-not-question"
         case setCountMismatch    = "set-count-mismatch"

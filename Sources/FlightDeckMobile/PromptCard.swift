@@ -223,27 +223,6 @@ struct PromptCard: View {
         exhausted && allowsAbort && !hasCard && activity == "waiting" && call == .noPrompt
     }
 
-    /// Forget every choice made for an earlier dialog. See `picks`.
-    private func adopt(_ call: String) {
-        guard picksFor != call else { return }
-        picks = [:]
-        typed = [:]
-        page = 0
-        picksFor = call
-    }
-
-    /// Record a tap. Single-select replaces; multiSelect toggles.
-    private func choose(question: Int, option: Int, multiSelect: Bool, call: String) {
-        adopt(call)
-        var chosen = picks[question, default: []]
-        if multiSelect {
-            if chosen.contains(option) { chosen.remove(option) } else { chosen.insert(option) }
-        } else {
-            chosen = [option]
-        }
-        picks[question] = chosen
-    }
-
     /// Back, and the button that either advances or commits.
     ///
     /// **The commit only appears on the last question**, and only lights once every question
@@ -254,19 +233,20 @@ struct PromptCard: View {
     private func navigation(
         call: String, questions: [PromptQuestion], index: Int, isLast: Bool, enabled: Bool
     ) -> some View {
-        let complete = picksFor == call
-            && questions.indices.allSatisfy { !picks[$0, default: []].isEmpty }
-        let answeredHere = !picks[index, default: []].isEmpty
+        let draft = drafts[call]
+        let complete = questions.indices.allSatisfy { !draft.picks[$0, default: []].isEmpty }
+        let answeredHere = !draft.picks[index, default: []].isEmpty
         HStack(spacing: 8) {
             if index > 0 {
-                Button { page = index - 1 } label: {
+                Button { drafts[call].page = index - 1 } label: {
                     Label("Back", systemImage: "chevron.left").font(.footnote)
                 }
                 .buttonStyle(.bordered)
             }
             if isLast {
                 Button {
-                    model.answerSet(Self.selections(for: questions, picks: picks, typed: typed),
+                    model.answerSet(Self.selections(for: questions, picks: draft.picks,
+                                                     typed: draft.typed),
                                     to: call)
                 } label: {
                     Text(questions.count == 1 ? "Send answer" : "Send answers")
@@ -275,7 +255,7 @@ struct PromptCard: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(!enabled || !complete)
             } else {
-                Button { page = index + 1 } label: {
+                Button { drafts[call].page = index + 1 } label: {
                     Text("Next").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -406,20 +386,10 @@ struct PromptCard: View {
         return summary
     }
 
-    /// What the reader has chosen so far, per question.
-    ///
-    /// **Keyed by the call, and cleared when it changes.** A set is answered as a unit, so the
-    /// choices have to live somewhere between taps — and if they survived into the NEXT dialog
-    /// the reader would be one tap from submitting answers they picked for a question they are
-    /// no longer looking at.
-    @State private var picks: [Int: Set<Int>] = [:]
-    @State private var picksFor: String?
-    /// What the reader has typed into each question's "Type something" field. Cleared with
-    /// the picks; whether the row counts as picked lives in `picks`, as its row index.
-    @State private var typed: [Int: String] = [:]
-    /// Which question is on screen. Reset with the picks, for the same reason: a page left
-    /// over from the last dialog would open this one part-way through.
-    @State private var page = 0
+    /// What the reader has chosen so far, per dialog. A set is answered as a unit, so the
+    /// choices have to live somewhere between taps; keyed by the call, so none of them can show
+    /// up under a question the reader has not seen. See `PromptDrafts`.
+    @State private var drafts = PromptDrafts()
     /// The card's own height, so its scroll view is never taller than what it holds. `nil`
     /// until first measured, which lets that one layout take whatever height it needs.
     @State private var cardHeight: CGFloat?
@@ -427,7 +397,7 @@ struct PromptCard: View {
     static let typedRowID = "prompt-typed-row"
     /// Whether the "Type something" field has the keyboard.
     @FocusState private var typingFocused: Bool
-    /// The call whose card the reader minimized. Keyed on the call, like `picks`, so the next
+    /// The call whose card the reader minimized. Keyed on the call, like `drafts`, so the next
     /// dialog opens expanded rather than inheriting a collapse made for a different question.
     @State private var minimizedFor: String?
     /// The sign-in page being shown in the in-app browser, or nil.
@@ -507,7 +477,7 @@ struct PromptCard: View {
             .frame(maxHeight: cardHeight)
             // A new question is a new decision: put the keyboard away, as the terminal does
             // when its cursor leaves the row, so the next question is read whole first.
-            .onChange(of: page) { typingFocused = false }
+            .onChange(of: drafts[open.callID].page) { typingFocused = false }
             // The field sits last in the card, so a card squeezed by the keyboard has it at the
             // clipped edge — half a field to type into. Brought into view once the keyboard
             // has settled, together with the row of buttons under it.
@@ -604,7 +574,8 @@ struct PromptCard: View {
             // The paging is the phone's own; nothing about the drive changes. Every answer is
             // collected here and sent as one command, which is what lets the Mac walk the whole
             // dialog in a single verified pass.
-            let index = min(page, questions.count - 1)
+            let draft = drafts[call]
+            let index = min(draft.page, questions.count - 1)
             let question = questions[index]
             let isLast = index == questions.count - 1
             // **No card answers on the tap, not even a lone single-select question.** A tap only
@@ -623,7 +594,7 @@ struct PromptCard: View {
                     // without paging through it.
                     ForEach(questions.indices, id: \.self) { dot in
                         Circle()
-                            .fill(picks[dot, default: []].isEmpty
+                            .fill(draft.picks[dot, default: []].isEmpty
                                   ? Color.secondary.opacity(0.3) : Color.orange)
                             .frame(width: 6, height: 6)
                     }
@@ -655,12 +626,8 @@ struct PromptCard: View {
 
             ForEach(Array(question.options.enumerated()), id: \.offset) { option, choice in
                 Button {
-                    choose(question: index, option: option,
-                           multiSelect: question.multiSelect, call: call)
-                    // Single-select advances by itself, the way the dialog does when you
-                    // press Enter on a row. A checkbox question cannot: the reader is not
-                    // finished until they say so.
-                    if !question.multiSelect, !isLast { page = index + 1 }
+                    drafts[call].choose(question: index, option: option,
+                                        multiSelect: question.multiSelect, isLast: isLast)
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(choice.label)
@@ -691,7 +658,7 @@ struct PromptCard: View {
                 // The tick is the only thing saying a tap registered, because the tap no
                 // longer sends anything.
                 .overlay(alignment: .trailing) {
-                    if picks[index, default: []].contains(option) {
+                    if draft.picks[index, default: []].contains(option) {
                         Image(systemName: question.multiSelect
                               ? "checkmark.square.fill" : "largecircle.fill.circle")
                             .font(.footnote)
@@ -823,21 +790,22 @@ extension PromptCard {
         question: PromptQuestion, index: Int, call: String, enabled: Bool
     ) -> some View {
         let row = question.options.count
-        let text = picksFor == call ? typed[index] ?? "" : ""
+        let text = drafts[call].typed[index] ?? ""
         HStack(spacing: 8) {
             let input = Binding(
                 get: { text },
                 set: { new in
-                    adopt(call)
-                    typed[index] = new
-                    var chosen = picks[index, default: []]
+                    var draft = drafts[call]
+                    draft.typed[index] = new
+                    var chosen = draft.picks[index, default: []]
                     if Self.typedAnswer(new) != nil {
                         if !question.multiSelect { chosen = [] }
                         chosen.insert(row)
                     } else {
                         chosen.remove(row)
                     }
-                    picks[index] = chosen
+                    draft.picks[index] = chosen
+                    drafts[call] = draft
                 }
             )
             Group {
@@ -848,7 +816,7 @@ extension PromptCard {
             .focused($typingFocused)
             .accessibilityIdentifier("prompt-typed-field")
             .submitLabel(.done)
-            if picks[index, default: []].contains(row) {
+            if drafts[call].picks[index, default: []].contains(row) {
                 Image(systemName: question.multiSelect
                       ? "checkmark.square.fill" : "largecircle.fill.circle")
                     .font(.footnote)

@@ -1896,7 +1896,11 @@ claude tab closes, so two logins' registries are never merged into one scan.
   cleared on `PostToolUse`, `UserPromptSubmit` and `SessionEnd`, and by `commitStatuses` on an
   observed end of the wait: the tab going from `waiting` to anything else (or losing its
   status), or a waiting tab's `waitingFor` changing. Never on "not waiting now":
-  `PermissionRequest` lands ~70ms before the registry flips the tab to `waiting`. Esc fires no hook, so
+  `PermissionRequest` lands ~70ms before the registry flips the tab to `waiting`. An end of wait
+  seen within 5s of an answer (`answeredDialogGrace`) is the answered dialog's and retires nothing:
+  claude reports it seconds late, when the next dialog is already up. Whatever the attribution
+  says, Allow presses nothing while the screen shows a question
+  (`AgentDialogDriver.showsQuestion`). Esc fires no hook, so
   `PromptService` also requires the call to be unresolved in the owning file. An attributed
   subagent call still unresolved in its own file is the open prompt (`openPromptAgent`). An
   unattributed open subagent call still refuses `subagent_prompt`. `answer(session:agent:…)`
