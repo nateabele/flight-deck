@@ -6235,3 +6235,14 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
   the first turn's two networks stay and the shortage gets worse. Fix: `addTeardownBlock` for each turn as it is made.
 - **The pool is still nearly full.** Most of the subnets belong to other projects' networks, some with no container. They
   were left alone; removing them is the owner's choice.
+
+## Phone question fix: what is left (2026-12-21)
+
+- **Not tried on a real phone or the live app.** The fix in 81e44d7d9 is proven by unit tests only. The card blink on
+  the wire is inferred (159 of 810 answered questions had 8+ records behind them), not observed: no log records a
+  `noPrompt` sent for an open call. Check by answering a multi-question set while a subagent writes.
+- **An answer edge later than 5s still retires the next dialog** (about 1 in 25 phone answers). A fix that keys the
+  retire on the answered call's id, not on a status edge, would close it.
+- **Two tests failed once under load (~20) in the full gate and passed alone:**
+  `HookShapeTests.testAnOldRunnerThatDoesNotFinishKeepsItsOrig` (IntakeKit, races a 3s sleep) and
+  `CloudWiringTests.testASnapshotWithCloudShowsTheIconAndACloudEventTogglesIt` (iOS, 3 assertions).
