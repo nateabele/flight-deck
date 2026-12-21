@@ -14,6 +14,9 @@ carried forward on trust.
   (vim) opens nothing visible, as the Editor tool already did.
 - **The find bar's match count comes from the page's `innerText`** and WebKit finds the match itself, so the two can differ.
 - **The phone's bookmark list still searches names only.** `BookmarkSearch` is in FleetKit, but the phone has no text to give it.
+- **The phone does not have master f13f27da7 yet.** The Release build succeeded on 2026-12-20, but the phone was not on the
+  Wi-Fi for 40 minutes. The last recorded phone install is df74f48b44. With the phone awake on this Wi-Fi, run
+  `./scripts/deploy-phone.sh --release`, then mark `FlightDeckMobile`.
 - **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.
 
 ## Control tower on the Mac: phrase set and what is left (2026-12-18)
