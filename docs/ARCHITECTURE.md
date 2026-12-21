@@ -3509,6 +3509,13 @@ show nothing and send nothing), `bookmarks.changed` (gated on `FleetCapability.b
 scrim, Esc, ↑/↓) and take every size and font from `OverlayStyle`, so the two cannot drift apart.
 Opening one closes the other. It does not depend on the sidebar being visible.
 
+**Its search ranks as ⌘K's does** (`BookmarkSearch`, in FleetKit): the title by `NameMatcher` tier, then
+every word in the other names, then every word in the document's text (with a snippet in place of
+the detail line), then a match in a long title. The list's own order breaks ties. The text is read
+off the main actor when the card opens (`BookmarkText`: Markdown and plain text as they are, a page
+without its markup, a PDF's text, the first 512 KB, cached by modification date), so text rows
+arrive late and only below the rows already drawn, as ⌘K's transcript hits do.
+
 **Margins.** Markdown is drawn by `BookmarkMarkdown` with one CSS variable for the side margins.
 `DocumentMargins` (a preference) is fixed points, a share of the window, or full width; the
 reader's Margins control restyles the open page in place. An HTML page keeps its own layout.

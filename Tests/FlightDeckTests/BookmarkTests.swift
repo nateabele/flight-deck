@@ -291,6 +291,22 @@ final class BookmarkServiceTests: XCTestCase {
         XCTAssertEqual(list.rows.count, 2)
     }
 
+    func testTheListFindsTitlesFirstThenTheTextInside() async throws {
+        let s = service()
+        now += 1
+        await absorb(s, try find(try write("reports/inside.md", "# Weekly notes\n\nThe zebra crossing moved.")))
+        now += 1
+        await absorb(s, try find(try write("reports/titled.md", "# Zebra plan\n\nNothing else.")))
+        let list = BookmarksListModel(service: s)
+        list.open()
+        list.query = "zebra"
+        XCTAssertEqual(list.rows.map(\.title), ["Zebra plan"], "before the text is read, only names match")
+        await list.textsRead()
+        XCTAssertEqual(list.rows.map(\.title), ["Zebra plan", "Weekly notes"])
+        XCTAssertEqual(list.hits.last?.snippet?.text, "# Weekly notes The zebra crossing moved.")
+        XCTAssertEqual(list.rows.first { $0.id == list.selected }?.title, "Zebra plan", "the highlight stays on the title match")
+    }
+
     func testNamingAnUnchangedDocumentAgainIsNotNews() async throws {
         let s = service(), path = try write("reports/a.md")
         await absorb(s, try find(path))
