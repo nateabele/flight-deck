@@ -870,7 +870,11 @@ final class ThreadRunnerTests: XCTestCase {
         try await until("both turns to start") { agent.gate.entered == 2 }
 
         try commands.append(.stopTurn(stopped))
-        try await until("the stopped turn to end") { store.turns(stopped).first?.endedAt != nil }
+        // Ending a turn saves the turn, then the thread's status: two writes. Waiting on the turn
+        // alone read the status between them, still `answering`, in a whole lane on a loaded Mac.
+        try await until("the stopped turn to end and its thread to settle") {
+            store.turns(stopped).first?.endedAt != nil && store.thread(stopped)?.status != .answering
+        }
         let turn = try XCTUnwrap(store.turns(stopped).first)
         XCTAssertEqual(turn.stopped, true)
         XCTAssertNil(turn.reply, "a stopped turn has no answer")

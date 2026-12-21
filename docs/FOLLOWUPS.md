@@ -5739,6 +5739,9 @@ way the retention tests do, so it still tests slot eviction rather than the reap
   It failed once in the full logic lane (2,672 passed): the thread was still `.answering` just after the
   stopped turn's `endedAt` was set. It then passed 3 of 3 runs alone. The test waits on `endedAt` but asserts
   the thread status, which is written after it. Wait on both, or write them in one transaction.
+  **Fixed in the test (2026-12-20):** it now waits for the turn to end and the thread to leave `answering`, then asserts
+  `open`. Shown by a 0.3 s pause put between the two writes for one run: the old test failed with the lane's message,
+  the new one passed.
 - **GitX leaked about 2,900 pipes** and used up the kernel's pipe memory (new pipes got 512 bytes).
   That stalled every `xcodebuild` at CreateBuildDescription until GitX quit. A 'Pipe Leak' tab is fixing
   it in `~/Projects/OpenSource/gitx` on a branch and writes `docs/pipe-leak-analysis.md` there.
@@ -6122,6 +6125,10 @@ A second intake works on its own branch, and its waves land on main through the 
   intakes (`WireIntakeSummary.sessions`); the Mac reads the tab's own stamp.
 - **`AgentLoginProxyTests.testManyLargeBodiesToAStalledUpstreamStayBounded` crashed the logic lane once**, with this
   Mac's load average near 95. The class passed alone straight after.
+  **Its "threads stay bounded" failures (+65, +81 against 40) were the test's own threads (2026-12-20):** it counted its
+  64 client threads and its sampler. The proxy had 16, its cap. On a busy Mac the 48 clients over the cap are not yet
+  turned away when a sample is taken, so up to all 64 were counted. The test now leaves out the threads it starts, and
+  the limit stays 40. With a cap of 64 it fails (+71).
 - **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation` is worse on master**: 20
   re-diffs for 20 updates, where the note above says 2.
 - **hostd was not rebuilt.** FleetKit changed, but no file the Linux host compiles did.

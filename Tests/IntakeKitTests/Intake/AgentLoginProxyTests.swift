@@ -154,13 +154,17 @@ final class AgentLoginProxyTests: XCTestCase {
     /// The reviewer's first load: many connections each streaming a large body to an upstream
     /// that accepts and never reads. Measured as this process's footprint and threads (the proxy
     /// runs in it, as it does in the helper): bounded by the connection cap and backpressure.
+    /// The threads counted are those the test did not start: its 64 clients and its sampler are
+    /// left out, because how many of them are alive at a sample depends on how busy the Mac is (up
+    /// to all 64: +65 and +81 in loaded runs, with the proxy at its cap of 16), not on the proxy.
     func testManyLargeBodiesToAStalledUpstreamStayBounded() throws {
         Self.raiseFileLimit()
         let hole = try XCTUnwrap(BlackHole())
         defer { hole.stop() }
         let p = try limitedProxy("b.sock", upstreamPort: hole.port)
         defer { p.stop() }
-        let before = (Self.footprint(), Self.threads())
+        let own = OwnThreads()
+        let before = (Self.footprint(), Self.threads(notStartedBy: own))
         let body = 32 * 1024 * 1024
         let chunk = [UInt8](repeating: 0, count: 1 << 20)
         let group = DispatchGroup()
@@ -168,12 +172,12 @@ final class AgentLoginProxyTests: XCTestCase {
         // The peak while the load runs, sampled every 100 ms.
         let peak = Peak()
         let sampling = Flag()
-        Thread.detachNewThread {
-            while !sampling.isSet { peak.see(footprint: Self.footprint(), threads: Self.threads()); usleep(100_000) }
+        own.start {
+            while !sampling.isSet { peak.see(footprint: Self.footprint(), threads: Self.threads(notStartedBy: own)); usleep(100_000) }
         }
         for _ in 0..<64 {
             group.enter()
-            Thread.detachNewThread { [self] in
+            own.start { [self] in
                 defer { group.leave() }
                 let fd = connectUnix(p.socketPath)
                 guard fd >= 0 else { return }
@@ -271,6 +275,25 @@ final class AgentLoginProxyTests: XCTestCase {
         for i in 0..<Int(count) { mach_port_deallocate(mach_task_self_, list[i]) }
         vm_deallocate(mach_task_self_, vm_address_t(bitPattern: list), vm_size_t(Int(count) * MemoryLayout<thread_t>.stride))
         return Int(count)
+    }
+
+    /// This process's threads, less those `own` started that are still alive.
+    private static func threads(notStartedBy own: OwnThreads) -> Int {
+        var list: thread_act_array_t?
+        var count: mach_msg_type_number_t = 0
+        guard task_threads(mach_task_self_, &list, &count) == KERN_SUCCESS, let list else { return -1 }
+        var others = 0
+        for i in 0..<Int(count) {
+            var info = thread_identifier_info_data_t()
+            var size = mach_msg_type_number_t(MemoryLayout<thread_identifier_info_data_t>.size / MemoryLayout<natural_t>.size)
+            let kr = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(size)) { thread_info(list[i], thread_flavor_t(THREAD_IDENTIFIER_INFO), $0, &size) }
+            }
+            if kr != KERN_SUCCESS || !own.contains(info.thread_id) { others += 1 }
+            mach_port_deallocate(mach_task_self_, list[i])
+        }
+        vm_deallocate(mach_task_self_, vm_address_t(bitPattern: list), vm_size_t(Int(count) * MemoryLayout<thread_t>.stride))
+        return others
     }
 
     static func footprint() -> Int {
@@ -772,4 +795,33 @@ private final class Flag: @unchecked Sendable {
     private var on = false
     func set() { lock.lock(); on = true; lock.unlock() }
     var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
+}
+
+/// The threads a test starts for its own load, by kernel thread id. The id is taken by the
+/// starting thread as soon as the thread exists, not by the new thread once it runs: on a loaded
+/// Mac a thread can exist a long while before it runs, and would be counted as the proxy's.
+private final class OwnThreads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ids = Set<UInt64>()
+
+    private final class Body {
+        let run: () -> Void
+        init(_ run: @escaping () -> Void) { self.run = run }
+    }
+
+    func start(_ body: @escaping () -> Void) {
+        var thread: pthread_t?
+        let context = Unmanaged.passRetained(Body(body)).toOpaque()
+        let made = pthread_create(&thread, nil, { context in
+            Unmanaged<Body>.fromOpaque(context).takeRetainedValue().run()
+            return nil
+        }, context)
+        guard made == 0, let thread else { Unmanaged<Body>.fromOpaque(context).release(); return }
+        var id: UInt64 = 0
+        pthread_threadid_np(thread, &id)
+        lock.lock(); ids.insert(id); lock.unlock()
+        pthread_detach(thread)
+    }
+
+    func contains(_ id: UInt64) -> Bool { lock.lock(); defer { lock.unlock() }; return ids.contains(id) }
 }
