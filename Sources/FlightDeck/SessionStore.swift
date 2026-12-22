@@ -1724,10 +1724,10 @@ final class SessionStore: ObservableObject {
     /// is logged in the search index. Then the tab is restamped and the agent resumed under the
     /// new home.
     /// The draft read before the old agent goes is pasted back once the new composer is up
-    /// (`pendingDrafts`). `continuing` queues `accountSwitchContinuePrompt` for the resumed agent:
-    /// the move cut work short, and the user asked for it to carry on, not to start over.
+    /// (`pendingDrafts`). `continuation` is queued for the resumed agent when the last turn did not
+    /// finish: the user asked for the work to carry on, not to sit at an empty composer.
     private func rollOver(_ id: UUID, to account: AgentAccount, resolution: AccountResolution, draft: String,
-                          origin: RolloverOrigin = .thaw, continuing: Bool = false) async {
+                          origin: RolloverOrigin = .thaw, continuation: String? = nil) async {
         defer { moving[id] = nil }
         // A failed move leaves the old agent running: a thawed one is woken where it sat, a
         // live one was never stopped.
@@ -1738,7 +1738,7 @@ final class SessionStore: ObservableObject {
             accountResolver?.release(resolution)
             return stayPut()
         }
-        var draft = draft, continuing = continuing
+        var draft = draft, continuation = continuation
         var copied: Session?
         for attempt in 1...Self.accountSwitchCopyAttempts {
             let settledBeforeCopy = agentSettled(id)
@@ -1766,7 +1766,7 @@ final class SessionStore: ObservableObject {
             guard origin == .requested, settledBeforeCopy, !agentSettled(id),
                   attempt < Self.accountSwitchCopyAttempts else { break }
             let wound = await windDown(id)
-            continuing = true
+            continuation = Self.accountSwitchContinuePrompt
             if let read = wound.draft { draft = read }
         }
         guard let moved = copied else { accountResolver?.release(resolution); return }
@@ -1876,8 +1876,8 @@ final class SessionStore: ObservableObject {
         }
         // Typed by `flushPendingPrompts` once the resumed composer is up, and dropped there if
         // the resumed agent picks its turn back up on its own (`cancelSupersededPrompts`).
-        if continuing {
-            pendingPrompts[id] = DeferredPrompt(text: Self.accountSwitchContinuePrompt,
+        if let continuation {
+            pendingPrompts[id] = DeferredPrompt(text: continuation,
                                                 deadline: now().addingTimeInterval(Self.resumePromptWindow))
         }
         switch origin {
@@ -2076,10 +2076,13 @@ final class SessionStore: ObservableObject {
             return WireAccountSwitchResult(ok: true, message: "Already on “\(account.displayName)”.")
         case .move(let account, let note):
             moving[id] = WireSessionMove.account
+            // Read now as well as after the wind-down: the command that asked can itself read as
+            // progress in the transcript and clear the failure before the move starts.
+            let lastTurnFailed = apiErrors[id] != nil
             // Not inline: the reply must be on its way first.
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: self?.accountSwitchDelay ?? .zero)
-                await self?.beginRequestedMove(id, to: account)
+                await self?.beginRequestedMove(id, to: account, lastTurnFailed: lastTurnFailed)
             }
             let message = "Moving this conversation to “\(account.displayName)”. Anything still running stops first and picks up again there."
             return WireAccountSwitchResult(ok: true, message: note.map { "\($0) \(message)" } ?? message,
@@ -2164,6 +2167,11 @@ final class SessionStore: ObservableObject {
         "Keep going. Flight Deck just moved this conversation to another account, which interrupted your last turn "
         + "and stopped any background tasks or subagents it had running. Restart anything that is still needed."
 
+    /// Typed into a moved conversation whose last turn had already died on an API error: a spent
+    /// or refused account, usually, which is why the user moved it.
+    static let accountSwitchRetryPrompt =
+        "Keep going. Your last turn stopped on an API error, and Flight Deck has moved this conversation to another account."
+
     /// Whether the agent itself has nothing in flight a move would cut short: idle at its
     /// composer, or "waiting" on nothing a person can answer (`answerless` — claude's status
     /// while only a background subagent runs). Read from `agentActivity`, never `activity`,
@@ -2238,7 +2246,12 @@ final class SessionStore: ObservableObject {
     /// winds the tab down, reads its composer while the agent can still be read, and rolls over.
     /// Never abandons the move: a turn that will not end is killed with its agent, and the
     /// resumed agent is told to carry on.
-    private func beginRequestedMove(_ id: UUID, to account: AgentAccount) async {
+    ///
+    /// A tab at rest is not always a tab that finished. A turn that died on an API error leaves
+    /// the agent idle with nothing for `windDown` to cut short, and a spent or refused account is
+    /// the usual reason to switch, so that tab is told to carry on too (`lastTurnFailed`, as of
+    /// the request). A turn that finished is left alone.
+    private func beginRequestedMove(_ id: UUID, to account: AgentAccount, lastTurnFailed: Bool) async {
         guard session(for: id) != nil else { moving[id] = nil; return }
         let wound = await windDown(id)
         guard let session = session(for: id) else { moving[id] = nil; return }
@@ -2258,8 +2271,10 @@ final class SessionStore: ObservableObject {
         // No lease on the resolution: the tail of `rollOver` takes it with `reacquire`, which
         // leases only when the project's assigned hosted pool lists the new account.
         let resolution = AccountResolution(agent: session.agent, account: account, source: .assigned)
+        let continuation: String? = wound.cutShort ? Self.accountSwitchContinuePrompt
+            : lastTurnFailed || apiErrors[id] != nil ? Self.accountSwitchRetryPrompt : nil
         await rollOver(id, to: account, resolution: resolution, draft: wound.draft ?? "", origin: .requested,
-                       continuing: wound.cutShort)
+                       continuation: continuation)
     }
 
     /// Why a requested move (`flightdeck move`, `/switch-account`) did nothing.

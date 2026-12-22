@@ -2295,7 +2295,11 @@ copied is wound down and the copy redone (up to `accountSwitchCopyAttempts`). Wh
 anything short — a turn it interrupted, or background subagents and shells, which die with the
 process — `rollOver` queues `accountSwitchContinuePrompt` in `pendingPrompts`, typed once the
 resumed composer is up (the draft waits for it, so the two are never submitted together) and
-dropped if the resumed agent picks its turn back up itself (`cancelSupersededPrompts`). The old lease is released with the old
+dropped if the resumed agent picks its turn back up itself (`cancelSupersededPrompts`). A tab whose
+last turn died on an API error (`apiErrors`, read at the request and again after the wind-down) is
+idle with nothing to cut short, yet a spent or refused account is the usual reason to switch, so it
+gets `accountSwitchRetryPrompt` the same way (2026-12-21). A tab whose last turn finished is not
+typed into. The old lease is released with the old
 process and the new account is leased by `reacquire` only when the project's assigned hosted pool
 lists it. Naming is `AccountResolver.switchDecision` (`Agents/AccountSwitch.swift`): a target is an
 account's email, name or id, or a pool's label or id (exact, case-insensitive), among the tab's

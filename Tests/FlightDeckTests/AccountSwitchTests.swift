@@ -499,6 +499,47 @@ final class AccountSwitchTests: XCTestCase {
         XCTAssertEqual(rig.store.pendingDrafts[rig.tab.id]?.text, "typed mid-turn", "the draft still comes along")
     }
 
+    /// Reported 2026-12-21: a turn died on the account ("can't use your Claude subscription"),
+    /// which left the tab idle, so the move found nothing running and the resumed agent sat at
+    /// an empty composer until the user typed "Keep going". A dead account is the usual reason
+    /// to switch at all.
+    func testATabWhoseLastTurnFailedContinuesOnTheNewAccount() async {
+        let rig = rig()
+        let composer = Composer("❯\u{a0}half a thought")
+        rig.store.injectorOverride = composer
+        rig.store.apply(.apiError(SessionAPIError(status: 403, kind: "oauth_org_not_allowed")), to: rig.tab.id)
+        XCTAssertTrue(rig.store.requestAccountSwitch(rig.tab.id, target: "Second").ok)
+        await settle(rig)
+        XCTAssertEqual(session(rig)?.accountID, rig.second.id)
+        XCTAssertEqual(composer.escapes, 0, "nothing was running to interrupt")
+        XCTAssertEqual(rig.store.pendingPrompts[rig.tab.id]?.text, SessionStore.accountSwitchRetryPrompt)
+        XCTAssertEqual(rig.store.pendingDrafts[rig.tab.id]?.text, "half a thought", "the draft still comes along")
+    }
+
+    /// The command that asks for the move can itself read as progress and clear the failure
+    /// before the move starts (an agent whose hook or command writes a user record).
+    func testAFailureClearedByTheSwitchCommandItselfStillContinues() async {
+        let rig = rig()
+        rig.store.injectorOverride = Composer("❯")
+        rig.store.apply(.apiError(SessionAPIError(status: 429, kind: "rate_limit")), to: rig.tab.id)
+        XCTAssertTrue(rig.store.requestAccountSwitch(rig.tab.id, target: "Second").ok)
+        rig.store.apply(.apiError(nil), to: rig.tab.id)
+        await settle(rig)
+        XCTAssertEqual(rig.store.pendingPrompts[rig.tab.id]?.text, SessionStore.accountSwitchRetryPrompt)
+    }
+
+    /// A finished turn is not restarted: there is nothing to carry on with.
+    func testATabWhoseLastTurnFinishedIsNotTypedInto() async {
+        let rig = rig()
+        rig.store.injectorOverride = Composer("❯")
+        rig.store.apply(.apiError(SessionAPIError(status: 529, kind: "overloaded")), to: rig.tab.id)
+        rig.store.apply(.apiError(nil), to: rig.tab.id)
+        XCTAssertTrue(rig.store.requestAccountSwitch(rig.tab.id, target: "Second").ok)
+        await settle(rig)
+        XCTAssertEqual(session(rig)?.accountID, rig.second.id)
+        XCTAssertNil(rig.store.pendingPrompts[rig.tab.id])
+    }
+
     func testASwarmAgentIsRefused() {
         let rig = rig()
         let swarm = SwarmRig()
