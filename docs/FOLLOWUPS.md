@@ -6246,3 +6246,5 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
 - **Two tests failed once under load (~20) in the full gate and passed alone:**
   `HookShapeTests.testAnOldRunnerThatDoesNotFinishKeepsItsOrig` (IntakeKit, races a 3s sleep) and
   `CloudWiringTests.testASnapshotWithCloudShowsTheIconAndACloudEventTogglesIt` (iOS, 3 assertions).
+- **The phone does not have the fix yet.** `deploy-phone.sh --release` built master 4bbfb939b, but the phone (Mobile3)
+  was not reachable after 60s. Run it again when the phone is awake and on the same network.
