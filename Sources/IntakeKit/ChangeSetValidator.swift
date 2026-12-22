@@ -12,6 +12,10 @@ public enum ValidationError: Equatable, Sendable {
     case needDependsOnNeed(need: String, on: String)
     /// An `inferred` or `blocked` need with no evidence. `tempId` is the need's.
     case needWithoutEvidence(String)
+    /// A field the task tracker (`br`) refuses: a title over 500 characters, a priority outside
+    /// 0 to 4, a type over 50 characters, a negative estimate (`BeadFieldRules`). `reason` is in
+    /// the human's words. Labels never land here: the validator normalizes them instead.
+    case beadFieldRefused(op: Int, field: String, reason: String)
 }
 public struct ValidationErrors: Error, Equatable, Sendable { public let errors: [ValidationError] }
 
@@ -36,6 +40,8 @@ extension ValidationError {
             "an addEdge of kind blocks makes the need `\(need)` depend on the need `\(on)`; a need depends on nothing, so remove it or merge the two needs"
         case .needWithoutEvidence(let t):
             "the need tempId `\(t)` has source inferred or blocked but no `evidence`; quote the exact task text that implies it"
+        case .beadFieldRefused(let op, let field, let reason):
+            "op \(op)'s `\(field)` would be refused by the task tracker: \(reason)"
         }
     }
     /// The same failure for the human, when the corrected change set fails too (spec §11): in
@@ -54,6 +60,7 @@ extension ValidationError {
         case .needEdgeBackwards: "a need was made to wait on the task that needs it"
         case .needDependsOnNeed: "a need was made to wait on another need"
         case .needWithoutEvidence: "a need the planner found has no quote saying why it is needed"
+        case .beadFieldRefused(_, _, let reason): reason
         }
     }
 }
@@ -124,9 +131,29 @@ public enum ChangeSetValidator {
             if let accepted, accepted.ops.contains(cs.ops[i]) { return }
             errors.append(.estimateOutOfRange(op: i, minutes: minutes))
         }
+        // br's own field rules, for the ops a round wrote. An op an earlier round accepted is left
+        // to the release gate (`BeadFieldRules.problems`), which blocks release with the reason
+        // instead of failing the whole review's read.
+        for problem in BeadFieldRules.problems(in: cs) where problem.field != "labels" && written(problem.op) {
+            errors.append(.beadFieldRefused(op: problem.op, field: problem.field, reason: problem.reason))
+        }
+        // Labels br refuses are rewritten, never failed: a label is a tag, `mlt/editor` means what
+        // `mlt-editor` means, and a correction round costs a model turn to change one character.
+        // Every op, accepted or not, since a plan written before this rule must still release.
+        var relabeled: [String: (to: String?, count: Int)] = [:]
+        var relabelOrder: [String] = []
         for (i, op) in cs.ops.enumerated() {
             switch op {
             case .createBead(var bead):
+                let normalized = BeadFieldRules.normalizedLabels(bead.labels)
+                if normalized != bead.labels {
+                    for label in bead.labels where BeadFieldRules.labelProblem(label) != nil {
+                        if relabeled[label] == nil { relabelOrder.append(label) }
+                        relabeled[label] = (BeadFieldRules.normalizedLabel(label), (relabeled[label]?.count ?? 0) + 1)
+                    }
+                    bead.labels = normalized
+                    ops[i] = .createBead(bead)
+                }
                 checkEstimate(bead.estimateMinutes, op: i)
                 if let need = bead.need, need.source != .declared, written(i),
                    need.evidence?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
@@ -189,6 +216,13 @@ public enum ChangeSetValidator {
             }
         }
         if hasCycle(blocking) { errors.append(.cycle) }
+        for label in relabelOrder {
+            guard let (to, count) = relabeled[label] else { continue }
+            let tasks = count == 1 ? "1 task" : "\(count) tasks"
+            let rule = "the task tracker allows only letters, digits, -, _ and : in a label, up to \(BeadFieldRules.maxLabelLength) characters"
+            warnings.append(to.map { "The label \u{201C}\(label)\u{201D} on \(tasks) becomes \u{201C}\($0)\u{201D}: \(rule)" }
+                            ?? "The label \u{201C}\(label)\u{201D} on \(tasks) is dropped: \(rule)")
+        }
         var checked = cs
         checked.ops = ops
         return errors.isEmpty ? .success(ValidatedChangeSet(changeSet: checked, heldOpIndices: held, warnings: warnings))

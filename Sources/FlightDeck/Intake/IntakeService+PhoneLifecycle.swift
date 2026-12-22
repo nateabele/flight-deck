@@ -21,6 +21,7 @@ extension IntakeService {
         case .releasing: return refuse("release_in_progress", id)
         case .released, .partiallyReleased: return refuse("intake_released", id)
         case .discarded: return refuse("intake_moved_on", id)
+        case .review where i.priorRelease != nil: return refuse("intake_released", id)
         case .triaging, .needsAnswers, .awaitingChoice, .shaping, .parked, .review, .failed, .interrupted: break
         }
         guard discard(id) else { return refuse("release_in_progress", id) }

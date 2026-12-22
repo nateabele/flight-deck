@@ -247,6 +247,7 @@ extension BugReportShape {
         each(.length, "title", "description", "acceptance"), each(.count, "labels"),
         ["need": all(each(.code, "kind"), each(.length, "evidence"), ["source": .text, "any_of": .list(all(each(.length, "label"), ["probe": probe])), "probe": probe])])
     static let seatConfig = all(each(.code, "persona", "effort", "harness", "model"), ["choice": modelChoice, "fallback": modelChoice])
+    static let releaseRecord = all(each(.date, "releasedAt"), each(.number, "appliedSteps"), ["idMap": .map(.reference, .task), "error": .error, "warnings": .list(.quoting), "untold": .list(.task)])
     static let intake = all(
         each(.id, "id"), each(.place, "projectPath"), each(.date, "createdAt"), each(.code, "state", "recommended", "chosenPreset", "estimateBasis"), each(.number, "lastReestimatedWave"),
         each(.length, "title", "intent", "recommendationReason"), each(.error, "failure", "rawFailureOutput"),
@@ -258,7 +259,7 @@ extension BugReportShape {
             each(seatConfig, "synthesizer", "reviewer", "crossReviewer", "integrator", "polisher", "encoder")),
          "changeSet": all(each(.date, "graphObservedAt"), ["ops": .list(op)]),
          "reviewPatch": all(["remove": .list(.number), "replace": .list(all(each(.number, "index"))), "add": .list(all(each(.code, "op"), each(.reference, "tempId")))]),
-         "release": all(each(.date, "releasedAt"), each(.number, "appliedSteps"), ["idMap": .map(.reference, .task), "error": .error, "warnings": .list(.quoting), "untold": .list(.task)]),
+         "release": releaseRecord, "priorRelease": releaseRecord,
          "swarmIDs": .list(.id), "reestimatedWaves": .list(.number)])
 
     static let diagnosis = all(each(.code, "category"), ["action": .text, "detail": .error])

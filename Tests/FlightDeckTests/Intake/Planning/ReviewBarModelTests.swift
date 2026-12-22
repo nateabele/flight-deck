@@ -246,4 +246,19 @@ final class ReviewBarModelTests: XCTestCase {
         XCTAssertNotNil(ReviewBarModel.current(ReleaseReview(intake: intake, drift: [:], summary: "", canRelease: true), for: intake))
         XCTAssertNil(ReviewBarModel.current(nil, for: intake))
     }
+
+    /// A field br would refuse blocks Release and names the task; a dropped op's doesn't, and a
+    /// label br refuses doesn't either, since validation rewrites it.
+    func testAFieldTheTaskTrackerRefusesBlocksRelease() {
+        let bad: [ChangeOp] = [
+            .createBead(NewBead(tempId: "t1", title: "Editor", priority: 7, description: "", labels: ["mlt/editor"])),
+            .createBead(NewBead(tempId: "t2", title: "Render", description: "", labels: ["mlt/render"])),
+        ]
+        let blocked = ReviewBarModel(ops: bad, drift: [:], dropped: [], titles: [:])
+        XCTAssertFalse(blocked.canRelease)
+        XCTAssertEqual(blocked.releaseHelp,
+                       "Release is blocked: the task tracker would refuse \u{201C}Editor\u{201D}: priority 7 is out of range; the task tracker takes 0 to 4. Edit it first.")
+        XCTAssertEqual(blocked.trackerProblems.count, 1)
+        XCTAssertTrue(ReviewBarModel(ops: bad, drift: [:], dropped: [0], titles: [:]).canRelease)
+    }
 }

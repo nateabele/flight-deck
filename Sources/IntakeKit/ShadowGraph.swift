@@ -192,13 +192,14 @@ public struct ShadowGraph: Sendable {
     }
 
     private func create(_ bead: NewBead, dbPath: String, cwd: URL) async throws -> String {
-        var args = ["create", "--title", bead.title, "-t", bead.type, "-p", String(bead.priority),
-                    "--description", bead.description]
+        // `BeadFieldRules.option`: a title or description starting with `-` would read as a flag.
+        var args = ["create"] + BeadFieldRules.option("--title", bead.title) + BeadFieldRules.option("-t", bead.type)
+            + ["-p", String(bead.priority)] + BeadFieldRules.option("--description", bead.description)
         // `--acceptance`, not `--acceptance-criteria` (the flag `update` below uses) — the
         // same alias split `BeadWriter.run(_:)` documents for the real writer, verified live
         // against `br 0.6.0 --help create`/`--help update`.
-        if let acceptance = bead.acceptance { args += ["--acceptance", acceptance] }
-        if !bead.labels.isEmpty { args += ["-l", bead.labels.joined(separator: ",")] }
+        if let acceptance = bead.acceptance { args += BeadFieldRules.option("--acceptance", acceptance) }
+        if !bead.labels.isEmpty { args += BeadFieldRules.option("-l", bead.labels.joined(separator: ",")) }
         if let minutes = bead.estimateMinutes { args += ["-e", "\(minutes)"] }
         args += ["--actor", Self.actor, "--json"]
         let stdout = try await run(args, dbPath: dbPath, cwd: cwd, label: "create \(bead.tempId)")
@@ -216,9 +217,9 @@ public struct ShadowGraph: Sendable {
 
     private func update(_ id: String, set: FieldSet, dbPath: String, cwd: URL) async throws {
         var args = ["update", id]
-        if let title = set.title { args += ["--title", title] }
-        if let value = set.description { args += ["--description", value] }
-        if let acceptance = set.acceptance { args += ["--acceptance-criteria", acceptance] }
+        if let title = set.title { args += BeadFieldRules.option("--title", title) }
+        if let value = set.description { args += BeadFieldRules.option("--description", value) }
+        if let acceptance = set.acceptance { args += BeadFieldRules.option("--acceptance-criteria", acceptance) }
         if let priority = set.priority { args += ["-p", String(priority)] }
         if let minutes = set.estimateMinutes { args += ["--estimate", "\(minutes)"] }
         args += ["--actor", Self.actor]

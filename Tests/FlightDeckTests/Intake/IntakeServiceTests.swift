@@ -1,4 +1,5 @@
 import XCTest
+import FleetKit
 import IntakeKit
 @testable import FlightDeck
 
@@ -1262,6 +1263,86 @@ final class IntakeServiceTests: XCTestCase {
         XCTAssertEqual(intake(svc, id).state, .discarded)
         XCTAssertTrue(svc.intakes(forProject: "/p").isEmpty)
         XCTAssertEqual(svc.attentionCount(forProject: "/p"), 0)
+    }
+
+    // MARK: - Fields the task tracker refuses, and finishing a partial release (2026-12-22)
+
+    private static let n1DependsOnB1 =
+        #"{"op":"addEdge","tempId":null,"title":null,"type":null,"priority":null,"description":null,"acceptance":null,"labels":null,"from":"new:n1","to":"b1","kind":"blocks","id":null,"set":null,"pre":null,"delivery":null,"reason":null,"of":null}"#
+
+    /// A release that stopped partway goes back to review through Retry, keeps the task it made,
+    /// refuses an edit to that task, and on release writes only what is left: no task twice.
+    func testAPartialReleaseIsFinishedWithoutMakingItsTasksAgain() async {
+        let br = MutableRunner(Self.brReplies(Self.openGraph).merging(
+            ["br create": (#"{"id":"b9"}"#, 0), "br dep": (#"{"error":{"message":"database is locked"}}"#, 1), "br sync": ("", 0)]) { $1 })
+        let svc = makeService(headless: FakeHeadlessRunner([Self.codex(Self.beadRec(Self.createOp + "," + Self.n1DependsOnB1))]), br: br)
+        let id = await capture(svc)
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .partiallyReleased)
+        XCTAssertEqual(intake(svc, id).release?.idMap, ["n1": "b9"])
+        XCTAssertEqual(intake(svc, id).release?.error, "dep add new:n1 b1: exit 1: database is locked")
+
+        XCTAssertNil(svc.phoneRetry(id, token: UUID()))
+        var i = intake(svc, id)
+        XCTAssertEqual(i.state, .review)
+        XCTAssertNil(i.release)
+        XCTAssertEqual(i.priorRelease?.idMap, ["n1": "b9"])
+        XCTAssertEqual(svc.setField(id, op: 0, .title, "Renamed"), .alreadyCreated(title: "Note", id: "b9"))
+        XCTAssertFalse(svc.discard(id), "its task is in br: archive it, never discard")
+        XCTAssertEqual(svc.phoneDiscard(id, token: UUID()), "intake_released")
+
+        br.replies["br dep"] = ("", 0)
+        await svc.release(id)
+        i = intake(svc, id)
+        XCTAssertEqual(i.state, .released, i.failure ?? "")
+        XCTAssertEqual(i.release?.idMap, ["n1": "b9"])
+        XCTAssertNil(i.priorRelease)
+        XCTAssertEqual(br.calls.filter { $0.prefix(2) == ["br", "create"] }.count, 1, "\(br.calls)")
+        XCTAssertEqual(br.calls.filter { $0.prefix(3) == ["br", "dep", "add"] }.count, 2)
+    }
+
+    func testResumeIsOnlyForAPartialRelease() async {
+        let br = MutableRunner(Self.brReplies(Self.openGraph))
+        let svc = makeService(headless: FakeHeadlessRunner([Self.codex(Self.beadRec(Self.createOp))]), br: br)
+        let id = await capture(svc)
+        XCTAssertFalse(svc.resumeRelease(id))
+        XCTAssertEqual(intake(svc, id).state, .review)
+    }
+
+    func testAReviewEditTheTaskTrackerWouldRefuseIsRefusedWithItsReason() async {
+        let svc = makeService(headless: FakeHeadlessRunner([Self.codex(Self.beadRec(Self.createOp))]),
+                              br: MutableRunner(Self.brReplies(Self.openGraph)))
+        let id = await capture(svc)
+        let error = svc.setField(id, op: 0, .labels, "contract, mlt/editor")
+        guard case .refusedByTracker? = error else { return XCTFail("\(String(describing: error))") }
+        XCTAssertTrue(IntakeService.refusal(error!).hasPrefix(RoundsRefusal.prefix + "The label \u{201C}mlt/editor\u{201D} contains"),
+                      IntakeService.refusal(error!))
+        XCTAssertNil(svc.setField(id, op: 0, .labels, "contract, mlt-editor"))
+    }
+
+    /// The planner's priority 9 goes back to it for correction, in the schema's words.
+    func testTriageCorrectsAFieldTheTaskTrackerWouldRefuse() async {
+        let bad = Self.createOp.replacingOccurrences(of: #""priority":null"#, with: #""priority":9"#)
+        let headless = FakeHeadlessRunner([Self.codex(Self.beadRec(bad)), Self.codex(Self.beadRec(Self.createOp))])
+        let svc = makeService(headless: headless, br: MutableRunner(Self.brReplies(Self.openGraph)))
+        let id = await capture(svc)
+        XCTAssertEqual(intake(svc, id).state, .review)
+        XCTAssertEqual(headless.commands.count, 2)
+        XCTAssertTrue(headless.commands[1].arguments.last?.contains("would be refused by the task tracker") == true,
+                      headless.commands[1].arguments.last ?? "")
+    }
+
+    func testTheReleaseGateNamesEveryTaskTheTrackerWouldRefuse() {
+        let at = Date(timeIntervalSince1970: 0)
+        let bad = ChangeSet(graphObservedAt: at, ops: [
+            .createBead(NewBead(tempId: "a", title: "Alpha", priority: 9, description: "d")),
+            .createBead(NewBead(tempId: "b", title: "Beta", description: "d", labels: ["x/y"])),
+            .createBead(NewBead(tempId: "c", title: "Gamma", description: "d"))])
+        let refusal = IntakeService.trackerRefusal(bad) ?? ""
+        XCTAssertTrue(refusal.hasPrefix("Nothing was released: the task tracker would refuse \u{201C}Alpha\u{201D}: priority 9"), refusal)
+        XCTAssertTrue(refusal.contains("\u{201C}Beta\u{201D}: the label"), refusal)
+        XCTAssertFalse(refusal.contains("Gamma"))
+        XCTAssertNil(IntakeService.trackerRefusal(ChangeSet(graphObservedAt: at, ops: [bad.ops[2]])))
     }
 }
 

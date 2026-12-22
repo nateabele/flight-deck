@@ -1658,6 +1658,11 @@ final class IntakeService: ObservableObject {
         case .failed, .interrupted:
             accept(token, for: id)
             retry(id)
+        // Retry of a release that stopped partway: back to review, to fix what br refused and
+        // release the rest (`resumeRelease`).
+        case .partiallyReleased:
+            guard resumeRelease(id) else { return refuse("not_allowed", id) }
+            accept(token, for: id)
         case .shaping:
             let tape = storedTape(id)
             guard tape.status == .failed,
@@ -2520,7 +2525,8 @@ final class IntakeService: ObservableObject {
     /// then overwrite `.discarded` anyway. The UI disables Discard in that state.
     @discardableResult
     func discard(_ id: UUID) -> Bool {
-        guard var i = intake(id), i.state != .releasing else { return false }
+        // A review finishing a partial release has tasks in br already: archive it, as a released one.
+        guard var i = intake(id), i.state != .releasing, i.priorRelease == nil else { return false }
         tasks.removeValue(forKey: id)?.task.cancel()
         if i.state == .shaping {
             // Stop first so a live runner exits at its next command check instead of shaping
@@ -2538,6 +2544,28 @@ final class IntakeService: ObservableObject {
         paneTabs[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
+        return true
+    }
+
+    /// Takes a release that stopped partway back to review, so the ops br refused can be edited and
+    /// the rest released, without making again the tasks it did make. Those stay in
+    /// `priorRelease.idMap`: release reuses them by tempId (`BeadWriter.apply(created:)`), and
+    /// review refuses to edit or drop them (`ReviewAmendments.touchedCreated`). The review's own
+    /// edits, drops and confirmations are kept, so the plan comes back as it was released.
+    /// False unless the intake is `partiallyReleased` with a record of what landed.
+    @discardableResult
+    func resumeRelease(_ id: UUID) -> Bool {
+        guard var i = intake(id), i.state == .partiallyReleased, let release = i.release, i.changeSet != nil,
+              tasks[id] == nil else { return false }
+        // A second resume of the same plan: the record already holds the first attempt's tasks,
+        // since each release starts from the one before (`runRelease`), but merge to be sure.
+        var prior = release
+        prior.idMap = (i.priorRelease?.idMap ?? [:]).merging(release.idMap) { _, now in now }
+        i.priorRelease = prior
+        i.release = nil
+        i.failure = nil
+        i.state = .review
+        save(i)
         return true
     }
 
@@ -2663,6 +2691,13 @@ final class IntakeService: ObservableObject {
         guard let current = intake(id), current.state == .review, current.changeSet == round else { return false }
         var i = current
         guard delta.apply(to: &i, undo: undo) else { return false }
+        // An undo must not reach a task the partial release this review finishes already made.
+        if let created = current.priorRelease?.idMap, let cs = current.changeSet,
+           ReviewAmendments(base: cs, patch: i.reviewPatch, drops: i.reviewDrops)
+               .touchedCreated(since: ReviewAmendments(base: cs, patch: current.reviewPatch, drops: current.reviewDrops),
+                               created: created) != nil {
+            return false
+        }
         if let graph = triageGraph(id) {
             let before = Self.reviewProblems(current, graph: graph), after = Self.reviewProblems(i, graph: graph)
             guard after.duplicateEdges <= before.duplicateEdges,
@@ -2697,6 +2732,10 @@ final class IntakeService: ObservableObject {
     func sendBack(_ id: UUID, note: String, chosen: [String]) -> String? {
         guard var i = intake(id), i.state == .review, let am = amendments(id) else { return "Only a plan in review can be sent back." }
         guard i.chosenPreset != .bead, i.roundConfig != nil else { return "A single task has no planning rounds to send it back to." }
+        // Planning could rewrite or remove a task the stopped release already made.
+        guard i.priorRelease == nil else {
+            return "Part of this plan is already released, so it can't go back to planning. Edit the tasks here and release the rest."
+        }
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty else { return "Write a note saying what to change." }
         guard !chosen.isEmpty else { return "Select the tasks to send back." }
@@ -2783,8 +2822,12 @@ final class IntakeService: ObservableObject {
     func amending<T>(_ id: UUID, _ change: (inout ReviewAmendments) throws(ReviewEditError) -> T) -> Result<T, ReviewEditError>? {
         guard var i = intake(id), i.state == .review, var am = amendments(id) else { return nil }
         let added = am.patch.add.count
+        let before = am
         let out: T
         do throws(ReviewEditError) { out = try change(&am) } catch { return .failure(error) }
+        if let created = i.priorRelease?.idMap, let refused = am.touchedCreated(since: before, created: created) {
+            return .failure(refused)
+        }
         i.reviewPatch = am.patch == ChangeSetPatch() ? nil : am.patch
         i.reviewDrops = am.drops
         if am.patch.add.count < added {
@@ -2824,6 +2867,15 @@ final class IntakeService: ObservableObject {
         case nil: break
         }
         return review
+    }
+
+    /// Why release must not start, when the task tracker would refuse a field of what it writes
+    /// (`BeadFieldRules`), naming every task; nil when br will take it all.
+    static func trackerRefusal(_ cs: ChangeSet) -> String? {
+        let problems = BeadFieldRules.problems(in: cs)
+        guard !problems.isEmpty else { return nil }
+        return "Nothing was released: the task tracker would refuse "
+            + problems.map(\.message).joined(separator: "; ") + ". Edit these tasks, then release again."
     }
 
     /// `DriftClassifier`'s drift, parallel to the amended ops, keyed by stable index.
@@ -2922,6 +2974,10 @@ final class IntakeService: ObservableObject {
         }
         guard let validated else { return fail(id, backTo: .review, "The change set could not be reconciled with the live graph.") }
         guard !Task.isCancelled else { return }
+        // Every field br would refuse, before the plan is committed or a task written: br checks a
+        // task only when its own `create` runs, so one bad field stops the release partway, with
+        // the tasks before it made (2026-12-22: one task of 52, then a label with a `/`).
+        if let refusal = Self.trackerRefusal(validated.changeSet) { return fail(id, backTo: .review, refusal) }
 
         // The plan and its visuals go into the repo first (spec §12, V-R4), committed by path, so
         // every "Fidelity references" path a task cites already exists when `br create` runs. A
@@ -2953,8 +3009,10 @@ final class IntakeService: ObservableObject {
         // Routing suspends, and the guard above ran before it: a release discarded or retried
         // while the router was working would otherwise still write its tasks.
         guard !Task.isCancelled else { return }
+        // The tasks a partial release already made (`resumeRelease`): reused, never made twice.
+        let created = i.priorRelease?.idMap ?? [:]
         let outcome = await BeadWriter(runner: processRunner, brPath: brPath, actor: actor, planSlug: planSlug, stampIntake: id)
-            .apply(steps, project: i.projectPath, agentContexts: contexts)
+            .apply(steps, project: i.projectPath, agentContexts: contexts, created: created)
 
         // What landed is recorded even when the release stopped partway. A failed history write
         // must not fail a release whose tasks are already written; it is a release warning instead.
@@ -2962,6 +3020,8 @@ final class IntakeService: ObservableObject {
                                            ops: validated.changeSet.ops, stable: kept.map { stable[$0] },
                                            reviewEdited: am.editedFields, live: current, intake: id, at: now(),
                                            basis: i.estimateBasis)
+            // A reused task's creation was recorded by the release that made it.
+            .filter { change in !(change.from == nil && created.values.contains(change.task) && !change.source.hasPrefix("intake:")) }
         var historyWarning: String?
         for (owner, lines) in historyOwners(changes, releasing: id, project: i.projectPath) {
             do { try EstimateHistory(intakeDirectory: directory(owner)).append(lines) }
@@ -3003,6 +3063,8 @@ final class IntakeService: ObservableObject {
         done.release = ReleaseRecord(releasedAt: now(), appliedSteps: outcome.applied, idMap: outcome.idMap,
                                      error: outcome.error, warnings: warnings, untold: IntakeDelivery.untold(actions))
         done.state = outcome.error == nil ? .released : .partiallyReleased
+        // `outcome.idMap` starts from `created`, so this record holds every task either attempt made.
+        done.priorRelease = nil
         save(done)
         // Released tasks need agents to claim them; the store starts or widens the swarm.
         if !outcome.idMap.isEmpty { onReleased(id) }

@@ -250,13 +250,18 @@ struct IntakeDetailView: View {
                 Divider()
                 ReviewBar(service: service, intake: intake, review: review, loadFailed: reviewFailed,
                           expanded: reviewExpanded,
-                          onDiscard: DetailLayout.closeAction(for: intake.state) != nil ? { confirmingDiscard = true } : nil,
+                          // A review finishing a partial release has tasks in br already: nothing to discard.
+                          onDiscard: DetailLayout.closeAction(for: intake.state) != nil && intake.priorRelease == nil
+                              ? { confirmingDiscard = true } : nil,
                           onNextDrifted: showNextDrifted, onRetry: { reviewRetry += 1 }, eta: reviewETA, tasks: taskFocus, swarm: swarm)
             }
             if sections.contains(.releasedBar) {
                 Divider()
                 ReleasedBar(record: intake.release, counts: liveTasks == nil ? [:] : reviewTasks?.statusCounts ?? [:], eta: etaSnapshot, primaryKey: DetailLayout.primaryKey(for: intake.state),
-                            onRunTasks: nil, onDismiss: { [service, undoManager, id = intake.id, project = intake.projectPath] in
+                            onRunTasks: nil,
+                            onFinishRelease: intake.state == .partiallyReleased
+                                ? { [service, id = intake.id] in service.resumeRelease(id) } : nil,
+                            onDismiss: { [service, undoManager, id = intake.id, project = intake.projectPath] in
                                 guard service.dismissReleased(id) else { return }
                                 undoManager?.registerUndo(withTarget: service) { service in
                                     service.unarchive(id)

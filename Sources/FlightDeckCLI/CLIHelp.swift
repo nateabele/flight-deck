@@ -882,9 +882,14 @@ public enum CLIHelp {
                               ("--polish-cap N", "most polish rounds"), ("--fresh-eyes on|off", "the fresh-eyes review and dedup")]
                 ),
                 Page(
-                    name: "intake retry", summary: "re-run what halted planning",
+                    name: "intake retry", summary: "re-run what halted planning, or finish a partial release",
                     usage: ["flightdeck intake retry I"],
-                    about: "Re-runs a failed round, or an intake that failed or was interrupted.",
+                    about: """
+                    Re-runs a failed round, or an intake that failed or was interrupted.
+                    On a partiallyReleased intake, takes it back to review: the tasks the release
+                    already made are kept and never made again. Fix what stopped it with
+                    intake edit (tasks already made can't be edited there), then intake release.
+                    """,
                     arguments: [intakeArg]
                 ),
                 Page(

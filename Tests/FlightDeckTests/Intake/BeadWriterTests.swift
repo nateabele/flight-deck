@@ -210,3 +210,90 @@ private final class ReopeningRunner: FlywheelProcessRunner, @unchecked Sendable 
         }
     }
 }
+
+/// What a failed step says, and how a resumed release avoids making a task twice (2026-12-22:
+/// the release error was a task's whole description, then `: exit 4: {`).
+@MainActor
+final class BeadWriterReleaseErrorTests: XCTestCase {
+    /// br's reply to a label with a `/`, exactly as `br create --json` printed it on 2026-12-22.
+    static let labelRefusal = """
+    {
+      "error": {
+        "code": "VALIDATION_FAILED",
+        "message": "Validation failed: label: invalid characters (only alphanumeric, hyphen, underscore, colon allowed)",
+        "hint": null,
+        "retryable": true,
+        "context": {
+          "field": "label",
+          "reason": "invalid characters (only alphanumeric, hyphen, underscore, colon allowed)"
+        }
+      }
+    }
+    """
+
+    func testAFailedCreateNamesTheStepAndBrsReasonNotTheDescription() async {
+        let r = RecordingRunner(replies: ["br create": (Self.labelRefusal, 4)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        let body = String(repeating: "A long task description. ", count: 40)
+        let out = await w.apply([.create(NewBead(tempId: "t2", title: "T", description: body, labels: ["mlt/editor"]))], project: "/p")
+        XCTAssertEqual(out.error, "create t2: exit 4: Validation failed: label: invalid characters (only alphanumeric, hyphen, underscore, colon allowed)")
+        XCTAssertEqual(out.applied, 0)
+    }
+
+    func testAReasonOnlyOnStderrIsReported() {
+        XCTAssertEqual(BeadWriter.failureReason(stdout: "", stderr: "Error: Nothing to do: all 1 issue(s) skipped\nHint: x"),
+                       "Nothing to do: all 1 issue(s) skipped")
+        XCTAssertEqual(BeadWriter.failureReason(stdout: "plain words\nmore", stderr: ""), "plain words")
+        XCTAssertEqual(BeadWriter.failureReason(stdout: Self.labelRefusal, stderr: "ignored"),
+                       "Validation failed: label: invalid characters (only alphanumeric, hyphen, underscore, colon allowed)")
+    }
+
+    /// A markdown list is the commonest description there is; br reads a separate `- item` as a flag.
+    func testValuesStartingWithADashAreAttachedToTheirFlag() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br update": ("", 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        let out = await w.apply([.create(NewBead(tempId: "n1", title: "-T", description: "- item", acceptance: "- [ ] done")),
+                                 .update(id: "b1", set: FieldSet(description: "- changed"))], project: "/p")
+        XCTAssertNil(out.error)
+        XCTAssertTrue(r.calls[0].contains("--title=-T"), "\(r.calls[0])")
+        XCTAssertTrue(r.calls[0].contains("--description=- item"))
+        XCTAssertTrue(r.calls[0].contains("--acceptance=- [ ] done"))
+        XCTAssertTrue(r.calls[1].contains("--description=- changed"), "\(r.calls[1])")
+        // Everything else keeps its usual shape.
+        XCTAssertEqual(r.calls[0][r.calls[0].firstIndex(of: "-t")! + 1], "task")
+    }
+
+    func testAResumedReleaseReusesTheTasksItAlreadyMade() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b10"}"#, 0), "br dep": ("", 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        let out = await w.apply([.create(NewBead(tempId: "t1", title: "made", description: "d")),
+                                 .create(NewBead(tempId: "t2", title: "left", description: "d")),
+                                 .depend(dependent: .new("t2"), dependency: .new("t1"), kind: .blocks)],
+                                project: "/p", created: ["t1": "tessera-ab29"])
+        XCTAssertNil(out.error)
+        XCTAssertEqual(out.applied, 3)
+        XCTAssertEqual(out.idMap, ["t1": "tessera-ab29", "t2": "b10"])
+        XCTAssertEqual(r.calls.filter { $0[1] == "create" }.count, 1, "\(r.calls)")
+        XCTAssertEqual(Array(r.calls[1].prefix(5)), ["br", "dep", "add", "b10", "tessera-ab29"])
+    }
+
+    /// A met need's close step runs again on resume; br answers exit 3, "already closed".
+    func testClosingAnAlreadyClosedTaskIsDone() async {
+        let r = StderrRunner(stderr: "Error: Nothing to do: all 1 issue(s) skipped — b1: already closed", exit: 3)
+        let out = await BeadWriter(runner: r, brPath: "br", actor: "a").apply([.close(id: .existing("b1"), reason: "met")], project: "/p")
+        XCTAssertNil(out.error)
+        XCTAssertEqual(out.applied, 1)
+    }
+}
+
+/// Answers every call with `stderr` and `exit`, except `sync`.
+private final class StderrRunner: FlywheelProcessRunner, @unchecked Sendable {
+    let stderr: String, exit: Int32
+    init(stderr: String, exit: Int32) { self.stderr = stderr; self.exit = exit }
+    func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+        let r = try await runCapturingStderr(exe, args, cwd: cwd); return (r.stdout, r.exitCode)
+    }
+    func runCapturingStderr(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, stderr: String, exitCode: Int32) {
+        args.first == "sync" ? ("", "", 0) : ("", stderr, exit)
+    }
+}

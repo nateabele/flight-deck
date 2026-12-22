@@ -134,6 +134,11 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     public var failure: String?
     public var rawFailureOutput: String?
     public var release: ReleaseRecord?
+    /// The partial release this review finishes (`IntakeService.resumeRelease`): set when a
+    /// `partiallyReleased` intake goes back to review, nil otherwise. Its `idMap` is the tasks
+    /// already made, which the next release reuses instead of creating again, and which review
+    /// refuses to edit or drop: they are in the task tracker, not in the plan, now.
+    public var priorRelease: ReleaseRecord?
     /// Keyed by stable index (`ReviewAmendments`: base op i is i, the k-th added op is
     /// `changeSet.ops.count + k`).
     public var ratingOverrides: [Int: DeliveryRating]
@@ -205,6 +210,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         self.failure = nil
         self.rawFailureOutput = nil
         self.release = nil
+        self.priorRelease = nil
         self.ratingOverrides = [:]
         self.reviewPatch = nil
         self.reviewDrops = [:]
@@ -219,7 +225,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, projectPath, intent, title, createdAt, state, recommended, recommendationReason
         case chosenPreset, roundConfig
-        case triage, exchanges, changeSet, failure, rawFailureOutput, release
+        case triage, exchanges, changeSet, failure, rawFailureOutput, release, priorRelease
         case ratingOverrides, reviewPatch, reviewDrops, droppedOps, confirmedDrift
         case swarmIDs, reestimatedWaves, lastReestimatedWave, namedPaths, estimateBasis
     }
@@ -244,6 +250,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         failure = try container.decodeIfPresent(String.self, forKey: .failure)
         rawFailureOutput = try container.decodeIfPresent(String.self, forKey: .rawFailureOutput)
         release = try container.decodeIfPresent(ReleaseRecord.self, forKey: .release)
+        priorRelease = try container.decodeIfPresent(ReleaseRecord.self, forKey: .priorRelease)
         ratingOverrides = try container.decodeIfPresent([Int: DeliveryRating].self, forKey: .ratingOverrides) ?? [:]
         reviewPatch = try container.decodeIfPresent(ChangeSetPatch.self, forKey: .reviewPatch)
         reviewDrops = try container.decodeIfPresent([Int: ReviewDrop].self, forKey: .reviewDrops) ?? [:]
@@ -287,6 +294,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         try container.encodeIfPresent(failure, forKey: .failure)
         try container.encodeIfPresent(rawFailureOutput, forKey: .rawFailureOutput)
         try container.encodeIfPresent(release, forKey: .release)
+        try container.encodeIfPresent(priorRelease, forKey: .priorRelease)
         if !ratingOverrides.isEmpty {
             try container.encode(ratingOverrides, forKey: .ratingOverrides)
         }

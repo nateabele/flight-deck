@@ -294,6 +294,9 @@ extension IntakeService {
         case .duplicateEdge: "duplicate_link"
         case .emptyTitle: "empty_title"
         case .estimateNotWholeMinutes: "bad_estimate"
+        // Worded, not a code: the reason names the label and the characters allowed, which a fixed
+        // sentence per code could not ("Label “mlt/editor” contains “/”; …").
+        case .refusedByTracker, .alreadyCreated: RoundsRefusal.prefix + error.message
         case .invalid(let invalid):
             switch invalid {
             case .cycle: "cycle"

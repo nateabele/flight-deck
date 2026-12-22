@@ -233,6 +233,41 @@ public struct ReviewAmendments: Equatable, Sendable {
         drop(index)
     }
 
+    // MARK: - Resuming a partial release
+
+    /// The first task in `created` (tempId → the id a partial release gave it) that `self`
+    /// changes or drops relative to `before`, as `.alreadyCreated`; nil when none is touched.
+    /// Such a task is in the task tracker already: the resumed release reuses it by tempId and
+    /// writes nothing to it, so an edit here would be shown in review and never land.
+    public func touchedCreated(since before: ReviewAmendments, created: [String: String]) -> ReviewEditError? {
+        guard !created.isEmpty else { return nil }
+        let was = Self.creates(before.amended.ops), now = Self.creates(amended.ops)
+        for (tempId, op) in was.sorted(by: { $0.key < $1.key }) where created[tempId] != nil && now[tempId] != op {
+            return .alreadyCreated(title: Self.title(of: op), id: created[tempId] ?? tempId)
+        }
+        return nil
+    }
+
+    private static func creates(_ ops: [ChangeOp]) -> [String: ChangeOp] {
+        var out: [String: ChangeOp] = [:]
+        for op in ops {
+            switch op {
+            case .createBead(let b): out[b.tempId] = op
+            case .followUp(let tempId, _, _, _, _, _): out[tempId] = op
+            default: break
+            }
+        }
+        return out
+    }
+
+    private static func title(of op: ChangeOp) -> String {
+        switch op {
+        case .createBead(let b): b.title
+        case .followUp(_, _, let title, _, _, _): title
+        default: ""
+        }
+    }
+
     // MARK: - Op helpers
 
     private static func isEdge(_ op: ChangeOp) -> Bool { if case .addEdge = op { true } else { false } }
@@ -249,12 +284,28 @@ public struct ReviewAmendments: Equatable, Sendable {
     private static func title(_ value: String?) throws(ReviewEditError) -> String {
         let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else { throw .emptyTitle }
+        if let problem = BeadFieldRules.titleProblem(value ?? "") { throw .refusedByTracker(problem) }
         return value ?? ""
+    }
+
+    /// The comma-separated labels a person typed, each held to br's rule (`BeadFieldRules`): a
+    /// label release would fail on is refused here, with the reason, rather than at step 2 of 120.
+    private static func labels(_ value: String?) throws(ReviewEditError) -> [String] {
+        let labels = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        for label in labels { if let problem = BeadFieldRules.labelProblem(label) { throw .refusedByTracker(problem) } }
+        return labels
+    }
+
+    private static func type(_ value: String?) throws(ReviewEditError) -> String {
+        let type = value?.trimmingCharacters(in: .whitespaces) ?? ""
+        if let problem = BeadFieldRules.typeProblem(type) { throw .refusedByTracker(problem) }
+        return type
     }
 
     private static func assign(_ field: TaskSet.Field, _ value: String?, to op: inout ChangeOp, at index: Int) throws(ReviewEditError) {
         func priority() throws(ReviewEditError) -> Int {
             guard let value, let p = Int(value.trimmingCharacters(in: .whitespaces)) else { throw .notEditable }
+            if let problem = BeadFieldRules.priorityProblem(p) { throw .refusedByTracker(problem) }
             return p
         }
         /// Whole minutes in `ChangeSetValidator.estimateRange`; empty is none.
@@ -274,9 +325,8 @@ public struct ReviewAmendments: Equatable, Sendable {
             case .description: b.description = value ?? ""
             case .acceptance: b.acceptance = value
             case .priority: b.priority = try priority()
-            case .labels:
-                b.labels = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            case .type: b.type = value ?? ""
+            case .labels: b.labels = try Self.labels(value)
+            case .type: b.type = try Self.type(value)
             case .estimate: b.estimateMinutes = try estimate()
             }
             op = .createBead(b)
@@ -290,7 +340,7 @@ public struct ReviewAmendments: Equatable, Sendable {
             op = .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre, estimateMinutes: estimateMinutes)
         case .editBead(let id, var set, let pre, let delivery):
             switch field {
-            case .title: set.title = value
+            case .title: set.title = value == nil ? nil : try Self.title(value)
             case .description: set.description = value
             case .acceptance: set.acceptance = value
             case .priority: set.priority = value == nil ? nil : try priority()
@@ -350,6 +400,11 @@ public enum ReviewEditError: Error, Equatable, Sendable {
     case emptyTitle
     /// An estimate that is not a whole number.
     case estimateNotWholeMinutes
+    /// A value the task tracker (`br`) would refuse at release, with its reason
+    /// (`BeadFieldRules`): a label with a `/`, a priority of 5, a 600-character title.
+    case refusedByTracker(String)
+    /// The task was made by the partial release this review finishes (`Intake.priorRelease`).
+    case alreadyCreated(title: String, id: String)
 
     public var message: String {
         switch self {
@@ -358,6 +413,9 @@ public enum ReviewEditError: Error, Equatable, Sendable {
         case .duplicateEdge: "that dependency is already in the plan"
         case .emptyTitle: "a task needs a title"
         case .estimateNotWholeMinutes: "Enter the estimate in whole minutes."
+        case .refusedByTracker(let reason): reason.prefix(1).uppercased() + reason.dropFirst() + "."
+        case .alreadyCreated(let title, let id):
+            "\u{201C}\(title)\u{201D} was already created as \(id) by the release that stopped partway, so it can't be changed or dropped here. Change it with br."
         }
     }
 }

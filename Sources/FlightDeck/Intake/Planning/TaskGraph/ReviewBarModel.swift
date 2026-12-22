@@ -83,6 +83,13 @@ struct ReviewBarModel {
 
     private var kept: [ChangeOp] { ops.indices.filter { !skipped.contains($0) }.map { ops[$0] } }
 
+    /// Every field of what release writes that the task tracker would refuse (`BeadFieldRules`):
+    /// a plan reaching release with one stops at that task, half written. Labels are left out:
+    /// validation rewrites those (`ChangeSetValidator`), and says so among the review's warnings.
+    var trackerProblems: [BeadFieldRules.Problem] {
+        BeadFieldRules.problems(in: kept).filter { $0.field != "labels" }
+    }
+
     /// Nil while nothing is left out: there is no selection to report, only drops.
     var droppedLine: String? { skipped.isEmpty ? nil : UIText.droppedCount(skipped.count) }
 
@@ -108,6 +115,11 @@ struct ReviewBarModel {
                              : "Release is blocked: \(open) tasks changed since triage. Confirm or drop them first."
         }
         if counts.isEmpty { return "Release is blocked: there is nothing left to write." }
+        let refused = trackerProblems
+        if let first = refused.first {
+            let more = refused.count == 1 ? "" : " (and \(refused.count - 1) more)"
+            return "Release is blocked: the task tracker would refuse \(first.message)\(more). Edit it first."
+        }
         return exportRefusal.map { "Release is blocked: \($0)" }
     }
 
