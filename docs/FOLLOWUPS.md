@@ -5,6 +5,13 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## A document open on the phone does not refresh (2026-12-21)
+- **A file that changes on the Mac while the phone shows it keeps its old text**, with no notice and no pull to refresh.
+  `FileViewerModel.start()` returns once the file has loaded, and `QuickLookFile` downloads once. Opening it again reads it
+  again: the phone keeps no copy of a bookmark to draw from. This is from reading the code, not reproduced on the phone.
+- **The bookmarks list dates a document by when an agent last handed it over**, not by when the file last changed, so an
+  edited draft can sit below an older proposal of the same text.
+
 ## Find in documents and the bookmarks search: what is left (2026-12-20)
 - **Not yet used by hand.** The evidence is unit tests on a real `WKWebView` and the list's model. Look at: Esc with the
   find bar open (it must close the bar, not the reader), focus going to the field on ⌘F, Return and ⇧Return in the field,
