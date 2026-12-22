@@ -6254,9 +6254,7 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
 
 ## Release label fix: what is left (2026-12-22)
 
-- **The installed app does not have the fix yet.** Master 3242ca367 is merged but not swapped in: the session
-  that made it was told not to restart Flight Deck. Run the release swap (AGENT-OPERATIONS.md §2) when a restart
-  is fine.
+- **Installed 2026-12-22 16:26:** the release swap of master 613c41895 carries the fix.
 - **`IntakeServiceReviewEditTests.testReviewETAOn150TasksTakesUnderFiveMilliseconds` failed once** (6.4 ms
   against 5 ms) in the app-hosted gate, in code the fix does not touch. The UI-test Mac was unreachable for a
   rerun. Run it alone there to see if it is load or a real regression.
@@ -6265,3 +6263,22 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
 - **The phone build cannot be signed on this Mac.** `deploy-phone.sh --release` failed on 2026-12-22 with "No
   Accounts" and no provisioning profile for `io.radify.flightdeck.FlightDeckMobile`. Sign in under Xcode →
   Settings → Accounts, then run it again. The phone still lacks master 4bbfb939b.
+
+## Switch-account resume fix: what is left (2026-12-22)
+
+- **Not tried with a real switch.** 613c41895 is proven by unit tests only. Check it by switching a tab whose last turn
+  died on a spent or refused account: "Keep going. Your last turn stopped on an API error…" should be typed into the
+  resumed agent by itself.
+- **A turn the person stopped with Escape is not continued.** Only a turn that failed, or that the switch itself cut
+  short, is. That is deliberate; change it only if people stop a turn in order to switch.
+- **`IntakeArgumentsTests.testEveryFlightControlVerbHasAPageWithinEightyColumns` fails on master** since 3f2dc3ab4: the
+  summary of `flightdeck intake retry` ("re-run what halted planning, or finish a partial release") makes lines of 82
+  and 84 columns. Fix: shorten the summary by 4 characters or more.
+- **Eight tests failed once in a full gate and passed when their classes ran alone:** `ReaperTests` (the four link-lost
+  cases), `InfraServiceTests.testConcurrentUpsOfOneNameRefuseTheSecond` and
+  `PlanningRenderTests.testASeatBeatRedrawsTheLiveCardAlone` in the app-hosted lane, and
+  `CutoverPlanTests.testAnOldRunnerThatRunsSomethingElseIsLeft` (a 2 s `git ls-files` limit) and
+  `CommandRunnerTests.testTermIgnoringHolderIsKilled` (32 s against 5 s) in the logic lane, this one on a loaded Mac.
+  `testReviewETAOn150TasksTakesUnderFiveMilliseconds` (above) failed again at 6.3 ms and also passed alone.
+- **A stopped `test-unit.sh` leaves its run going on the UI-test Mac.** Killing the local side ended only the ssh client:
+  the remote shards ran on and kept `.lock`. Fix: have the remote side stop its shards when its connection closes.
