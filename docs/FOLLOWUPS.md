@@ -6262,3 +6262,6 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
   rerun. Run it alone there to see if it is load or a real regression.
 - **ShadowGraph's br error text is still the first line of stdout.** BeadWriter now reports br's JSON
   `error.message`; ShadowGraph should use `BeadWriter.failureReason` too.
+- **The phone build cannot be signed on this Mac.** `deploy-phone.sh --release` failed on 2026-12-22 with "No
+  Accounts" and no provisioning profile for `io.radify.flightdeck.FlightDeckMobile`. Sign in under Xcode →
+  Settings → Accounts, then run it again. The phone still lacks master 4bbfb939b.
