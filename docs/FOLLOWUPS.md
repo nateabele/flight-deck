@@ -6251,3 +6251,14 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
   `CloudWiringTests.testASnapshotWithCloudShowsTheIconAndACloudEventTogglesIt` (iOS, 3 assertions).
 - **The phone does not have the fix yet.** `deploy-phone.sh --release` built master 4bbfb939b, but the phone (Mobile3)
   was not reachable after 60s. Run it again when the phone is awake and on the same network.
+
+## Release label fix: what is left (2026-12-22)
+
+- **The installed app does not have the fix yet.** Master 3242ca367 is merged but not swapped in: the session
+  that made it was told not to restart Flight Deck. Run the release swap (AGENT-OPERATIONS.md §2) when a restart
+  is fine.
+- **`IntakeServiceReviewEditTests.testReviewETAOn150TasksTakesUnderFiveMilliseconds` failed once** (6.4 ms
+  against 5 ms) in the app-hosted gate, in code the fix does not touch. The UI-test Mac was unreachable for a
+  rerun. Run it alone there to see if it is load or a real regression.
+- **ShadowGraph's br error text is still the first line of stdout.** BeadWriter now reports br's JSON
+  `error.message`; ShadowGraph should use `BeadWriter.failureReason` too.
