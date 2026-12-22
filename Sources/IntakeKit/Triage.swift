@@ -261,7 +261,10 @@ public enum Triage {
         to null:
         - `createTask`: `tempId`, `title`, `description` are required; `type`, `priority`,
           `acceptance`, and `labels` are optional (null falls back to `task` priority 2
-          with no acceptance or labels); `estimateMinutes` is set as above.
+          with no acceptance or labels); `estimateMinutes` is set as above. `priority` is 0
+          (highest) to 4, and a `title` is at most 500 characters. A label uses only letters,
+          digits, `-`, `_` and `:`, up to 50 characters: write `area-editor` or `area:editor`,
+          never `area/editor` or `area editor`. The task tracker refuses anything else.
         - `addEdge`: `from`, `to`, and `kind` — `kind` is required, one of `blocks`,
           `related`, or `parent-child`.
         - `editTask`: `id`, `set` (a non-null object of the fields you are changing), and

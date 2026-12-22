@@ -50,8 +50,13 @@ struct BeadWriter {
         self.actor = actor
     }
 
-    func apply(_ steps: [ApplyStep], project: String, agentContexts: [String: String] = [:]) async -> Outcome {
+    /// `created`: the tasks an earlier, partial release of the same plan already made, by tempId
+    /// (`ReleaseRecord.idMap`). Their create steps reuse the id and run nothing, so finishing a
+    /// partial release never makes a task twice; they count as applied, and are in `idMap`.
+    func apply(_ steps: [ApplyStep], project: String, agentContexts: [String: String] = [:],
+               created: [String: String] = [:]) async -> Outcome {
         var outcome = Outcome()
+        outcome.idMap = created
         for step in steps {
             switch await run(step, idMap: outcome.idMap, project: project, agentContexts: agentContexts) {
             case .created(let tempId, let id):
@@ -76,19 +81,24 @@ struct BeadWriter {
         let description = describe(step)
         switch step {
         case .create(let bead):
-            var description = FidelityReferences.appending(to: bead.description, refs: bead.visualRefs, slug: planSlug)
-            if let need = bead.need { description = NeedBlock.appending(need, to: description) }
-            var args = ["create", "--title", bead.title, "-t", bead.type, "-p", String(bead.priority),
-                        "--description", description]
+            // A task resumed from an earlier, partial release already exists: reuse it, write nothing.
+            if let id = idMap[bead.tempId] { return .created(tempId: bead.tempId, id: id) }
+            // `body`, not `description`: the name `description` is the step's own ("create t1"),
+            // and shadowing it here put the task's whole description in front of every create
+            // failure ("<1,900 characters>: exit 4: {"), hiding the reason after it.
+            var body = FidelityReferences.appending(to: bead.description, refs: bead.visualRefs, slug: planSlug)
+            if let need = bead.need { body = NeedBlock.appending(need, to: body) }
+            var args = ["create"] + Self.option("--title", bead.title) + Self.option("-t", bead.type)
+                + ["-p", String(bead.priority)] + Self.option("--description", body)
             // A met need is closed by its own step once its edges exist, so it is created deferred too.
             if bead.isNeed { args += ["--status", "deferred"] }
             // `--acceptance` here, `--acceptance-criteria` on `.update` below — both spellings
             // verified live against `br 0.6.0 --help` (create's is a documented alias); this
             // is not a mismatch to "fix".
-            if let acceptance = bead.acceptance { args += ["--acceptance", acceptance] }
+            if let acceptance = bead.acceptance { args += Self.option("--acceptance", acceptance) }
             var labels = bead.labels
             for label in bead.need?.labels ?? [] where !labels.contains(label) { labels.append(label) }
-            if !labels.isEmpty { args += ["-l", labels.joined(separator: ",")] }
+            if !labels.isEmpty { args += Self.option("-l", labels.joined(separator: ",")) }
             // L3-R §4: the routed execution block, plus the plan architecture entries the task
             // cites (`ArchReferences`, `flight_deck.architecture`). A new task has no other
             // `agent_context` to keep, so these two are the whole value.
@@ -132,9 +142,9 @@ struct BeadWriter {
 
         case .update(let id, let set):
             var args = ["update", id]
-            if let title = set.title { args += ["--title", title] }
-            if let value = set.description { args += ["--description", value] }
-            if let acceptance = set.acceptance { args += ["--acceptance-criteria", acceptance] }
+            if let title = set.title { args += Self.option("--title", title) }
+            if let value = set.description { args += Self.option("--description", value) }
+            if let acceptance = set.acceptance { args += Self.option("--acceptance-criteria", acceptance) }
             if let priority = set.priority { args += ["-p", String(priority)] }
             if let minutes = set.estimateMinutes { args += ["--estimate", "\(minutes)"] }
             args += ["--actor", actor]
@@ -158,7 +168,10 @@ struct BeadWriter {
             guard let beadID = resolve(id, idMap: idMap) else {
                 return .failed("\(description): unresolved temp id \(id.wireValue)")
             }
-            switch await exec(["close", beadID, "--reason", reason, "--actor", actor], description: description, project: project) {
+            switch await exec(["close", beadID] + Self.option("--reason", reason) + ["--actor", actor], description: description, project: project) {
+            // A resumed release closes a met need its first attempt already closed; br answers
+            // that with exit 3, "already closed", and the step's work is done.
+            case .failure(let error) where error.output.contains("already closed"): return .ok
             case .failure(let error): return .failed(error.message)
             case .success: return .ok
             }
@@ -203,9 +216,29 @@ struct BeadWriter {
     }
 
     /// `String` isn't `Error`, so `exec`'s `Result` needs a wrapper — the message itself is
-    /// the whole point, already formatted as `"<description>: exit <code>[: <first line of
-    /// stdout>]"`.
-    private struct ExecFailure: Error { let message: String; var stdout: String = "" }
+    /// the whole point, already formatted as `"<description>: exit <code>[: <reason>]"`
+    /// (`failureReason`). `output` is stdout and stderr together, for a caller that matches text.
+    private struct ExecFailure: Error { let message: String; var stdout: String = ""; var output: String = "" }
+
+    /// `BeadFieldRules.option`: a value starting with `-` goes as `--long=value`.
+    static func option(_ flag: String, _ value: String) -> [String] { BeadFieldRules.option(flag, value) }
+
+    /// What br said went wrong, in its own words: the `error.message` of its `--json` error object
+    /// (`Validation failed: label: invalid characters …`), else stderr's first line, else stdout's.
+    /// br pretty-prints that object, so stdout's first line alone is `{`.
+    static func failureReason(stdout: String, stderr: String) -> String {
+        struct Reply: Decodable { struct Body: Decodable { let message: String? }; let error: Body? }
+        if let data = stdout.data(using: .utf8), let reply = try? JSONDecoder().decode(Reply.self, from: data),
+           let message = reply.error?.message, !message.isEmpty {
+            return message
+        }
+        func firstLine(_ text: String) -> String {
+            text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        }
+        let err = firstLine(stderr)
+        if !err.isEmpty { return err.hasPrefix("Error: ") ? String(err.dropFirst(7)) : err }
+        return firstLine(stdout)
+    }
 
     /// The id br names when a create was refused because `ref` already exists
     /// (`External reference '<ref>' already exists on issue <id>`); nil for any other failure.
@@ -217,19 +250,18 @@ struct BeadWriter {
     }
 
     /// Runs one `br` command, folding a non-zero exit (or a runner that couldn't even
-    /// start the process) into `Result.failure`. The exit code is always in the message —
-    /// `FlywheelProcessRunner` discards stderr, so a `br` failure that writes only there
-    /// (or nothing at all) would otherwise report just `"<description>: "`, naming the step
-    /// but nothing about what went wrong. The first line of stdout, when there is one, is
-    /// appended after it.
+    /// start the process) into `Result.failure`. The exit code is always in the message, and
+    /// br's own reason after it (`failureReason`), so a refusal reads
+    /// `create t4: exit 4: Validation failed: label: invalid characters …`.
     private func exec(_ args: [String], description: String, project: String) async -> Result<String, ExecFailure> {
-        guard let (stdout, exitCode) = try? await runner.run(brPath, args, cwd: project) else {
+        guard let (stdout, stderr, exitCode) = try? await runner.runCapturingStderr(brPath, args, cwd: project) else {
             return .failure(ExecFailure(message: "\(description): process could not be started"))
         }
         guard exitCode == 0 else {
-            let firstLine = stdout.firstLine
-            let detail = firstLine.isEmpty ? "" : ": \(firstLine)"
-            return .failure(ExecFailure(message: "\(description): exit \(exitCode)\(detail)", stdout: stdout))
+            let reason = Self.failureReason(stdout: stdout, stderr: stderr)
+            let detail = reason.isEmpty ? "" : ": \(reason)"
+            return .failure(ExecFailure(message: "\(description): exit \(exitCode)\(detail)", stdout: stdout,
+                                        output: stdout + "\n" + stderr))
         }
         return .success(stdout)
     }

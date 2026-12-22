@@ -270,6 +270,19 @@ struct ReviewBar: View {
                     .controlSize(.small)
                 }
             }
+            if let prior = intake.priorRelease {
+                let n = prior.idMap.count
+                Text("Finishing a release that stopped partway: \(n) task\(n == 1 ? " is" : "s are") already made and will be kept, not made again.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("review-bar-resumed")
+            }
+            // What the task tracker would refuse, each by task: Release stays blocked until they are edited.
+            ForEach(model.trackerProblems.map(\.message), id: \.self) { problem in
+                Text(problem).font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("review-bar-tracker-refusal")
+            }
             ForEach(review?.visualWarnings ?? [], id: \.self) { warning in
                 Text(warning).font(.caption2).foregroundStyle(.orange)
             }

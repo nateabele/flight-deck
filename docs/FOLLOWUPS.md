@@ -3292,15 +3292,11 @@ feasibility unknown.
   the triage agent against the live graph — so it can re-derive the edit rather than the human
   accepting or discarding it wholesale — is deferred; today the nearest thing is discarding the
   intake and capturing the intent again.
-- **A partial release cannot be re-released.** `.partiallyReleased` records how many plan
-  steps applied before a `br` command failed or a recheck refused (`ReleaseRecord.appliedSteps`,
-  `idMap`, `error`), and the intake's detail pane shows that record — but there is no review of
-  the remainder, and nothing in `IntakeService` drives it back through `release(_:)` a second
-  time. Today the human's only path forward from a partial release is manual: check
-  `br list`/`br graph` for what actually landed, finish by hand, then Dismiss the intake (the one
-  action that stops it counting toward the project's "needs you" badge). Re-release-the-remainder is straightforward
-  given `ApplyPlanner` already knows how to skip ops (`skipping:`), but no code path calls it
-  that way yet.
+- **Finishing a partial release re-sends edits that landed.** `resumeRelease` keeps the tasks
+  the first attempt made (`priorRelease.idMap`), but not which edge, edit or reopen steps landed:
+  those run again. br treats each as a no-op, but the holder of an in-progress task whose edit
+  landed the first time is told about it a second time. Recording the landed step indices in
+  `ReleaseRecord` and passing them to `ApplyPlanner.plan(skipping:)` would end that.
 - **Claude triage's `br` deny rules match the verb in first position only.** `HarnessCommand`
   passes `--permission-mode dontAsk` and denies every `br` write verb as `Bash(br <verb> *)`, which
   beats any allow rule a project's `.claude/settings.json` adds. A command that puts a global flag

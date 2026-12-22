@@ -15,6 +15,9 @@ struct ReleasedBar: View {
     let primaryKey: DetailLayout.PrimaryKey
     /// Opens the launch sheet for the released tasks; nil hides the button.
     var onRunTasks: (([String]) -> Void)?
+    /// Takes a partial release back to review to fix what stopped it and release the rest
+    /// (`IntakeService.resumeRelease`); nil hides the button, as on a full release.
+    var onFinishRelease: (() -> Void)?
     let onDismiss: () -> Void
 
     @State private var showsWarnings = false
@@ -71,6 +74,11 @@ struct ReleasedBar: View {
                 if let record, let onRunTasks, !record.idMap.isEmpty {
                     Button("Run Tasks…") { onRunTasks(record.idMap.values.sorted()) }
                         .accessibilityIdentifier("intake-run-tasks")
+                }
+                if let onFinishRelease {
+                    Button("Fix and Finish Release", action: onFinishRelease)
+                        .help("Back to review, keeping the tasks already made: fix what stopped the release, then release the rest.")
+                        .accessibilityIdentifier("released-bar-finish-release")
                 }
                 dismissButton
             }

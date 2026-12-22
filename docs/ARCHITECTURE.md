@@ -4168,10 +4168,32 @@ stops at the first failure, `steps[..<appliedSteps]` is exactly what landed, so 
 takes delivery to the same granularity: a notice only goes out to the holder of an edit whose
 own `update` step is in that landed prefix, and every edit whose `update` step did *not* land
 gets a warning instead — `ReleaseRecord.warnings` names that bead and its holder, and says the
-edit never happened, rather than risk telling someone about a change that didn't. Finishing the
-rest is manual (`br`), until the next plan: nothing yet re-drives the un-applied ops back
-through `release(_:)` (`ApplyPlanner.plan` already supports skipping the ones that landed via
-its `skipping:` parameter — see `docs/FOLLOWUPS.md` — but no caller passes it that way today).
+edit never happened, rather than risk telling someone about a change that didn't.
+
+**Finishing a partial release.** Retry on a `.partiallyReleased` intake (`intake retry`, the
+phone's Retry, the released bar's **Fix and Finish Release**) calls `IntakeService.resumeRelease`:
+the intake goes back to `.review` with its `ReleaseRecord` moved to `Intake.priorRelease`. Review
+then refuses to edit or drop a task in `priorRelease.idMap` (`ReviewAmendments.touchedCreated`,
+"already created as …"), and refuses Discard and Send Back, since the plan is partly in br.
+The next release passes that idMap to `BeadWriter.apply(created:)`: a create step whose tempId
+is in it reuses the id and runs nothing; edges, edits and reopens run again (br answers a repeated
+`dep add` or `reopen` with exit 0, and a repeated `close` of a met need with exit 3 "already
+closed", which `BeadWriter` takes as done). The new `ReleaseRecord.idMap` holds every task either
+attempt made, and `priorRelease` is cleared. Estimate history skips the reused creates.
+
+**Fields br refuses** (`BeadFieldRules`, read off br 0.6.0): a label of anything but ASCII
+letters, digits, `-`, `_` and `:`, or over 50 characters; a title empty or over 500 characters;
+a priority outside 0–4; a type over 50 characters; a negative estimate. br checks a task only when
+its own `create` runs, so before this a bad field stopped a release partway (2026-12-22: one task
+of 52, then `mlt/editor`). Every layer now holds them: the rules text tells the planner;
+`ChangeSetValidator` rewrites a refused label (`mlt/editor` → `mlt-editor`, one warning per label,
+on every op) and fails any other refused field on an op a round wrote, so the round is corrected;
+review edits (`ReviewAmendments.set`, behind the CLI's `intake edit`, the inspector and the phone)
+refuse one with br's reason; `ReviewBarModel.trackerProblems` blocks Release and names each task;
+and `runRelease` checks `BeadFieldRules.problems` before the plan is committed or a task written.
+`BeadWriter` passes a value starting with `-` as `--flag=value` (br's parser reads a separate
+`- item` as a flag), and a failed step reports br's own reason: the `error.message` of its `--json`
+reply, else stderr's first line (`create t2: exit 4: Validation failed: label: …`).
 
 **The delivery ladder** (`DeliveryPlanner` → `IntakeDelivery`) tells the agent that holds an
 in-progress task what a release just changed in it, graded by how much the edit matters:
