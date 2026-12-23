@@ -17,6 +17,9 @@
 #   xcrun notarytool store-credentials developer-id-notary --apple-id <APPLE-ID> \
 #     --team-id ZM74LQ6QWG --keychain ~/Library/Keychains/flightdeck-notary.keychain-db
 #
+# If the profile is unusable (a locked keychain, for one), the script notarizes with the App
+# Store Connect API key named in ~/.appstoreconnect/flightdeck.env instead (ASC_ENV overrides).
+#
 # Certificates and provisioning are automatic: `-allowProvisioningUpdates` lets xcodebuild
 # create the Developer ID Application certificate through the Xcode account if it is missing.
 set -euo pipefail
@@ -50,9 +53,22 @@ APP="$EXPORT/Flight Deck.app"
 ZIP="$OUT/FlightDeck-v$VERSION-macOS-arm64.zip"
 DMG="$OUT/FlightDeck-v$VERSION-macOS-arm64.dmg"
 
+# A keychain profile can be unusable without being gone: the dedicated keychain locks itself
+# (it did before the v0.3.4 release, 2026-12-19) and only its password, typed by a person,
+# opens it. The App Store Connect API key needs no keychain at all, so fall back to it when
+# its env file (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH) is there.
+ASC_ENV="${ASC_ENV:-$HOME/.appstoreconnect/flightdeck.env}"
 if [ "$NOTARIZE" = 1 ] && ! xcrun notarytool history "${NOTARY_AUTH[@]}" >/dev/null 2>&1; then
-  echo "no usable notarytool profile '$NOTARY_PROFILE' in the keychain (see the header of this script)" >&2
-  exit 1
+  if [ -f "$ASC_ENV" ]; then
+    # shellcheck disable=SC1090
+    . "$ASC_ENV"
+    NOTARY_AUTH=(--key "${ASC_KEY_PATH/#\~/$HOME}" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+    echo "==> keychain profile '$NOTARY_PROFILE' unusable; notarizing with API key $ASC_KEY_ID"
+  fi
+  if ! xcrun notarytool history "${NOTARY_AUTH[@]}" >/dev/null 2>&1; then
+    echo "no usable notarytool profile '$NOTARY_PROFILE' in the keychain, and no working API key in $ASC_ENV (see the header of this script)" >&2
+    exit 1
+  fi
 fi
 
 rm -rf "$OUT"
