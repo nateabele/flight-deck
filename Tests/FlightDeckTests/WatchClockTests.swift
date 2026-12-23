@@ -112,4 +112,43 @@ final class WatchClockTests: XCTestCase {
         clock.remove(early)
         clock.remove(late)
     }
+
+    /// A tick that hands its work to another queue holds the beat open until it is back.
+    func testAfterTickWaitsForEveryHeldBeat() {
+        let clock = WatchClock(appIsActive: { true })
+        clock.runsTimer = false
+        let owner = NSObject(), one = NSObject(), two = NSObject()
+        var passes = 0
+        var releases: [@MainActor () -> Void] = []
+        clock.add(one) { releases.append(clock.holdBeat()) }
+        clock.add(two) { releases.append(clock.holdBeat()) }
+        clock.addAfterTick(owner) { passes += 1 }
+
+        clock.fire()
+        releases[0]()
+        releases[0]()
+        XCTAssertEqual(passes, 0, "releasing one hold twice must not count for the other")
+        releases[1]()
+        XCTAssertEqual(passes, 1)
+    }
+
+    /// One pass per beat: a beat still waiting is finished by the next, and its late release
+    /// does not buy a second.
+    func testTheNextBeatFinishesOneStillHeld() {
+        let clock = WatchClock(appIsActive: { true })
+        clock.runsTimer = false
+        let owner = NSObject(), sub = NSObject()
+        var passes = 0
+        var releases: [@MainActor () -> Void] = []
+        clock.add(sub) { releases.append(clock.holdBeat()) }
+        clock.addAfterTick(owner) { passes += 1 }
+
+        clock.fire()
+        clock.fire()
+        XCTAssertEqual(passes, 1)
+        releases[0]()
+        XCTAssertEqual(passes, 1, "the first beat has had its pass")
+        releases[1]()
+        XCTAssertEqual(passes, 2)
+    }
 }

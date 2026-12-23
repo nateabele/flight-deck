@@ -54,7 +54,8 @@ final class WatchClock {
     /// leave the status scan and the transcript reads racing for position each tick.
     private var subscribers: [Subscriber] = []
 
-    /// Callbacks that run once per beat, after every `subscribers` tick has finished.
+    /// Callbacks that run once per beat, after every `subscribers` tick has finished and every
+    /// hold a tick took (`holdBeat`) has been released.
     ///
     /// **Why a second list rather than "register last".** Insertion order is not a barrier:
     /// a subscriber added later (a new account's watcher built on the tab path) would land
@@ -64,6 +65,16 @@ final class WatchClock {
     /// pass). Weak-owned and replace-on-re-add, like `subscribers`, and it does not keep the
     /// timer alive: a beat with no subscribers has nothing for a barrier to follow.
     private var afterTick: [Subscriber] = []
+
+    /// The beat's after-tick work has not run yet.
+    private var beatOpen = false
+    private var beat = 0
+    private var holds = 0
+    private var ticking = false
+
+    /// Test seam: false leaves every beat to `fire()`, so a test that awaits something is not
+    /// beaten underneath by the real timer.
+    var runsTimer = true { didSet { reschedule() } }
 
     private var timer: DispatchSourceTimer?
     /// The cadence `timer` was built with, so a redundant activation does not rebuild it.
@@ -126,6 +137,29 @@ final class WatchClock {
         }
     }
 
+    /// Keeps the current beat's after-tick work waiting until the returned closure is called,
+    /// for a tick that hands its work to another queue: without it the merged registry pass
+    /// would run before the scans it merges had landed.
+    ///
+    /// **A beat waits at most until the next one.** `fire()` first runs whatever the previous
+    /// beat is still waiting on, so a scan stuck on a slow disk cannot stop the time-driven
+    /// work, and releasing a hold from a beat already finished does nothing. Every beat's
+    /// after-tick work therefore runs exactly once. Outside a beat there is nothing to hold.
+    func holdBeat() -> @MainActor () -> Void {
+        guard beatOpen else { return {} }
+        holds += 1
+        let held = beat
+        var released = false
+        return { [weak self] in
+            guard let self, !released else { return }
+            released = true
+            guard self.beatOpen, self.beat == held else { return }
+            self.holds -= 1
+            // A hold released during the ticks leaves the finish to `fire()`, after the last one.
+            if self.holds == 0, !self.ticking { self.finishBeat() }
+        }
+    }
+
     /// Test seam: is `owner` currently subscribed? Lets a caller-side test prove an `add(...)`
     /// call actually ran — the way `fire()` below lets one drive a beat — without waiting for
     /// a real timer tick or exposing `subscribers` itself.
@@ -143,7 +177,7 @@ final class WatchClock {
     /// activation state. Idempotent — safe to call on every registration and every
     /// activation change.
     private func reschedule() {
-        guard !subscribers.isEmpty else {
+        guard runsTimer, !subscribers.isEmpty else {
             timer?.cancel()
             timer = nil
             currentInterval = nil
@@ -171,6 +205,9 @@ final class WatchClock {
     /// and pruning synchronously instead of sleeping for a real timer — the same seam
     /// `SessionStatusWatcher.drain()` exposes for the same reason.
     func fire() {
+        // The previous beat, if work it started is still out. See `holdBeat`.
+        finishBeat()
+
         // Drop entries whose owner is gone before ticking, so an unbalanced `start()` costs
         // one wasted beat rather than a permanent one.
         subscribers.removeAll { $0.owner == nil }
@@ -178,12 +215,23 @@ final class WatchClock {
         // `subscribers` is an array, so this iterates a copy: a tick that unregisters a
         // watcher — a session closing as its own read is applied — cannot invalidate the
         // iteration underneath us. `reschedule()` from inside a tick is likewise safe.
+        beat += 1
+        holds = 0
+        beatOpen = true
+        ticking = true
         for subscriber in subscribers { subscriber.tick() }
+        ticking = false
 
-        afterTick.removeAll { $0.owner == nil }
-        for entry in afterTick { entry.tick() }
+        if holds == 0 { finishBeat() }
 
         if subscribers.isEmpty { reschedule() }
+    }
+
+    private func finishBeat() {
+        guard beatOpen else { return }
+        beatOpen = false
+        afterTick.removeAll { $0.owner == nil }
+        for entry in afterTick { entry.tick() }
     }
 }
 
