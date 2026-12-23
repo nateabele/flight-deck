@@ -8,13 +8,14 @@ carried forward on trust.
 ## Phone lag while this Mac is busy: what is left (2026-12-23)
 A phone file open took about 10 s. On 2026-12-23 08:41-08:44, load reached 63 on 18 cores and local requests took 3-15 s, not 10 ms.
 macOS caps every Flight Deck thread at priority 28 when the app is not in front, and command-line work runs at 31. Phone file and
-conversation reads no longer wait for main, status scans and host-frame decoding run off it, and the test queue now runs below the app.
+conversation reads no longer wait for main, and status scans and host-frame decoding run off it. The app can still be starved of CPU.
 - **The gain is not measured under load.** Next time the load passes the core count, compare: `log show --predicate 'eventMessage
   CONTAINS "check=main_wait"'` names each phone request or command that waited over 250 ms for main. That CPU priority was the cause
   is inferred from the timing and the priorities; no sample was taken during the stall.
 - **Commands still need main**, and so do all other phone requests (slash commands, search, intakes, bookmarks).
-- **Work started outside the test queue still runs at 31**: an agent's own build or test, for example. `nice` does not help; on macOS
-  26.5 a process at nice 10 or 15 stays at 31. `taskpolicy -c utility` gives 20.
+- **Test runs and gates still outrank the app.** `nice` does not help: on macOS 26.5 a process at nice 10 or 15 stays at 31.
+  `taskpolicy -c utility` gives 20, but made 8-12 parallel processes 3-5x slower with cores free, so it was tried in the test queue
+  on 2026-12-23 and turned off the same morning. The trade-off is the maintainer's to decide.
 - **A phone read can overtake a command sent just before it**, and during a stall it can show the conversation from before a `/clear`
   that main has not applied yet.
 - **An account's first status scan holds the registry pass for every account.** If that config home does not answer at launch, or when
