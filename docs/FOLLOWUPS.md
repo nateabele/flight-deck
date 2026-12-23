@@ -20,6 +20,8 @@ conversation reads no longer wait for main, status scans and host-frame decoding
 - **An account's first status scan holds the registry pass for every account.** If that config home does not answer at launch, or when
   the account is added, statuses do not update until it does. Before, it froze the whole app.
 - **Not covered by a test:** codex, OpenCode and gemini tabs read through the phone's copy (`PhoneReadFacts`).
+- **The Linux hostd release is due.** Both architectures were rebuilt on 2026-12-23 (`INSTALL PASS`) and the Mac app embeds that
+  digest, but `hostd-v0.3.4` on GitHub was not published or compared (HANDOFF.md, "Releasing the Linux host").
 
 ## A document open on the phone does not refresh (2026-12-21)
 - **A file that changes on the Mac while the phone shows it keeps its old text**, with no notice and no pull to refresh.
@@ -6285,6 +6287,8 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
 - **The phone build cannot be signed on this Mac.** `deploy-phone.sh --release` failed on 2026-12-22 with "No
   Accounts" and no provisioning profile for `io.radify.flightdeck.FlightDeckMobile`. Sign in under Xcode →
   Settings → Accounts, then run it again. The phone still lacks master 4bbfb939b.
+  Failed the same way on 2026-12-23 at master c4a5de989. The phone-lag fix of that day is all in the Mac app and does
+  not wait for this.
 
 ## Switch-account resume fix: what is left (2026-12-22)
 
