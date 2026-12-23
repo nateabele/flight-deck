@@ -26,6 +26,9 @@ conversation reads no longer wait for main, and status scans and host-frame deco
   the cloud installer refused the published `hostd-v0.3.4` ("checksum mismatch"), and cloudq2 failed to enroll at 10:52. Fixed by
   restoring the published assets to `build/hostd-release/` and rebuilding the app. Until a new hostd release is published, build the
   app only with the published digest (82e7d50c). `swap-release.sh` should refuse a bundle whose digest is not the published one.
+  A cloudq2 `up` enrolled at 12:31 with the fixed app. The closeout profile still says to rebuild and not publish: change that step.
+- **The phone's Plan view after review needs a Mac release.** 68d6f17f0 is on the phone, but its Mac half
+  (`IntakeDetailProjection.swift`) is newer than the installed Mac app of 2026-12-23 11:09.
 
 ## A document open on the phone does not refresh (2026-12-21)
 - **A file that changes on the Mac while the phone shows it keeps its old text**, with no notice and no pull to refresh.
@@ -6277,8 +6280,7 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
 - **Two tests failed once under load (~20) in the full gate and passed alone:**
   `HookShapeTests.testAnOldRunnerThatDoesNotFinishKeepsItsOrig` (IntakeKit, races a 3s sleep) and
   `CloudWiringTests.testASnapshotWithCloudShowsTheIconAndACloudEventTogglesIt` (iOS, 3 assertions).
-- **The phone does not have the fix yet.** `deploy-phone.sh --release` built master 4bbfb939b, but the phone (Mobile3)
-  was not reachable after 60s. Run it again when the phone is awake and on the same network.
+- **On the phone since 2026-12-23**, with master 68d6f17f0.
 
 ## Release label fix: what is left (2026-12-22)
 
@@ -6288,11 +6290,11 @@ Each agent turn needs two networks, so a real turn on a Mac in this state cannot
   rerun. Run it alone there to see if it is load or a real regression.
 - **ShadowGraph's br error text is still the first line of stdout.** BeadWriter now reports br's JSON
   `error.message`; ShadowGraph should use `BeadWriter.failureReason` too.
-- **The phone build cannot be signed on this Mac.** `deploy-phone.sh --release` failed on 2026-12-22 with "No
-  Accounts" and no provisioning profile for `io.radify.flightdeck.FlightDeckMobile`. Sign in under Xcode →
-  Settings → Accounts, then run it again. The phone still lacks master 4bbfb939b.
-  Failed the same way on 2026-12-23 at master c4a5de989. The phone-lag fix of that day is all in the Mac app and does
-  not wait for this.
+- **Xcode has no Apple ID signed in on this Mac; phone deploys work without it for now.** On 2026-12-22 and 2026-12-23
+  `deploy-phone.sh --release` failed with "No Accounts" because Xcode's copy of the provisioning profile was gone. On 2026-12-23
+  the team wildcard profile (`1059cf94`, expires 2027-10-09) was copied from the last Release build's `embedded.mobileprovision`
+  to `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`, and the deploy of master 68d6f17f0 passed, relaunch included.
+  A new device, a new capability or a TestFlight upload may still need the sign-in (Xcode → Settings → Accounts).
 
 ## Switch-account resume fix: what is left (2026-12-22)
 
