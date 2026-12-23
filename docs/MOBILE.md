@@ -924,6 +924,26 @@ page.
     asked for above, and the copied log. Afterwards the master build goes back on the phone with
     `./scripts/deploy-phone.sh` from master.
 
+    **Results (iPhone 15 Pro, 2026-12-21 and 2026-12-23).**
+    - *Test 1, talk over: pass* on the loudspeaker with "Voice processing, mode .default". A word
+      said over the long line stopped it, silence did not, and it stayed loud enough to follow.
+      `.voiceChat`, Off and a headset were not tried. So the phone half can keep the mic open
+      while the tower speaks, with no tap to cut in.
+    - *Test 2, locked: pass for 9.5 minutes,* then a phone call ended it. The run of 2026-12-21
+      failed only because the spike itself stuck (below); the run of 2026-12-23 heard 16
+      utterances while locked, with all 19 readouts on time and the engine on at each one. The
+      orange mic light stayed on (as the spec expected).
+    - *A phone call takes the mic away for good while locked.* At 09:30:41 the call began an
+      interruption; when it ended (09:31:16) the restart failed with "Session activation
+      failed": an app in the background could not reactivate its record session. The phone
+      plan must retry activation after an interruption ends, and if it still fails, say so once
+      ("I lost the mic, open Flight Deck to bring it back") instead of going quiet.
+    - *`AVSpeechSynthesizer.write` never delivered its end-of-utterance marker* (an empty
+      buffer) on any of 20 readouts, so a player completion keyed on it never fires. The
+      spike's fallback (3 s past the scheduled audio) carried on each time. The phone plan must
+      end a line by the audio it scheduled, or by the synthesizer delegate, never by that
+      marker alone.
+
 107. **Watch a branch land.** Run two intakes in one project, so the second works on its own branch,
     and let a wave of the second one finish. Its row reads "LANDING" in grey with the task count,
     and under it the Mac's line and a running clock ("Landing wave 2 · running tests · 4:12"). Its
