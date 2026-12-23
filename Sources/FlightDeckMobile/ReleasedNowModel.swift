@@ -2,10 +2,21 @@ import FleetKit
 import Foundation
 import SwiftUI
 
-/// The tabs over a released plan's tasks. A plan in review has Map | List only (`ReviewTaskView`).
+/// The tabs over a released plan's tasks. A plan in review has Plan | Map | List (`ReviewTaskView`).
+/// Plan is the plan the tasks came from, so it stays readable while agents work from it.
 enum ReleasedTab: String, CaseIterable, Identifiable {
-    case now = "Now", map = "Map", list = "List"
+    case now = "Now", plan = "Plan", map = "Map", list = "List"
     var id: String { rawValue }
+
+    /// The tabs offered: Plan only when the Mac names a plan head, Map only when it sent the map.
+    static func offered(hasPlan: Bool, hasMap: Bool) -> [ReleasedTab] {
+        allCases.filter { ($0 != .plan || hasPlan) && ($0 != .map || hasMap) }
+    }
+
+    /// The tab drawn: the chosen one if offered, else List.
+    static func shown(_ chosen: ReleasedTab, hasPlan: Bool, hasMap: Bool) -> ReleasedTab {
+        offered(hasPlan: hasPlan, hasMap: hasMap).contains(chosen) ? chosen : .list
+    }
 }
 
 /// The Now view of a released intake, as decisions a test can run: what needs you, what runs, what

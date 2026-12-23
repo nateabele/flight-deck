@@ -208,6 +208,24 @@ final class ReleasedNowModelTests: XCTestCase {
         XCTAssertEqual(ReleasedNowModel.defaultTab(state: "review"), .map)
     }
 
+    /// The release screen's one way back to the plan: Plan joins the switch wherever the Mac
+    /// names a plan head, in review and after release, and drops out where it does not.
+    func testPlanIsOfferedBesideTheTasksWhenTheMacNamesAPlanHead() {
+        XCTAssertEqual(ReviewTaskView.offered(hasPlan: true, hasMap: true), [.plan, .map, .list])
+        XCTAssertEqual(ReviewTaskView.offered(hasPlan: true, hasMap: false), [.plan, .list])
+        XCTAssertEqual(ReviewTaskView.offered(hasPlan: false, hasMap: true), [.map, .list])
+        XCTAssertEqual(ReviewTaskView.offered(hasPlan: false, hasMap: false), [.list])
+        XCTAssertEqual(ReviewTaskView.shown(.plan, hasPlan: true, hasMap: false), .plan)
+        XCTAssertEqual(ReviewTaskView.shown(.plan, hasPlan: false, hasMap: true), .list, "no plan head: the list, not a blank")
+        XCTAssertEqual(ReviewTaskView.shown(.map, hasPlan: true, hasMap: false), .list)
+
+        XCTAssertEqual(ReleasedTab.offered(hasPlan: true, hasMap: true), [.now, .plan, .map, .list])
+        XCTAssertEqual(ReleasedTab.offered(hasPlan: false, hasMap: false), [.now, .list])
+        XCTAssertEqual(ReleasedTab.shown(.plan, hasPlan: true, hasMap: false), .plan)
+        XCTAssertEqual(ReleasedTab.shown(.plan, hasPlan: false, hasMap: true), .list)
+        XCTAssertEqual(ReleasedTab.shown(.map, hasPlan: true, hasMap: false), .list)
+    }
+
     func testTheNewExecutionStatesPickTheirPill() {
         let index = ReleasedTaskIndex(F.review([F.task("a", "open")]))
         for (execution, pill) in [("starting", ReleasedNowModel.Pill.running), ("unstaffed", .blocked),

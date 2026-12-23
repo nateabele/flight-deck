@@ -11,6 +11,12 @@ import IntakeKit
 enum IntakeDetailProjection {
     static let failureOutputLimit = 4096
 
+    /// The states whose tasks came from a finished plan, so the phone still links to it. Only
+    /// these read the stored tape from disk: a triaging intake has no plan to read.
+    static func planOutlivesShaping(_ state: IntakeState) -> Bool {
+        [.review, .releasing, .released, .partiallyReleased].contains(state)
+    }
+
     static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
@@ -160,7 +166,10 @@ enum IntakeDetailProjection {
             rounds: (tape?.checkpoints ?? []).reversed().map { round($0, available: available) },
             questions: wireQuestions,
             choice: choice, failure: failure, pendingNotes: tape?.pendingNotes.count ?? 0, halt: halt,
-            headCheckpoint: tape.flatMap { PlanSection.planHead(tape: $0, loadFile: load) }, servedAt: servedAt,
+            // `tapes` drops an intake once it leaves shaping, so from review on the head is read
+            // from the stored tape: reading only `tape` hid the plan on the phone for good.
+            headCheckpoint: (tape ?? (Self.planOutlivesShaping(i.state) ? service.storedTape(id) : nil))
+                .flatMap { PlanSection.planHead(tape: $0, loadFile: load) }, servedAt: servedAt,
             steer: true, choose: true, noteKind: true,
             roundConfig: choosing ? nil : i.roundConfig.map { wireConfig($0, naming: naming) },
             editRounds: true,

@@ -15,24 +15,7 @@ struct PlanOutlineScreen: View {
             if let plan {
                 let counts = OutlineStyle.noteCounts(plan.notes, outline: plan.outline)
                 ForEach(plan.outline.filter { query.isEmpty || $0.heading.localizedCaseInsensitiveContains(query) }, id: \.blockIndex) { s in
-                    NavigationLink(value: IntakeRoute.reader(intake: intake, checkpoint: checkpoint, block: s.blockIndex, changes: false)) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(s.heading).font(.subheadline).lineLimit(1).padding(.leading, s.level > 2 ? 12 : 0)
-                                if let sub = OutlineStyle.subline(s) {
-                                    Text(sub).font(.caption).foregroundStyle(s.diverging ? .orange : .secondary)
-                                }
-                            }
-                            Spacer()
-                            if let n = counts[s.blockIndex] {
-                                Text("\(n)").font(.caption2.weight(.bold)).padding(.horizontal, 6)
-                                    // Black on solid yellow: yellow on a yellow wash vanished in light mode.
-                                    .background(Capsule().fill(Color.yellow)).foregroundStyle(.black)
-                                    .accessibilityLabel("\(n) note\(n == 1 ? "" : "s")")
-                            }
-                            ChurnGraph(churn: s.churn, amber: s.diverging)
-                        }
-                    }
+                    PlanOutlineRow(intake: intake, checkpoint: checkpoint, section: s, notes: counts[s.blockIndex])
                 }
             } else if failed {
                 Text("Couldn't load the plan.").font(.subheadline).foregroundStyle(.secondary)
@@ -60,6 +43,85 @@ struct PlanOutlineScreen: View {
     }
 
     private func load() {
+        flightControl.plan(intake, checkpoint: checkpoint, changes: false) { result in
+            switch result {
+            case .success(let p): plan = p
+            case .failure: failed = true
+            }
+        }
+    }
+}
+
+/// One section of the outline: its heading, how settled it is, its pending notes and its churn.
+/// Opens the reader at the section. The outline screen and the release screen's Plan view share it.
+struct PlanOutlineRow: View {
+    let intake: UUID
+    let checkpoint: Int?
+    let section: WireSection
+    let notes: Int?
+
+    var body: some View {
+        NavigationLink(value: IntakeRoute.reader(intake: intake, checkpoint: checkpoint, block: section.blockIndex, changes: false)) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(section.heading).font(.subheadline).lineLimit(1).padding(.leading, section.level > 2 ? 12 : 0)
+                    if let sub = OutlineStyle.subline(section) {
+                        Text(sub).font(.caption).foregroundStyle(section.diverging ? .orange : .secondary)
+                    }
+                }
+                Spacer()
+                if let n = notes {
+                    Text("\(n)").font(.caption2.weight(.bold)).padding(.horizontal, 6)
+                        // Black on solid yellow: yellow on a yellow wash vanished in light mode.
+                        .background(Capsule().fill(Color.yellow)).foregroundStyle(.black)
+                        .accessibilityLabel("\(n) note\(n == 1 ? "" : "s")")
+                }
+                ChurnGraph(churn: section.churn, amber: section.diverging)
+            }
+        }
+    }
+}
+
+/// The release screen's Plan view (review and after release): the plan the tasks came from, as
+/// its outline, in place of the task list. The Mac stops showing shaping once review starts, so
+/// this is the phone's one way back to the plan from here on. `checkpoint` is the plan head the
+/// detail named, which also keys the plan cache, so switching views does not fetch it again.
+struct PlanOutlineSection: View {
+    let intake: UUID
+    let checkpoint: Int
+    let flightControl: FlightControlModel
+    let picker: AnyView
+    @State private var plan: WireIntakePlan?
+    @State private var failed = false
+
+    var body: some View {
+        Section {
+            picker
+            if let plan {
+                let counts = OutlineStyle.noteCounts(plan.notes, outline: plan.outline)
+                ForEach(plan.outline, id: \.blockIndex) { s in
+                    PlanOutlineRow(intake: intake, checkpoint: checkpoint, section: s, notes: counts[s.blockIndex])
+                }
+                NavigationLink(value: IntakeRoute.reader(intake: intake, checkpoint: checkpoint, block: nil, changes: false)) {
+                    Text("Whole plan").font(.subheadline).foregroundStyle(Color.accentColor)
+                }
+            } else if failed {
+                Button { load() } label: {
+                    Text("Couldn't load the plan. Retry").font(.subheadline)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        } header: {
+            Text(plan.map { "Plan · \($0.roundName)" } ?? "Plan")
+        } footer: {
+            Text("Read only. The tasks were made from this plan.")
+        }
+        .task(id: checkpoint) { load() }
+    }
+
+    private func load() {
+        failed = false
         flightControl.plan(intake, checkpoint: checkpoint, changes: false) { result in
             switch result {
             case .success(let p): plan = p

@@ -349,6 +349,31 @@ final class IntakeDetailProjectionTests: XCTestCase {
         XCTAssertNil(IntakeDetailProjection.detail(UUID(), project: UUID(), service: svc, servedAt: Date()))
     }
 
+    /// `tapes` drops an intake the moment it leaves shaping; the detail used to read only that,
+    /// so from review on the phone got no `headCheckpoint` and never showed the plan again.
+    func testAReviewDetailStillNamesThePlanHeadAfterShapingEnds() async throws {
+        let i = try seed(.review)
+        try updateTape(i.id) { tape in
+            tape.checkpoints = [Checkpoint(id: 1, stage: .draft, round: 0, major: true,
+                                           createdAt: Date(timeIntervalSinceReferenceDate: 100))]
+        }
+        try writeCheckpointFile(i.id, checkpoint: 1, "plan.md", "# P\n\n## 1. Scope\n\nFirst step.")
+        let svc = await makeService()
+        svc.pollTapes()
+
+        let d = try XCTUnwrap(IntakeDetailProjection.detail(i.id, project: UUID(), service: svc, servedAt: clockNow))
+        XCTAssertEqual(d.headCheckpoint, 1, "a plan in review is still the plan the tasks came from")
+        // Not `.releasing`: launch recovery moves an intake saved mid-release on, so a fresh
+        // service never projects it in that state.
+        for state in [IntakeState.released, .partiallyReleased] {
+            var moved = i; moved.state = state
+            try IntakeStore(root: root).save(moved)
+            let later = await makeService()
+            XCTAssertEqual(IntakeDetailProjection.detail(i.id, project: UUID(), service: later, servedAt: clockNow)?.headCheckpoint, 1,
+                           "\(state): the plan stays reachable after release")
+        }
+    }
+
     // MARK: plan
 
     func testThePlanLocatesNotesAndDiffsAgainstThePreviousPlan() async throws {

@@ -170,8 +170,21 @@ struct ReviewWaveMap: Equatable {
 }
 
 /// Which presentation the review's tasks are in. The map is the default where the Mac sends it.
+/// Plan is the plan the tasks came from: the release screen's one way back to it.
 enum ReviewTaskView: String, CaseIterable, Identifiable {
+    case plan = "Plan"
     case map = "Map"
     case list = "List"
     var id: String { rawValue }
+
+    /// The views this review offers: Plan only when the Mac names a plan head, Map only when it
+    /// sent what the map needs. List is always there.
+    static func offered(hasPlan: Bool, hasMap: Bool) -> [ReviewTaskView] {
+        allCases.filter { ($0 != .plan || hasPlan) && ($0 != .map || hasMap) }
+    }
+
+    /// The view drawn: the chosen one if offered, else List.
+    static func shown(_ chosen: ReviewTaskView, hasPlan: Bool, hasMap: Bool) -> ReviewTaskView {
+        offered(hasPlan: hasPlan, hasMap: hasMap).contains(chosen) ? chosen : .list
+    }
 }

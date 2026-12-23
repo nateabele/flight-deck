@@ -11,6 +11,8 @@ struct IntakeReviewSections: View {
     let detail: WireIntakeDetail
     let model: IntakeReviewModel
     let commands: IntakeCommandModel
+    /// Fetches the plan for the Plan view.
+    let flightControl: FlightControlModel
     /// False while the link is lost: nothing here may send.
     let live: Bool
     /// Reads the detail and the review again, after a command's ack.
@@ -84,24 +86,29 @@ struct IntakeReviewSections: View {
         }
     }
 
-    /// The tasks of a plan in review as a map or a list. The map holds every task, a drifted one
-    /// too, so its lines have both ends; the list keeps `rows`, the ones the sections above have
-    /// not already shown.
+    /// The tasks of a plan in review as a map or a list, or the plan they came from. The map holds
+    /// every task, a drifted one too, so its lines have both ends; the list keeps `rows`, the ones
+    /// the sections above have not already shown.
     @ViewBuilder private func taskSections(_ review: WireReleaseReview, rows: [WireReviewTask]) -> some View {
         let map = ReviewWaveMap(review)
-        if let map, model.taskView == .map {
+        let offered = ReviewTaskView.offered(hasPlan: planHead != nil, hasMap: map != nil)
+        let shown = ReviewTaskView.shown(model.taskView, hasPlan: planHead != nil, hasMap: map != nil)
+        if shown == .plan, let planHead {
+            PlanOutlineSection(intake: intake, checkpoint: planHead, flightControl: flightControl,
+                               picker: AnyView(taskViewPicker(offered, shown: shown)))
+        } else if shown == .map, let map {
             Section {
-                taskViewPicker
+                taskViewPicker(offered, shown: shown)
                 mapRow(map, review)
             } header: {
                 Text("Tasks · \(review.tasks.count)")
             } footer: {
                 tasksFooter(review)
             }
-        } else if !rows.isEmpty || map != nil {
-            // With a map the section stays even with no rows left for it, so the picker back is.
+        } else if !rows.isEmpty || offered.count > 1 {
+            // With a map or a plan the section stays even with no rows left for it, so the picker back is.
             Section {
-                if map != nil { taskViewPicker }
+                if offered.count > 1 { taskViewPicker(offered, shown: shown) }
                 ForEach(rows) { taskRow($0, in: review) }
             } header: {
                 Text("Tasks · \(rows.count)")
@@ -111,6 +118,9 @@ struct IntakeReviewSections: View {
         }
     }
 
+    /// The plan head the Mac named: the plan these tasks came from. Nil before the Mac sends it.
+    private var planHead: Int? { detail.headCheckpoint }
+
     private func mapRow(_ map: ReviewWaveMap, _ review: WireReleaseReview) -> some View {
         ReviewWaveMapView(map: map, review: review, intake: intake, model: model, commands: commands, live: live,
                           drop: requestDrop, undo: undo)
@@ -119,10 +129,10 @@ struct IntakeReviewSections: View {
             .listRowSeparator(.hidden)
     }
 
-    /// Map | List, offered only where the Mac sent what the map needs.
-    private var taskViewPicker: some View {
-        Picker("Show tasks as", selection: Bindable(model).taskView) {
-            ForEach(ReviewTaskView.allCases) { Text($0.rawValue).tag($0) }
+    /// Plan | Map | List: Plan where the Mac named a plan head, Map where it sent what the map needs.
+    private func taskViewPicker(_ offered: [ReviewTaskView], shown: ReviewTaskView) -> some View {
+        Picker("Show tasks as", selection: Binding(get: { shown }, set: { model.taskView = $0 })) {
+            ForEach(offered) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -139,7 +149,7 @@ struct IntakeReviewSections: View {
         let now = ReleasedNowModel(review: review, execution: detail.summary.execution, waitingOn: detail.summary.waitingOn,
                                    landingNeedsYou: detail.summary.landingNeedsYou)
         let chosen = model.releasedTab ?? ReleasedNowModel.defaultTab(state: review.state)
-        let tab = chosen == .map && map == nil ? ReleasedTab.list : chosen
+        let tab = ReleasedTab.shown(chosen, hasPlan: planHead != nil, hasMap: map != nil)
         let canReply = detail.blockerReply == true
         Section {
             ReleasedSummaryCard(now: now, review: review, branch: branch).releasedRow()
@@ -147,7 +157,7 @@ struct IntakeReviewSections: View {
                 now.needsYou.first(where: { $0.task?.blocker != nil }).map { (line, $0) }
             }
             // The section's last row sits deeper than the list's rounded corners, or they cut its own.
-            releasedPicker(tab, hasMap: map != nil).releasedRow(bottom: banner == nil ? 10 : 4)
+            releasedPicker(tab, offered: ReleasedTab.offered(hasPlan: planHead != nil, hasMap: map != nil)).releasedRow(bottom: banner == nil ? 10 : 4)
             if let (line, blocked) = banner {
                 blockedBanner(line) { canReply ? model.replying = blocked.id : open(blocked.id) }.releasedRow(bottom: 10)
             }
@@ -155,6 +165,10 @@ struct IntakeReviewSections: View {
         switch tab {
         case .now:
             ReleasedNowSections(now: now, intake: intake, model: model, canReply: canReply, live: live, open: open)
+        case .plan:
+            if let planHead {
+                PlanOutlineSection(intake: intake, checkpoint: planHead, flightControl: flightControl, picker: AnyView(EmptyView()))
+            }
         case .map:
             if let map {
                 Section {
@@ -192,9 +206,9 @@ struct IntakeReviewSections: View {
         }
     }
 
-    private func releasedPicker(_ tab: ReleasedTab, hasMap: Bool) -> some View {
+    private func releasedPicker(_ tab: ReleasedTab, offered: [ReleasedTab]) -> some View {
         Picker("Show tasks as", selection: Binding(get: { tab }, set: { model.releasedTab = $0 })) {
-            ForEach(ReleasedTab.allCases.filter { hasMap || $0 != .map }) { Text($0.rawValue).tag($0) }
+            ForEach(offered) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
     }

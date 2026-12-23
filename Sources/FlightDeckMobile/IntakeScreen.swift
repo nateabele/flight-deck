@@ -253,7 +253,8 @@ struct IntakeScreen: View {
             }
         }
         if d.review == true, IntakeReviewModel.states.contains(d.summary.state) {
-            IntakeReviewSections(intake: id, detail: d, model: review, commands: commands, live: frozenAt == nil,
+            IntakeReviewSections(intake: id, detail: d, model: review, commands: commands, flightControl: fleet.flightControl,
+                                 live: frozenAt == nil,
                                  refresh: refreshReview,
                                  branch: IntakeBranchLines(intake: id, fleet: fleet, landingNeedsYou: d.summary.landingNeedsYou,
                                                            offset: model.macClockOffset, frozenAt: frozenAt),
@@ -307,7 +308,8 @@ struct IntakeScreen: View {
                 }
             } header: { roundsHeader(d) }
         }
-        if d.headCheckpoint != nil {
+        // From review on, the plan is the task switch's Plan view: no second row for it down here.
+        if d.headCheckpoint != nil, !(d.review == true && IntakeReviewModel.states.contains(d.summary.state)) {
             Section {
                 NavigationLink(value: IntakeRoute.plan(intake: id, checkpoint: nil)) {
                     HStack {
