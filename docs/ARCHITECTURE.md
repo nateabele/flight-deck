@@ -290,7 +290,10 @@ design, not an observation.
 
 **Controller link.** `HostLink` races every stored endpoint plus any Bonjour result in parallel; the
 first `helloAck` wins. It pings every 15 s and drops after three unanswered pings, backs off 1, 2, 4,
-8, 16 then 30 s, and an `NWPathMonitor` change resets the backoff.
+8, 16 then 30 s, and an `NWPathMonitor` change resets the backoff. Each connection runs on its own
+serial queue, where text frames are decoded; frames, binary messages and state changes reach the
+main actor in socket order, one message in flight, and what arrived before a close is delivered
+before it (`NetworkHostConnection`).
 
 **Reaching a host off the LAN (Tailscale).** The controller can only learn the address that
 answered, and a host paired over Bonjour answers on its LAN address, so on its own a controller

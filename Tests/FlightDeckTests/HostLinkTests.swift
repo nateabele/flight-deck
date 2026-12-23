@@ -120,12 +120,112 @@ final class HostLinkTests: XCTestCase {
     }
 }
 
+// MARK: - The real connection
+
+/// What the connection under test heard, in the order it heard it. Locked because decoding
+/// happens off the main thread.
+private final class Heard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [String] = []
+    private var decodedOnMain: [Bool] = []
+    var all: [String] { lock.withLock { events } }
+    var mainDecodes: [Bool] { lock.withLock { decodedOnMain } }
+    func add(_ event: String) { lock.withLock { events.append(event) } }
+    func decoding(onMain: Bool) { lock.withLock { decodedOnMain.append(onMain) } }
+}
+
+@MainActor
+final class NetworkHostConnectionTests: XCTestCase {
+    private let key = FleetDeviceKey.mint()
+
+    private static func text(_ frame: HostServerFrame) -> (NWProtocolWebSocket.Opcode, Data) {
+        (.text, Data(try! HostWire.encode(frame).utf8))
+    }
+
+    private static let script: [(NWProtocolWebSocket.Opcode, Data)] = [
+        text(.error(id: 1, code: "a", message: "")),
+        (.binary, Data([2])),
+        text(.error(id: 3, code: "a", message: "")),
+        (.text, Data("not a frame".utf8)),
+        (.binary, Data([5])),
+        (.binary, Data([6])),
+        text(.error(id: 7, code: "a", message: "")),
+    ]
+
+    /// Sends `script` to whoever dials, then closes. The connection it returns records into
+    /// `heard`; its first decode is slow, so a later message has every chance to overtake it.
+    private func dial(heard: Heard) async throws -> (NWListener, NetworkHostConnection) {
+        let listener = try NWListener(using: HostTransport.listenerParameters(keys: [key]))
+        listener.newConnectionHandler = { peer in
+            peer.stateUpdateHandler = { state in
+                guard case .ready = state else { return }
+                for (opcode, data) in Self.script + [(.close, Data())] {
+                    let context = NWConnection.ContentContext(
+                        identifier: "m", metadata: [NWProtocolWebSocket.Metadata(opcode: opcode)])
+                    peer.send(content: data, contentContext: context, isComplete: true,
+                              completion: .contentProcessed { _ in })
+                }
+            }
+            peer.start(queue: .main)
+        }
+        listener.start(queue: .main)
+        addTeardownBlock { listener.cancel() }
+        try await waitUntil { (listener.port?.rawValue ?? 0) != 0 }
+        let connection = NetworkHostConnection(
+            endpoint: .hostPort(host: "127.0.0.1", port: listener.port!), key: key,
+            decode: { text in
+                let first = heard.mainDecodes.isEmpty
+                heard.decoding(onMain: Thread.isMainThread)
+                if first { Thread.sleep(forTimeInterval: 0.1) }
+                return try HostWire.decode(HostServerFrame.self, from: text)
+            })
+        connection.onFrame = { frame in
+            XCTAssertTrue(Thread.isMainThread)
+            guard case .success(.error(let id, _, _)) = frame else { return heard.add("unreadable") }
+            heard.add("text \(id)")
+        }
+        connection.onBinary = { heard.add("binary \($0.first!)") }
+        connection.onClosed = { heard.add("closed") }
+        return (listener, connection)
+    }
+
+    func testTextAndBinaryArriveInTheOrderSentAndTheCloseLast() async throws {
+        let heard = Heard()
+        let (_, connection) = try await dial(heard: heard)
+        connection.start()
+        try await waitUntil(timeout: 10) { heard.all.last == "closed" }
+        XCTAssertEqual(heard.all, ["text 1", "binary 2", "text 3", "unreadable",
+                                   "binary 5", "binary 6", "text 7", "closed"])
+    }
+
+    func testTextIsDecodedOffTheMainThread() async throws {
+        let heard = Heard()
+        let (_, connection) = try await dial(heard: heard)
+        connection.start()
+        try await waitUntil(timeout: 10) { heard.all.last == "closed" }
+        XCTAssertEqual(heard.mainDecodes, [false, false, false, false])
+    }
+
+    func testCancelSilencesWhatIsStillOnItsWay() async throws {
+        let heard = Heard()
+        let (_, connection) = try await dial(heard: heard)
+        connection.onFrame = { [weak connection] _ in
+            heard.add("first")
+            connection?.cancel()
+        }
+        connection.start()
+        try await waitUntil(timeout: 10) { !heard.all.isEmpty }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(heard.all, ["first"])
+    }
+}
+
 // MARK: - Against a scripted network
 
 @MainActor
 final class FakeHostConnection: HostLinkConnection {
     var onReady: (() -> Void)?
-    var onText: ((String) -> Void)?
+    var onFrame: ((Result<HostServerFrame, Error>) -> Void)?
     var onClosed: (() -> Void)?
     var remoteAddress: String?
     let endpoint: NWEndpoint
@@ -138,9 +238,9 @@ final class FakeHostConnection: HostLinkConnection {
     func start() {}
     func send(_ text: String) { sent.append(text) }
     func ping(onPong: @escaping () -> Void) { pongs.append(onPong) }
-    func cancel() { cancelled = true; onReady = nil; onText = nil; onClosed = nil }
+    func cancel() { cancelled = true; onReady = nil; onFrame = nil; onClosed = nil }
 
-    func say(_ frame: HostServerFrame) { onText?(try! HostWire.encode(frame)) }
+    func say(_ frame: HostServerFrame) { onFrame?(.success(frame)) }
     func hostClosed() { let closed = onClosed; cancel(); closed?() }
     /// The ids of the requests sent so far, in order.
     var requestIDs: [Int] {

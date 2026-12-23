@@ -331,7 +331,7 @@ struct ConstantPrice: PriceSource {
 /// `info` returns, so a test chooses the host's `idleSince`.
 final class InfraHostConnection: HostLinkConnection {
     var onReady: (() -> Void)?
-    var onText: ((String) -> Void)?
+    var onFrame: ((Result<HostServerFrame, Error>) -> Void)?
     var onClosed: (() -> Void)?
     var remoteAddress: String?
     let slot: UUID
@@ -346,10 +346,10 @@ final class InfraHostConnection: HostLinkConnection {
     func start() { if isUp() { ack() } }
     func send(_ text: String) {
         guard acked, case .request(let id, .hostInfo)? = try? HostWire.decode(HostClientFrame.self, from: text) else { return }
-        onText?(try! HostWire.encode(HostServerFrame.reply(id: id, .hostInfo(info()))))
+        onFrame?(.success(.reply(id: id, .hostInfo(info()))))
     }
     func ping(onPong: @escaping () -> Void) { onPong() }
-    func cancel() { onReady = nil; onText = nil; onClosed = nil }
+    func cancel() { onReady = nil; onFrame = nil; onClosed = nil }
 
     /// The host goes away: the link sees its connection close.
     func drop() {
@@ -361,8 +361,7 @@ final class InfraHostConnection: HostLinkConnection {
         guard !acked, let onReady else { return }
         acked = true
         onReady()
-        onText?(try! HostWire.encode(HostServerFrame.helloAck(protocolVersion: .current, capabilities: [.hostInfo],
-                                                               hostName: "cloud")))
+        onFrame?(.success(.helloAck(protocolVersion: .current, capabilities: [.hostInfo], hostName: "cloud")))
     }
 }
 
