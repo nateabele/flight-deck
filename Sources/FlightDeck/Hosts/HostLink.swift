@@ -69,7 +69,8 @@ final class SystemHostLinkClock: HostLinkClock {
 @MainActor
 protocol HostLinkConnection: AnyObject {
     var onReady: (() -> Void)? { get set }
-    var onText: ((String) -> Void)? { get set }
+    /// One text message, already decoded: a failure is a frame this build cannot read.
+    var onFrame: ((Result<HostServerFrame, Error>) -> Void)? { get set }
     var onClosed: (() -> Void)? { get set }
     /// The `host:port` actually reached, once ready — what a Bonjour win teaches the link.
     var remoteAddress: String? { get }
@@ -266,9 +267,9 @@ final class HostLink {
             guard let self, let connection else { return }
             self.sendHello(on: connection)
         }
-        connection.onText = { [weak self, weak connection] text in
+        connection.onFrame = { [weak self, weak connection] frame in
             guard let self, let connection else { return }
-            self.received(text, from: connection)
+            self.received(frame, from: connection)
         }
         connection.onClosed = { [weak self, weak connection] in
             guard let self, let connection else { return }
@@ -286,10 +287,10 @@ final class HostLink {
         }
     }
 
-    private func received(_ text: String, from connection: HostLinkConnection) {
+    private func received(_ decoded: Result<HostServerFrame, Error>, from connection: HostLinkConnection) {
         let frame: HostServerFrame
         do {
-            frame = try HostWire.decode(HostServerFrame.self, from: text)
+            frame = try decoded.get()
         } catch {
             // A newer host's frame this build cannot read costs that frame, not the link.
             Self.logger.error("\(self.record.name, privacy: .public): unreadable frame: \(String(describing: error), privacy: .public)")
@@ -536,7 +537,7 @@ final class HostLink {
 // MARK: - Network
 
 /// The real `HostLinkDialing`: `HostTransport`'s TLS-PSK WebSocket, `NWBrowser`, and
-/// `NWPathMonitor`, each delivering on the main queue.
+/// `NWPathMonitor`, each calling back on the main queue.
 struct NetworkHostDialer: HostLinkDialing {
     /// Nonisolated for the reason `SystemHostLinkClock.init` is.
     nonisolated init() {}
@@ -585,19 +586,33 @@ struct NetworkHostDialer: HostLinkDialing {
     }
 }
 
+/// **The socket runs on its own queue, and frames are decoded there.** Decoding on main was
+/// time the phone's commands waited behind, on the thread they need. Everything reaches the
+/// main queue by `DispatchQueue.main.async` from that one serial queue, so text, binary and
+/// state changes arrive in the order the socket produced them, and the next message is asked
+/// for only once the last has been handled: one in flight, so none can overtake another and a
+/// busy main thread still slows the host down rather than piling frames up.
 @MainActor
 final class NetworkHostConnection: HostLinkConnection {
     var onReady: (() -> Void)?
-    var onText: ((String) -> Void)?
+    var onFrame: ((Result<HostServerFrame, Error>) -> Void)?
     var onClosed: (() -> Void)?
     /// Whole binary messages: `ChannelMux` frames (HostLinkChannels.swift). Before these,
     /// every message was decoded as text, so a binary one surfaced as an unreadable frame.
     var onBinary: ((Data) -> Void)?
 
     private let connection: NWConnection
+    private let decode: @Sendable (String) throws -> HostServerFrame
     private var ended = false
+    /// The receive loop is running, so it is what reports a failure.
+    private var receiving = false
+    private let queue = DispatchQueue(label: "dev.flightdeck.host-connection", qos: .userInitiated)
 
-    init(endpoint: NWEndpoint, key: FleetDeviceKey) {
+    init(endpoint: NWEndpoint, key: FleetDeviceKey,
+         decode: @escaping @Sendable (String) throws -> HostServerFrame = {
+             try HostWire.decode(HostServerFrame.self, from: $0)
+         }) {
+        self.decode = decode
         connection = NWConnection(to: HostTransport.endpoint(for: endpoint),
                                   using: HostTransport.clientParameters(key: key))
     }
@@ -612,10 +627,10 @@ final class NetworkHostConnection: HostLinkConnection {
     }
 
     func start() {
-        connection.stateUpdateHandler = { [weak self] state in
-            MainActor.assumeIsolated { self?.handle(state) }
+        connection.stateUpdateHandler = { @Sendable [weak self] state in
+            DispatchQueue.main.async { self?.handle(state) }
         }
-        connection.start(queue: .main)
+        connection.start(queue: queue)
     }
 
     func send(_ text: String) {
@@ -650,7 +665,7 @@ final class NetworkHostConnection: HostLinkConnection {
     func cancel() {
         ended = true
         onReady = nil
-        onText = nil
+        onFrame = nil
         onClosed = nil
         onBinary = nil
         connection.cancel()
@@ -660,7 +675,13 @@ final class NetworkHostConnection: HostLinkConnection {
         switch state {
         case .ready:
             onReady?()
+            receiving = true
             receive()
+        // A connection that fails once it is up may still hold frames that arrived first, and
+        // this state change can be queued ahead of them. The receive in flight reads them out
+        // and then fails itself.
+        case .failed where receiving:
+            break
         // `.waiting` too: NWConnection parks a refused connect there and retries it forever,
         // which in a race is a candidate that never loses.
         case .failed, .waiting, .cancelled:
@@ -670,23 +691,57 @@ final class NetworkHostConnection: HostLinkConnection {
         }
     }
 
+    /// One message off the socket, read and decoded.
+    private enum Inbound: Sendable {
+        case frame(Result<HostServerFrame, Error>)
+        case binary(Data)
+        case closed
+        case nothing
+    }
+
     private func receive() {
-        connection.receiveMessage { [weak self] data, context, complete, error in
-            MainActor.assumeIsolated {
-                guard let self, !self.ended else { return }
-                if error != nil { return self.end() }
-                let opcode = (context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
-                    as? NWProtocolWebSocket.Metadata)?.opcode
-                if let data, !data.isEmpty, opcode == .binary {
-                    self.onBinary?(data)
-                } else if let data, !data.isEmpty {
-                    self.onText?(String(decoding: data, as: UTF8.self))
-                } else if complete, context?.isFinal ?? true {
-                    return self.end()
+        Self.receive(on: connection, decode: decode) { @Sendable [weak self] message in
+            DispatchQueue.main.async { self?.deliver(message) }
+        }
+    }
+
+    /// Nonisolated so that the completion, which runs on the connection's queue, is too.
+    private nonisolated static func receive(
+        on connection: NWConnection,
+        decode: @escaping @Sendable (String) throws -> HostServerFrame,
+        then deliver: @escaping @Sendable (Inbound) -> Void
+    ) {
+        connection.receiveMessage { data, context, complete, error in
+            let opcode = (context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
+                as? NWProtocolWebSocket.Metadata)?.opcode
+            // **A whole message is delivered even with an error beside it.** Once the peer has
+            // closed, what arrived before the close comes out this way, one message a call,
+            // and dropping those lost the host's last frames whenever main was behind. An
+            // empty result ends it.
+            if let data, !data.isEmpty, error == nil || complete {
+                if opcode == .binary {
+                    deliver(.binary(data))
+                } else {
+                    deliver(.frame(Result { try decode(String(decoding: data, as: UTF8.self)) }))
                 }
-                self.receive()
+            } else if error != nil || (complete && context?.isFinal ?? true) {
+                deliver(.closed)
+            } else {
+                deliver(.nothing)
             }
         }
+    }
+
+    private func deliver(_ message: Inbound) {
+        guard !ended else { return }
+        switch message {
+        case .closed: return end()
+        case .frame(let frame): onFrame?(frame)
+        case .binary(let data): onBinary?(data)
+        case .nothing: break
+        }
+        // A handler may have cancelled us.
+        if !ended { receive() }
     }
 
     private func end() {

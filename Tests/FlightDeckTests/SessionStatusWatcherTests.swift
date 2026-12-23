@@ -1,6 +1,28 @@
 import XCTest
 @testable import FlightDeck
 
+/// Holds a status scan where it asks whether a pid is alive, so a test can see what the main
+/// thread does meanwhile. Gives up after 5s rather than deadlocking a scan that runs on main.
+final class ScanGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var isOpen = false
+    private var entries = 0
+
+    /// Calls that have reached the gate.
+    var entered: Int { condition.withLock { entries } }
+
+    func pass() {
+        condition.lock()
+        defer { condition.unlock() }
+        entries += 1
+        let deadline = Date().addingTimeInterval(5)
+        while !isOpen, condition.wait(until: deadline) {}
+    }
+
+    func open() { condition.withLock { isOpen = true; condition.broadcast() } }
+    func close() { condition.withLock { isOpen = false } }
+}
+
 @MainActor
 final class SessionStatusWatcherTests: XCTestCase {
     private var dir: URL!
@@ -37,6 +59,85 @@ final class SessionStatusWatcherTests: XCTestCase {
         onChange: @escaping ([pid_t: ClaudeStatusFile.Entry]) -> Void
     ) -> SessionStatusWatcher {
         SessionStatusWatcher(root: dir, isAlive: alive, startTime: startTime, onChange: onChange)
+    }
+
+    /// A watcher on a clock that beats only when told, with its one scan held at `gate`.
+    private func gated(
+        _ gate: ScanGate, onChange: @escaping () -> Void
+    ) throws -> (WatchClock, SessionStatusWatcher) {
+        try write(pid: 100, sid: UUID(), status: "busy")
+        let clock = WatchClock(appIsActive: { true })
+        clock.runsTimer = false
+        let w = SessionStatusWatcher(
+            root: dir, isAlive: { _ in gate.pass(); return true }, startTime: { _ in nil },
+            clock: clock, onChange: { _ in onChange() })
+        w.start()
+        return (clock, w)
+    }
+
+    private func settle() async throws { try await Task.sleep(nanoseconds: 300_000_000) }
+
+    /// The beat is on main, where the phone's commands run too.
+    func testABeatDoesNotWaitForTheScan() async throws {
+        let gate = ScanGate()
+        var reports = 0
+        let (clock, w) = try gated(gate) { reports += 1 }
+
+        let began = Date()
+        clock.fire()
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1, "the beat waited for the scan")
+        XCTAssertEqual(reports, 0)
+
+        gate.open()
+        try await waitUntil { reports == 1 }
+        w.stop()
+    }
+
+    func testASlowScanDoesNotQueueMoreScans() async throws {
+        let gate = ScanGate()
+        var reports = 0
+        let (clock, w) = try gated(gate) { reports += 1 }
+
+        clock.fire()
+        clock.fire()
+        clock.fire()
+        gate.open()
+        try await waitUntil { reports >= 1 }
+        try await settle()
+
+        XCTAssertEqual(reports, 1)
+        XCTAssertEqual(gate.entered, 1)
+        w.stop()
+    }
+
+    func testAResultThatLandsAfterStopIsDropped() async throws {
+        let gate = ScanGate()
+        var reports = 0
+        let (clock, w) = try gated(gate) { reports += 1 }
+
+        clock.fire()
+        try await waitUntil { gate.entered == 1 }
+        w.stop()
+        gate.open()
+        try await settle()
+
+        XCTAssertEqual(reports, 0)
+    }
+
+    func testAScanOvertakenByADrainIsDropped() async throws {
+        let gate = ScanGate()
+        var reports = 0
+        let (clock, w) = try gated(gate) { reports += 1 }
+
+        clock.fire()
+        try await waitUntil { gate.entered == 1 }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.open() }
+        w.drain()
+        XCTAssertEqual(reports, 1, "drain() still reports before it returns")
+        try await settle()
+
+        XCTAssertEqual(reports, 1, "the older scan must not replace the newer one")
+        w.stop()
     }
 
     /// Microseconds since the epoch, `ProcessTree.startTime`'s unit, from a file's milliseconds.

@@ -27,10 +27,17 @@ final class FileReadService {
     ) async -> Result<WireFileChunk, TimelineErrorCode> {
         guard let bases = store.fileBases(of: session) else { return .failure("unknown_session") }
         return await Task.detached(priority: .userInitiated) {
-            guard let url = Self.resolve(path, bases: bases) else { return .failure("not_found") }
-            if let maxPixel { return Self.image(at: url, maxPixel: maxPixel) }
-            return Self.bytes(at: url, offset: offset, limit: limit)
+            Self.read(bases: bases, path: path, offset: offset, limit: limit, maxPixel: maxPixel)
         }.value
+    }
+
+    /// The read for a tab whose bases are already known. Shared with `PhoneReads`. Blocking I/O.
+    nonisolated static func read(
+        bases: [String], path: String, offset: Int64, limit: Int, maxPixel: Int?
+    ) -> Result<WireFileChunk, TimelineErrorCode> {
+        guard let url = resolve(path, bases: bases) else { return .failure("not_found") }
+        if let maxPixel { return image(at: url, maxPixel: maxPixel) }
+        return bytes(at: url, offset: offset, limit: limit)
     }
 
     /// The file `path` names, or `nil` when no candidate is a regular file. `file://` and

@@ -5,6 +5,22 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone lag while this Mac is busy: what is left (2026-12-23)
+A phone file open took about 10 s. On 2026-12-23 08:41-08:44, load reached 63 on 18 cores and local requests took 3-15 s, not 10 ms.
+macOS caps every Flight Deck thread at priority 28 when the app is not in front, and command-line work runs at 31. Phone file and
+conversation reads no longer wait for main, status scans and host-frame decoding run off it, and the test queue now runs below the app.
+- **The gain is not measured under load.** Next time the load passes the core count, compare: `log show --predicate 'eventMessage
+  CONTAINS "check=main_wait"'` names each phone request or command that waited over 250 ms for main. That CPU priority was the cause
+  is inferred from the timing and the priorities; no sample was taken during the stall.
+- **Commands still need main**, and so do all other phone requests (slash commands, search, intakes, bookmarks).
+- **Work started outside the test queue still runs at 31**: an agent's own build or test, for example. `nice` does not help; on macOS
+  26.5 a process at nice 10 or 15 stays at 31. `taskpolicy -c utility` gives 20.
+- **A phone read can overtake a command sent just before it**, and during a stall it can show the conversation from before a `/clear`
+  that main has not applied yet.
+- **An account's first status scan holds the registry pass for every account.** If that config home does not answer at launch, or when
+  the account is added, statuses do not update until it does. Before, it froze the whole app.
+- **Not covered by a test:** codex, OpenCode and gemini tabs read through the phone's copy (`PhoneReadFacts`).
+
 ## A document open on the phone does not refresh (2026-12-21)
 - **A file that changes on the Mac while the phone shows it keeps its old text**, with no notice and no pull to refresh.
   `FileViewerModel.start()` returns once the file has loaded, and `QuickLookFile` downloads once. Opening it again reads it
@@ -4432,7 +4448,13 @@ roughly 5–10% of a core with 78 tabs.
 
 ### Not done: event-driven status registry (FSEvents)
 
-**What it costs today.** `SessionStatusWatcher.drain` runs on every `WatchClock` beat: 500ms
+**2026-12-23: the scan left the main thread.** Under load it was a large part of what phone
+commands waited behind (about 23 of the 81 `WatchClock.fire` samples in a 5s main-thread
+sample). It now runs on a per-watcher queue (see ARCHITECTURE.md, "SessionStatusWatcher"), so
+the figures below are CPU cost and no longer main-thread time. The merged `applyRegistry` pass
+stays on main. FSEvents is still not done, and would now save only wakeups and CPU.
+
+**What it costs today.** The status scan runs on every `WatchClock` beat: 500ms
 when the app is active, 2s in the background. Each run lists `~/.claude/sessions/` (57 `.json`
 files and 114 entries on 2026-10-05, including leftovers from dead pids), calls
 `kill(pid, 0)` for every file, and reads each file's mtime with `resourceValues`. It decodes only
@@ -4462,9 +4484,9 @@ first one rules out the obvious approach:
 4. **Accounts multiply the roots.** `startStatusWatching(account:)` starts one watcher per
    claude account home, so it would be one stream per root. Codex status comes from
    elsewhere (`CodexRolloutWatcher`, `CodexNameWatcher`), which is out of scope here.
-5. **Keep `drain()` as the reconciler.** Have events *schedule* a `drain()` (coalesced onto the
-   main actor) instead of parsing individual events. The mtime cache already makes a no-change
-   drain cheap, the existing tests drive `drain()` directly, and FSEvents may drop or coalesce
+5. **Keep the full scan as the reconciler.** Have events *schedule* a scan (coalesced, as the
+   beat's is) instead of parsing individual events. The mtime cache already makes a no-change
+   scan cheap, the existing tests drive `drain()` directly, and FSEvents may drop or coalesce
    events (`kFSEventStreamEventFlagMustScanSubDirs`), which a full drain absorbs.
 
 **Expected win:** most of that ~1.9%, plus fewer main-thread wakeups while idle, which matters

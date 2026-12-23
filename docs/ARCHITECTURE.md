@@ -290,7 +290,10 @@ design, not an observation.
 
 **Controller link.** `HostLink` races every stored endpoint plus any Bonjour result in parallel; the
 first `helloAck` wins. It pings every 15 s and drops after three unanswered pings, backs off 1, 2, 4,
-8, 16 then 30 s, and an `NWPathMonitor` change resets the backoff.
+8, 16 then 30 s, and an `NWPathMonitor` change resets the backoff. Each connection runs on its own
+serial queue, where text frames are decoded; frames, binary messages and state changes reach the
+main actor in socket order, one message in flight, and what arrived before a close is delivered
+before it (`NetworkHostConnection`).
 
 **Reaching a host off the LAN (Tailscale).** The controller can only learn the address that
 answered, and a host paired over Bonjour answers on its LAN address, so on its own a controller
@@ -1858,7 +1861,12 @@ claude tab closes, so two logins' registries are never merged into one scan.
 - **`SessionStatusWatcher`** — polls rather than watching vnodes because `claude` rewrites
   the file in place with no create/rename, so a directory watch would never fire. A crash leaks
   the file and macOS reuses its pid, so a file that predates the process now holding its pid is
-  dropped.
+  dropped. The listing, stats and decodes (`SessionStatusScanner`) run on the watcher's own
+  serial queue, one scan at a time, and only the result comes back to main; a result older than
+  one already reported, or landing after `stop()`, is dropped. Each beat the watcher holds the
+  beat open (`WatchClock.holdBeat`), so the merged registry pass runs once per beat, when the
+  last account's scan lands, or at the next beat for a scan still out (that account's last rows
+  stand in). No pass runs until every account has been scanned once.
 - **`TranscriptWatcher`'s sub-agent count** — since claude 2.1.276 every `Agent` runs in the
   background: its tool_result (`toolUseResult.isAsync`) only acknowledges the launch, and the
   agent ends at a later `<task-notification>` — read from the `queue-operation` enqueue, the
@@ -2765,12 +2773,25 @@ The path is `TranscriptPager` (which bytes), the per-agent mapper (`ClaudeTimeli
 under a page byte budget), and `TimelineService`, which resolves a tab id through `SessionStore`
 and runs the read off the main actor — a page is file I/O, and parsing it on the main thread
 while an agent is producing output is a visible stall in the Mac's own UI. `FleetService` wires
-that to the socket in `wireHandlers()`, answering from a `Task` so the reply lands back on the
-socket's queue after the read. **Nothing in that path writes to the store**, which is why the
+that to the socket in `wireHandlers()`. **Nothing in that path writes to the store**, which is why the
 timeline needed no `FleetEvent`, no broadcast, and left the drift check above with nothing new
 to guard. `TimelineLoopbackTests` is the end-to-end proof: a real service over a real socket
 answering a real client out of a real file on disk, including the second page fetched from the
 first page's cursor.
+
+**A paired phone's `timeline.page` and `file.read` do not wait for the main queue.** Under load
+(2026-12-23: ~63 on 18 cores) reaching it took 3-15 s. `SessionStore` keeps `PhoneReadFacts`, a
+locked copy of each tab's agent, transcript and relative-path bases, which `PhoneReads` answers
+from on a background queue; the reply goes through the same socket-queue closure as any other.
+The copy is replaced inside the `didSet` of `repos`, of the agent attachments and of the adapters,
+and on an account change (emptied first, since `$preferences` fires before the value lands), so it
+holds what the store holds; a change still queued on main is missing from both. grok's transcript
+is resolved by the reader, because its directory appears on disk without any change to the store.
+Only a success is answered from the copy: a missing tab or a refusal of any kind asks the main
+actor as before. A local control-socket caller always takes the main path, where `ControlScope`
+is checked. Every other request and command still hops, and a phone's that waits over 250 ms to
+get there is logged (`check=main_wait op=… ms=…`, the case's name only). `PhoneReadsTests` blocks
+main and reads over the socket.
 
 **The phone talks back, and what it sends is held until the Mac confirms it.** A prompt typed
 on the phone goes as `FleetCommand.prompt` carrying a client-minted token; `SessionStore`

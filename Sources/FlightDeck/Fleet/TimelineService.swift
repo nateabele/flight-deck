@@ -56,13 +56,15 @@ final class TimelineService {
     /// function value and six values, never the service or the store. Arguments in
     /// `TimelineReader.page`'s own order — session, agent, url, anchor, limit, sidechain — since a
     /// function type cannot carry its labels.
-    var reader: @Sendable (UUID, AgentID, URL, TimelineAnchor, Int, Bool)
-        -> Result<TimelinePage, TimelineReadFailure> = { session, agent, url, anchor, limit, sidechain in
+    var reader: Reader = { session, agent, url, anchor, limit, sidechain in
             TimelineReader.page(
                 session: session, agent: agent, url: url, anchor: anchor, limit: limit,
                 sidechain: sidechain
             )
         }
+
+    typealias Reader = @Sendable (UUID, AgentID, URL, TimelineAnchor, Int, Bool)
+        -> Result<TimelinePage, TimelineReadFailure>
 
     /// Shared across requests so a transcript's skill listing is scanned once and then only
     /// from where the last scan stopped. Thread-safe; read off the main actor.
@@ -87,9 +89,29 @@ final class TimelineService {
     func page(
         session: UUID, agent subagent: String?, anchor: TimelineAnchor, limit: Int
     ) async -> Result<TimelinePage, TimelineErrorCode> {
+        // Resolved here, on the main actor; everything after is not. `Task.detached` rather
+        // than `Task`, which would inherit this actor and read on the main thread after all.
+        // `.userInitiated` because a person is waiting on the phone for the page.
+        let source = store.timelineSource(of: session)
+        let reader = self.reader
+        // The agent's capabilities are main-actor; the conformer they name is `Sendable`.
+        var subagents: AgentOpenPromptReader?
+        if case .file(let agent, _) = source { subagents = agent.openPromptReader }
+        return await Task.detached(priority: .userInitiated) { [subagents] in
+            Self.read(source: source, subagents: subagents, session: session, agent: subagent,
+                      anchor: anchor, limit: limit, reader: reader)
+        }.value
+    }
+
+    /// A page from an already-resolved source. Shared with `PhoneReads`, which resolves from
+    /// its copy, so the two paths cannot validate or refuse differently. Blocking I/O.
+    nonisolated static func read(
+        source: TimelineSource, subagents: AgentOpenPromptReader?, session: UUID,
+        agent subagent: String?, anchor: TimelineAnchor, limit: Int, reader: Reader
+    ) -> Result<TimelinePage, TimelineErrorCode> {
         let agent: AgentID
         var url: URL
-        switch store.timelineSource(of: session) {
+        switch source {
         case .file(let resolvedAgent, let resolvedURL):
             agent = resolvedAgent
             url = resolvedURL
@@ -102,21 +124,12 @@ final class TimelineService {
         // A subagent's feed is its own file. The id came off the wire, so it is validated
         // before any path is built from it: "../../x" must never reach the file system.
         if let subagent {
-            guard let file = agent.openPromptReader?.subagentTranscript(for: url, agent: subagent)
+            guard let file = subagents?.subagentTranscript(for: url, agent: subagent)
             else { return .failure("unknown_agent") }
             url = file
         }
-        let sidechain = subagent != nil
-        let fileURL = url
 
-        // Everything above is main-actor; everything inside is not. `Task.detached` rather
-        // than `Task`, which would inherit this actor and read on the main thread after all.
-        let reader = self.reader
-        let read = await Task.detached(priority: .utility) {
-            reader(session, agent, fileURL, anchor, limit, sidechain)
-        }.value
-
-        switch read {
+        switch reader(session, agent, url, anchor, limit, subagent != nil) {
         case .success(let page):
             return .success(page)
         case .failure(.unreadable):
@@ -144,7 +157,8 @@ final class TimelineService {
         }
         let catalog = slashCommandCatalog
         let fileURL = url
-        return .success(await Task.detached(priority: .utility) {
+        // A person has the "/" menu open and is waiting for it.
+        return .success(await Task.detached(priority: .userInitiated) {
             catalog.commands(for: agent, transcript: fileURL)
         }.value)
     }

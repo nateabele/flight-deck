@@ -13,7 +13,17 @@ import Foundation
 /// Polling rather than a vnode watch is forced by how `claude` writes the file — a
 /// non-atomic in-place `writeFile`, with no create/rename, so a directory watch would
 /// never fire on a status change. That same in-place write means a read can land
-/// mid-write; see `drain()`.
+/// mid-write; see `SessionStatusScanner.scan()`.
+///
+/// **The disk work runs on `queue`, never on the main queue.** Main is also where the phone's
+/// commands run, and under load a listing, a `kill` and a `stat` per file every beat was the
+/// largest part of what they waited behind (2026-12-23). A beat starts a scan and holds itself
+/// open (`WatchClock.holdBeat`) until the result is back on main, so the store's merged pass
+/// still sees this beat's rows, as soon as the last account's scan lands.
+///
+/// **One scan in flight per watcher.** A beat that finds the last one still running starts no
+/// other, and waits for that one instead. Scans are numbered, and a result is reported only if
+/// nothing newer has been: not after `stop()`, and not after a `drain()` that overtook it.
 @MainActor
 final class SessionStatusWatcher {
     nonisolated static var defaultRoot: URL {
@@ -31,19 +41,20 @@ final class SessionStatusWatcher {
     /// there is none.
     nonisolated static let processStartTime: (pid_t) -> UInt64? = { ProcessTree().startTime(of: $0) }
 
-    private let root: URL
-    private let isAlive: (pid_t) -> Bool
-    private let startTime: (pid_t) -> UInt64?
+    private let scanner: SessionStatusScanner
     private let onChange: ([pid_t: ClaudeStatusFile.Entry]) -> Void
+    /// One per watcher, not shared: a config home on a disk that has stopped answering holds up
+    /// its own scan and no other account's. Serial, which is what confines `scanner`.
+    private let queue = DispatchQueue(label: "dev.flightdeck.status-scan", qos: .userInitiated)
 
-    /// Last successfully decoded entry per filename. Survives a torn read so a
-    /// half-written file does not read as "session gone".
-    private var cache: [String: ClaudeStatusFile.Entry] = [:]
-    private var mtimes: [String: Date] = [:]
-    /// Files whose pid is alive but belongs to a later process than the one that wrote them.
-    /// Decided when a file is decoded and kept until it changes or its pid dies, because the
-    /// `sysctl` behind `startTime` is too dear to ask per file per tick.
-    private var recycled: Set<String> = []
+    private var inFlight = false
+    /// The number of the last scan started, and of the newest one reported or given up on.
+    private var started = 0
+    private var settled = 0
+    /// Lets go of the beat now waiting on the scan in flight.
+    private var releaseBeat: (@MainActor () -> Void)?
+    /// Whether any scan has been reported: until then, "no rows" means "not looked yet".
+    private(set) var hasReported = false
 
     /// The clock this watcher is registered with, if any. Nil in tests, which call
     /// `drain()` directly.
@@ -56,9 +67,7 @@ final class SessionStatusWatcher {
         clock: WatchClock? = nil,
         onChange: @escaping ([pid_t: ClaudeStatusFile.Entry]) -> Void
     ) {
-        self.root = root
-        self.isAlive = isAlive
-        self.startTime = startTime
+        self.scanner = SessionStatusScanner(root: root, isAlive: isAlive, startTime: startTime)
         self.clock = clock
         self.onChange = onChange
     }
@@ -66,17 +75,77 @@ final class SessionStatusWatcher {
     /// Registers with the shared clock. This type owns no timer of its own — see
     /// `WatchClock` for why every poll in the app shares one.
     func start() {
-        clock?.add(self) { [weak self] in self?.drain() }
+        clock?.add(self) { [weak self] in self?.scheduleScan() }
     }
 
     func stop() {
         clock?.remove(self)
+        settled = started
     }
 
-    /// Rescans the registry and reports the current map. Synchronous so tests need no
-    /// expectations. A missing root is normal (no `claude` has ever run) and reports
-    /// an empty map rather than failing.
+    /// Scans and reports before returning, so tests need no expectations. Waits out a scan
+    /// already in flight, whose older result is then dropped. Beats go through `scheduleScan`.
     func drain() {
+        started += 1
+        let scanner = self.scanner
+        report(queue.sync { scanner.scan() }, scan: started)
+    }
+
+    private func scheduleScan() {
+        releaseBeat = clock?.holdBeat()
+        guard !inFlight else { return }
+        inFlight = true
+        started += 1
+        let number = started
+        let scanner = self.scanner
+        queue.async {
+            let rows = scanner.scan()
+            // Strongly held until it lands, so the beat it holds is always let go.
+            DispatchQueue.main.async {
+                self.inFlight = false
+                self.report(rows, scan: number)
+                let release = self.releaseBeat
+                self.releaseBeat = nil
+                release?()
+            }
+        }
+    }
+
+    private func report(_ rows: [pid_t: ClaudeStatusFile.Entry], scan number: Int) {
+        guard number > settled else { return }
+        settled = number
+        hasReported = true
+        onChange(rows)
+    }
+}
+
+/// The scanning half of `SessionStatusWatcher`: what it remembers between scans, and the reads.
+///
+/// `@unchecked Sendable` because its state is confined, not locked: only the watcher's serial
+/// `queue` calls `scan()`.
+final class SessionStatusScanner: @unchecked Sendable {
+    private let root: URL
+    private let isAlive: (pid_t) -> Bool
+    private let startTime: (pid_t) -> UInt64?
+
+    /// Last successfully decoded entry per filename. Survives a torn read so a
+    /// half-written file does not read as "session gone".
+    private var cache: [String: ClaudeStatusFile.Entry] = [:]
+    private var mtimes: [String: Date] = [:]
+    /// Files whose pid is alive but belongs to a later process than the one that wrote them.
+    /// Decided when a file is decoded and kept until it changes or its pid dies, because the
+    /// `sysctl` behind `startTime` is too dear to ask per file per tick.
+    private var recycled: Set<String> = []
+
+    init(root: URL, isAlive: @escaping (pid_t) -> Bool, startTime: @escaping (pid_t) -> UInt64?) {
+        self.root = root
+        self.isAlive = isAlive
+        self.startTime = startTime
+    }
+
+    /// Rescans the registry and returns the current map. A missing root is normal (no `claude`
+    /// has ever run) and gives an empty map rather than failing.
+    func scan() -> [pid_t: ClaudeStatusFile.Entry] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
         var live: [String: ClaudeStatusFile.Entry] = [:]
 
@@ -126,7 +195,7 @@ final class SessionStatusWatcher {
         // mapping `ConversationPin` anchors on.
         var byPID: [pid_t: ClaudeStatusFile.Entry] = [:]
         for (name, entry) in live where !recycled.contains(name) { byPID[entry.pid] = entry }
-        onChange(byPID)
+        return byPID
     }
 
     /// How far a file's `startedAt` may precede its process's start and still be believed, in
