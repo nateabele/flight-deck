@@ -21,8 +21,11 @@ conversation reads no longer wait for main, and status scans and host-frame deco
 - **An account's first status scan holds the registry pass for every account.** If that config home does not answer at launch, or when
   the account is added, statuses do not update until it does. Before, it froze the whole app.
 - **Not covered by a test:** codex, OpenCode and gemini tabs read through the phone's copy (`PhoneReadFacts`).
-- **The Linux hostd release is due.** Both architectures were rebuilt on 2026-12-23 (`INSTALL PASS`) and the Mac app embeds that
-  digest, but `hostd-v0.3.4` on GitHub was not published or compared (HANDOFF.md, "Releasing the Linux host").
+- **Rebuilding the Linux hostd without publishing it breaks every new cloud machine.** The build is not reproducible, so a rebuild
+  of the same source changes the digest the Mac app embeds. On 2026-12-23 the app was shipped with a rebuilt, unpublished digest;
+  the cloud installer refused the published `hostd-v0.3.4` ("checksum mismatch"), and cloudq2 failed to enroll at 10:52. Fixed by
+  restoring the published assets to `build/hostd-release/` and rebuilding the app. Until a new hostd release is published, build the
+  app only with the published digest (82e7d50c). `swap-release.sh` should refuse a bundle whose digest is not the published one.
 
 ## A document open on the phone does not refresh (2026-12-21)
 - **A file that changes on the Mac while the phone shows it keeps its old text**, with no notice and no pull to refresh.
