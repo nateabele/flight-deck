@@ -621,6 +621,7 @@ final class FleetService: ObservableObject {
         armer.onWindowClosed = { [weak self] in self?.closePairingListener() }
         let server = self.server, localServer = self.localServer, socketLog = self.socketLog
         let queue = Self.socketQueue
+        let phoneReads = PhoneReads(facts: store.phoneReadFacts, reader: timeline.reader)
         replicator.onEvents = { [weak self] batch in
             guard let self else { return }
             // A delivery can synchronously emit promptTyped. Defer it until this batch has
@@ -668,7 +669,9 @@ final class FleetService: ObservableObject {
         //
         // Every handler is called on `socketQueue`. A `hello` is answered there outright;
         // commands and requests hop to main, where the store lives, and their `reply` is
-        // carried back to `socketQueue`, where `FleetSocketServer` requires it.
+        // carried back to `socketQueue`, where `FleetSocketServer` requires it. A phone's
+        // `file.read` and `timeline.page` try `PhoneReads` first and hop only when it cannot
+        // answer. A local caller's never do: its scope check needs the store.
         //
         // `localServer.onAttachedSlotsChanged` is deliberately NOT wired: attached slots, the
         // sleep assertion and presence pruning are all about paired phones, and a CLI
@@ -701,9 +704,11 @@ final class FleetService: ObservableObject {
             }
             server.onCommand = { [weak self] client, cid, command, reply in
                 let reply = Self.onSocketQueue(reply)
+                let asked = DispatchTime.now()
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self else { return reply(.err(cid: cid, code: "stopped")) }
+                        if !client.isLocal { Self.noteMainWait(command, since: asked) }
                         self.handleCommand(client, cid, command, reply)
                     }
                 }
@@ -714,11 +719,21 @@ final class FleetService: ObservableObject {
                 let reply: (ServerFrame) -> Void = { send(Self.adapted($0, caps: caps)) }
                 // Taken here, synchronously inside `onRequest`, the only place it is valid.
                 let cancellation = Self.onMainQueue(server.replyCancellation(for: client, cid: cid))
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard let self else { return reply(.err(cid: cid, code: "stopped")) }
-                        self.handleRequest(client, cid, request, cancellation: cancellation, reply)
+                let askMain = {
+                    let asked = DispatchTime.now()
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self else { return reply(.err(cid: cid, code: "stopped")) }
+                            if !client.isLocal { Self.noteMainWait(request, since: asked) }
+                            self.handleRequest(client, cid, request, cancellation: cancellation, reply)
+                        }
                     }
+                }
+                guard !client.isLocal, PhoneReads.serves(request) else { return askMain() }
+                // Off the socket queue too: a read or an image decode there would hold up
+                // every other frame.
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if let frame = phoneReads.answer(request, cid: cid) { reply(frame) } else { askMain() }
                 }
             }
         }
@@ -764,6 +779,24 @@ final class FleetService: ObservableObject {
                     }
                 }
             }
+        }
+    }
+
+    /// A wait for main long enough for a person holding the phone to notice.
+    nonisolated static let slowMainWait = 250
+
+    /// The line for a phone request or command that waited `milliseconds` to reach main, or nil
+    /// under the threshold. The case's name only: its values are paths, prompts and titles.
+    nonisolated static func mainWaitReport(_ message: Any, milliseconds: Int) -> String? {
+        guard milliseconds > slowMainWait else { return nil }
+        let op = Mirror(reflecting: message).children.first?.label ?? String(describing: message)
+        return "check=main_wait op=\(op) ms=\(milliseconds)"
+    }
+
+    nonisolated private static func noteMainWait(_ message: Any, since asked: DispatchTime) {
+        let milliseconds = Int((DispatchTime.now().uptimeNanoseconds - asked.uptimeNanoseconds) / 1_000_000)
+        if let report = mainWaitReport(message, milliseconds: milliseconds) {
+            logger.notice("\(report, privacy: .public)")
         }
     }
 

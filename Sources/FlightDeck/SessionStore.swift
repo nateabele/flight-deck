@@ -28,7 +28,10 @@ struct StatusTransition: Equatable {
 final class SessionStore: ObservableObject {
     @Published private(set) var repos: [Repo] = [] {
         // See `accountMismatchedSessionIDs`: every session field it reads lives in here.
-        didSet { accountMismatchCache = nil }
+        didSet {
+            accountMismatchCache = nil
+            publishPhoneReadFacts()
+        }
     }
 
     /// Live activity per session, merged from two sources: the status registry supplies
@@ -635,7 +638,9 @@ final class SessionStore: ObservableObject {
     /// and what the store keeps here is keyed by tab only. Nothing scans this table to
     /// decide which tabs an event belongs to — that routing is decided entirely by the
     /// `AttachmentToken` the runtime hands back from `attach`, which names the tab directly.
-    private var attachments: [UUID: TabAttachment] = [:]
+    private var attachments: [UUID: TabAttachment] = [:] {
+        didSet { publishPhoneReadFacts() }
+    }
 
     /// The agent integrations, one per `AgentInstance` — an agent *as an account*, not per
     /// agent. Two logins are two adapters: what binds a process to a login is a home
@@ -648,7 +653,9 @@ final class SessionStore: ObservableObject {
     /// Options are chosen alongside the adapter in `options(for:)`, which is what makes
     /// `ClaudeAdapter`'s "a codex payload here is a programming error" true by construction
     /// rather than by convention.
-    private var adapters: [AgentInstance: any AgentAdapter] = [:]
+    private var adapters: [AgentInstance: any AgentAdapter] = [:] {
+        didSet { republishPhoneReadFacts() }
+    }
 
     /// The observation half, also one per instance: both agents multiplex a single per-account
     /// source across every tab *of one account*, so a runtime per tab would re-scan claude's
@@ -2677,13 +2684,17 @@ final class SessionStore: ObservableObject {
     /// know about would let a second account's watcher — or worse, a second account's
     /// `claude` — reach the live registry anyway. One nil check per root, in one place, is
     /// what makes that property checkable; see `AccountObservationRootTests`.
-    var transcriptsRootOverride: URL?
+    var transcriptsRootOverride: URL? {
+        didSet { republishPhoneReadFacts() }
+    }
     var statusRootOverride: URL?
     var codexIndexURLOverride: URL?
     /// agy's root (`~/.gemini/antigravity-cli`), the same kind of seam: a fixture run points it
     /// at a temporary directory so no gemini tab ever reads or resumes against the real one.
     /// Read when a gemini adapter or runtime is first built, so set it before any gemini tab.
-    var geminiPaths: GeminiPaths = .default
+    var geminiPaths: GeminiPaths = .default {
+        didSet { republishPhoneReadFacts() }
+    }
     /// The hook-event log's directory, the same override shape as the three above but for a
     /// root that is not per-account: `HookEventWatcher` tails one file for the whole app, so
     /// there is one override rather than one keyed by account. Nil means the real
@@ -2893,6 +2904,27 @@ final class SessionStore: ObservableObject {
     /// `ProjectView`) still redraws when a project's `flywheelEnabled` flag flips.
     private var preferencesChangeForward: AnyCancellable?
     private var guidedChangeForward: AnyCancellable?
+    private var phoneReadAccountsForward: AnyCancellable?
+
+    /// `timelineSource(of:)` and `fileBases(of:)` for every tab, for readers off main. See
+    /// `PhoneReadFacts` for why it cannot lag.
+    let phoneReadFacts = PhoneReadFacts()
+
+    /// What the copy was last built from. Most writes to `repos` change none of it (a title, a
+    /// new row order), and rebuilding every tab's path on each would be main-thread work for
+    /// nothing.
+    private var phoneReadInputs: [PhoneReadInput]?
+
+    private struct PhoneReadInput: Equatable {
+        let id: UUID
+        let agent: AgentID
+        let account: UUID?
+        let conversation: UUID
+        let transcriptDirectory: String
+        let workingDirectory: String
+        let transcriptPath: String?
+        let attached: URL?
+    }
 
     /// Resolves a project's account assignment and owns the pool leases new tabs take (unify
     /// brief R8). Planning runs use this same instance, so tabs and seats share one lease book.
@@ -4640,6 +4672,15 @@ final class SessionStore: ObservableObject {
         }
         // `willSet` timing again: the value handed over is the new one, the store's still the old.
         guidedChangeForward = preferences?.$preferences.sink { [weak self] in self?.noteGuidedChange(to: $0) }
+        // An account's home is part of a transcript's path, and is not in `repos`. `willSet`
+        // timing: the store still reads the old accounts here, so the copy is emptied (every
+        // phone read asks the main actor) and rebuilt once the change has landed.
+        phoneReadAccountsForward = preferences?.$preferences.sink { [weak self] new in
+            guard let self, self.preferences?.preferences.accounts != new.accounts else { return }
+            self.phoneReadInputs = nil
+            self.phoneReadFacts.replace([:])
+            Task { @MainActor [weak self] in self?.republishPhoneReadFacts() }
+        }
         // Shell records land asynchronously, up to half a second after the tab they belong to
         // (see `SurfaceProcessRegistry`), so the `persist()` that `newSession`/`restore` already
         // ran is too early to contain them. Without this the snapshot names no shell for any
@@ -9215,12 +9256,61 @@ final class SessionStore: ObservableObject {
         return .file(agent: session.agent, url: url)
     }
 
+    /// Rebuilds the copy even though no tab changed: what a path is derived *through* did.
+    private func republishPhoneReadFacts() {
+        phoneReadInputs = nil
+        publishPhoneReadFacts()
+    }
+
+    private func publishPhoneReadFacts() {
+        let sessions = repos.flatMap(\.sessions)
+        let inputs = sessions.map {
+            PhoneReadInput(id: $0.id, agent: $0.agent, account: $0.accountID, conversation: $0.pinnedConversationID,
+                           transcriptDirectory: $0.transcriptDirectory, workingDirectory: $0.workingDirectory,
+                           transcriptPath: $0.transcriptPath, attached: attachments[$0.id]?.binding.transcriptURL)
+        }
+        guard inputs != phoneReadInputs else { return }
+        phoneReadInputs = inputs
+        phoneReadFacts.replace(Dictionary(
+            sessions.map { session in
+                (session.id, PhoneReadFacts.Tab(agent: session.agent, transcript: phoneTranscript(of: session),
+                                                subagents: session.agent.openPromptReader,
+                                                bases: fileBases(for: session)))
+            },
+            uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// `timelineSource(of:)`'s answer without building anything: `adapter(for:)` memoizes (a
+    /// whole stack, for codex), and a publish happens inside the `didSet` it would write to.
+    private func phoneTranscript(of session: Session) -> PhoneReadFacts.Transcript {
+        if let url = attachments[session.id]?.binding.transcriptURL { return .file(url) }
+        let instance = instance(for: session)
+        let registered = adapters[instance]
+        let url: URL?
+        switch session.agent {
+        case .grok where registered == nil || registered is GrokAdapter:
+            return .grok(home: home(ofAccount: instance.account, agent: .grok),
+                         workingDirectory: session.transcriptDirectory, conversation: session.pinnedConversationID)
+        case .claude:
+            url = (registered ?? makeClaudeAdapter(account: instance.account)).binding(for: session).transcriptURL
+        case .gemini:
+            url = (registered ?? GeminiAdapter(paths: geminiPaths)).binding(for: session).transcriptURL
+        case .codex, .opencode, .grok:
+            url = registered.map { $0.binding(for: session).transcriptURL }
+                ?? session.transcriptPath.map { URL(fileURLWithPath: $0) }
+        }
+        return url.map { .file($0) } ?? .none
+    }
+
     /// The directories a relative path in tab `id`'s transcript can mean, most likely first:
     /// where the agent is working now (a worktree it followed into), then where the tab was
     /// opened. `nil` for a tab that is gone. A read for `FileReadService`; changes nothing.
     func fileBases(of id: UUID) -> [String]? {
         guard let at = locate(id) else { return nil }
-        let session = repos[at.repo].sessions[at.session]
+        return fileBases(for: repos[at.repo].sessions[at.session])
+    }
+
+    private func fileBases(for session: Session) -> [String] {
         var bases = [session.transcriptDirectory]
         if session.workingDirectory != session.transcriptDirectory { bases.append(session.workingDirectory) }
         return bases
