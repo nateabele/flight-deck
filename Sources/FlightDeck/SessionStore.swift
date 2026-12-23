@@ -2825,10 +2825,6 @@ final class SessionStore: ObservableObject {
     /// registry, once files left under a since-recycled pid are dropped (`SessionStatusWatcher`).
     private var registryRows: [UUID?: [pid_t: ClaudeStatusFile.Entry]] = [:]
 
-    /// Set when any account's watcher has reported since the merged pass last ran; cleared by
-    /// `applyPendingRegistry`. See `recordRegistry`.
-    private var registryApplyPending = false
-
     /// How many times the full registry pass has run. Test seam: lets a test prove N watchers
     /// reporting in one beat cost one pass, which no observable state distinguishes from N.
     private(set) var registryApplyCountForTesting = 0
@@ -12624,23 +12620,25 @@ final class SessionStore: ObservableObject {
     /// **Not applied here.** Each account's watcher reports every beat, and applying the merged
     /// registry from each report ran the whole pass (reconcile, commit, every flush, plan-gate
     /// poll) once per account per beat — 6 accounts at 2 Hz was 12 Hz, and six
-    /// `flushPromptQueue` attempts per 500 ms. Coalescing at the clock rather than with a
-    /// deferred main-actor hop keeps it synchronous and deterministic: `WatchClock.fire()`
-    /// invokes the barrier right after the last watcher drained.
+    /// `flushPromptQueue` attempts per 500 ms. The clock coalesces them: each watcher holds the
+    /// beat open while it scans (`WatchClock.holdBeat`), and the barrier runs once, when the
+    /// last scan lands.
     private func recordRegistry(_ rows: [pid_t: ClaudeStatusFile.Entry], from account: UUID?) {
         registryRows[account] = rows
-        registryApplyPending = true
     }
 
     /// The once-per-beat merged pass, run by `WatchClock`'s after-tick barrier.
     ///
-    /// Gated on a report having arrived, not on anything having changed: the beat is the
-    /// retry tick for deferred renames and queued prompts (see `maintenanceTick`), so a quiet
-    /// registry must still run it. A beat where no watcher reported (none exist) has nothing
-    /// to merge and `maintenanceTick` already has its own clock registration.
+    /// Not gated on anything having changed, or even on a report having arrived this beat: the
+    /// beat is the retry tick for deferred renames and queued prompts (see `maintenanceTick`)
+    /// and drives the time-based prompt work, so a quiet registry, or a slow scan whose last
+    /// rows stand in, must still run it.
+    ///
+    /// **But not before every account has been scanned once.** A tab whose account is missing
+    /// from the merge reads as having no agent, which at launch is a lie that would be acted on.
     private func applyPendingRegistry() {
-        guard registryApplyPending else { return }
-        registryApplyPending = false
+        guard !statusWatchers.isEmpty,
+              statusWatchers.values.allSatisfy(\.hasReported) else { return }
         applyRegistry(registryRows.values.reduce(into: [:]) { merged, rows in
             // The newer process, not the later dictionary entry: account order is random per
             // launch, and a pid has only ever one live holder.
@@ -13013,7 +13011,7 @@ final class SessionStore: ObservableObject {
     ///
     /// **Wall clock, because a tick count could not carry the discriminator this event exists
     /// for.** The previous rule was "two consecutive ticks", and `WatchClock.foregroundInterval`
-    /// is 500 ms with `SessionStatusWatcher.drain` calling back on *every* tick rather than only
+    /// is 500 ms with `SessionStatusWatcher` calling back on *every* tick rather than only
     /// on a change — so it fired after ~0.5–1 s, which is the same order as the ordinary race it
     /// was meant to exclude (16:37:57 `unnamed` → 16:37:58 `opened`). At one second in, a
     /// 24-minute stall and a race that resolves at 1.2 s have identical `fileAgeMs` and

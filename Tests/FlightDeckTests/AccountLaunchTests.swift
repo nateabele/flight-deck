@@ -743,9 +743,99 @@ final class AccountLaunchTests: XCTestCase {
     /// per beat, six meant twelve a second at the foreground cadence. The pass now runs once
     /// at the end of the beat, over the union of every account's rows. Driven through
     /// `WatchClock.fire()`, the seam the beat itself uses, so nothing sleeps.
-    func testAllAccountWatchersInOneBeatProduceOneMergedPass() {
+    func testAllAccountWatchersInOneBeatProduceOneMergedPass() async throws {
+        let (store, gate) = try storeWithThreeAccounts()
+        gate.open()
+        let before = store.registryApplyCountForTesting
+
+        store.watchClock.fire()
+        try await waitUntil { store.registryApplyCountForTesting > before }
+        try await settle()
+        XCTAssertEqual(store.registryApplyCountForTesting - before, 1,
+                       "three watchers scanned, one merged pass")
+        store.watchClock.fire()
+        try await waitUntil { store.registryApplyCountForTesting - before > 1 }
+        try await settle()
+        XCTAssertEqual(store.registryApplyCountForTesting - before, 2,
+                       "and a quiet beat still runs it: the beat is the retry tick")
+    }
+
+    /// The pass runs when the beat's last scan lands, with no second beat needed: a `waiting`
+    /// edge is as late as the scan and no later.
+    func testTheMergedPassRunsWhenTheLastAccountsScanLands() async throws {
+        let (store, gate) = try storeWithThreeAccounts()
+        let before = store.registryApplyCountForTesting
+
+        let began = Date()
+        store.watchClock.fire()
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1, "the beat waited for a scan")
+        try await settle()
+        XCTAssertEqual(store.registryApplyCountForTesting, before,
+                       "two accounts have landed and the third has not")
+
+        gate.open()
+        try await waitUntil { store.registryApplyCountForTesting > before }
+        try await settle()
+        XCTAssertEqual(store.registryApplyCountForTesting - before, 1)
+    }
+
+    /// A pass without an account's rows reads its tabs as having no agent, so none runs until
+    /// every account has been scanned once.
+    func testNoPassRunsBeforeEveryAccountHasBeenScanned() async throws {
+        let (store, gate) = try storeWithThreeAccounts()
+        let before = store.registryApplyCountForTesting
+
+        store.watchClock.fire()
+        try await settle()
+        store.watchClock.fire()
+        try await settle()
+        XCTAssertEqual(store.registryApplyCountForTesting, before)
+
+        gate.open()
+        try await waitUntil { store.registryApplyCountForTesting > before }
+    }
+
+    /// One account's slow disk must not stop the beat's time-driven work (stuck-prompt ladders,
+    /// retries), and must not turn one beat into several passes.
+    func testASlowScanStillLeavesOnePassPerBeat() async throws {
+        let (store, gate) = try storeWithThreeAccounts()
+        gate.open()
+        let start = store.registryApplyCountForTesting
+        store.watchClock.fire()
+        try await waitUntil { store.registryApplyCountForTesting > start }
+        try await settle()
+
+        gate.close()
+        let before = store.registryApplyCountForTesting
+        store.watchClock.fire()
+        try await settle()
+        XCTAssertEqual(store.registryApplyCountForTesting, before, "still waiting on the slow one")
+        store.watchClock.fire()
+        XCTAssertEqual(store.registryApplyCountForTesting - before, 1,
+                       "the next beat runs the one it was waiting on")
+
+        gate.open()
+        try await waitUntil { store.registryApplyCountForTesting - before > 1 }
+        try await settle()
+        XCTAssertEqual(store.registryApplyCountForTesting - before, 2)
+    }
+
+    private func settle() async throws { try await Task.sleep(nanoseconds: 300_000_000) }
+
+    /// Three claude accounts with a tab and a status file each. The third account's scan waits
+    /// at the returned gate.
+    private func storeWithThreeAccounts() throws -> (SessionStore, ScanGate) {
         let accounts = ["a", "b", "c"].map {
             AgentAccount(agent: .claude, displayName: $0, home: home($0))
+        }
+        for (index, account) in accounts.enumerated() {
+            let root = account.home.appendingPathComponent("sessions", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let pid = 101 + index
+            try JSONSerialization.data(withJSONObject: [
+                "pid": pid, "sessionId": UUID().uuidString.lowercased(), "status": "busy",
+                "startedAt": 1000, "cwd": projectURL.path, "procStart": "start",
+            ] as [String: Any]).write(to: root.appendingPathComponent("\(pid).json"))
         }
         let preferences = PreferencesStore(persistence: nil)
         preferences.preferences.accounts = accounts
@@ -758,17 +848,17 @@ final class AccountLaunchTests: XCTestCase {
             sessionCounter: accounts.count
         )
         let store = makeStore(preferences, persistence: persistence)
+        store.statusRootOverride = nil
+        let gate = ScanGate()
+        store.statusIsAlive = { pid in
+            if pid == 103 { gate.pass() }
+            return true
+        }
         XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        store.watchClock.runsTimer = false
         store.startStatusWatching()
         XCTAssertEqual(store.statusWatcherAccountsForTesting.count, accounts.count)
-
-        let before = store.registryApplyCountForTesting
-        store.watchClock.fire()
-        XCTAssertEqual(store.registryApplyCountForTesting - before, 1,
-                       "three watchers drained, one merged pass")
-        store.watchClock.fire()
-        XCTAssertEqual(store.registryApplyCountForTesting - before, 2,
-                       "and a quiet beat still runs it: the beat is the retry tick")
+        return (store, gate)
     }
 
     // MARK: - Two accounts claiming one pid
@@ -780,24 +870,24 @@ final class AccountLaunchTests: XCTestCase {
     /// unordered dictionary, so the dead session's row replaced the live one's, the tab read as
     /// having no agent, and the phone refused to send to it. Both directions, because dictionary
     /// order makes either one alone a coin toss.
-    func testAnotherAccountsLeakedFileDoesNotHideALiveAgent() throws {
+    func testAnotherAccountsLeakedFileDoesNotHideALiveAgent() async throws {
         for staleFirst in [true, false] {
             let (store, tab) = try storeWithTwoRowsOnOnePID(staleFirst: staleFirst)
             store.startStatusWatching()
             store.watchClock.fire()
-            XCTAssertEqual(store.status(for: tab)?.activity, .busy, "staleFirst: \(staleFirst)")
+            try await waitUntil(timeout: 10) { store.status(for: tab)?.activity == .busy }
         }
     }
 
     /// The same with the start-time check blind, which it is whenever liveness is faked or the
     /// kernel will not say: the newer process still wins.
-    func testTheNewestOfTwoRowsOnOnePIDWinsTheMerge() throws {
+    func testTheNewestOfTwoRowsOnOnePIDWinsTheMerge() async throws {
         for staleFirst in [true, false] {
             let (store, tab) = try storeWithTwoRowsOnOnePID(staleFirst: staleFirst)
             store.statusIsAlive = { _ in true }
             store.startStatusWatching()
             store.watchClock.fire()
-            XCTAssertEqual(store.status(for: tab)?.activity, .busy, "staleFirst: \(staleFirst)")
+            try await waitUntil(timeout: 10) { store.status(for: tab)?.activity == .busy }
         }
     }
 

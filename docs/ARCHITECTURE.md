@@ -1858,7 +1858,12 @@ claude tab closes, so two logins' registries are never merged into one scan.
 - **`SessionStatusWatcher`** — polls rather than watching vnodes because `claude` rewrites
   the file in place with no create/rename, so a directory watch would never fire. A crash leaks
   the file and macOS reuses its pid, so a file that predates the process now holding its pid is
-  dropped.
+  dropped. The listing, stats and decodes (`SessionStatusScanner`) run on the watcher's own
+  serial queue, one scan at a time, and only the result comes back to main; a result older than
+  one already reported, or landing after `stop()`, is dropped. Each beat the watcher holds the
+  beat open (`WatchClock.holdBeat`), so the merged registry pass runs once per beat, when the
+  last account's scan lands, or at the next beat for a scan still out (that account's last rows
+  stand in). No pass runs until every account has been scanned once.
 - **`TranscriptWatcher`'s sub-agent count** — since claude 2.1.276 every `Agent` runs in the
   background: its tool_result (`toolUseResult.isAsync`) only acknowledges the launch, and the
   agent ends at a later `<task-notification>` — read from the `queue-operation` enqueue, the

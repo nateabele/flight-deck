@@ -4432,7 +4432,13 @@ roughly 5–10% of a core with 78 tabs.
 
 ### Not done: event-driven status registry (FSEvents)
 
-**What it costs today.** `SessionStatusWatcher.drain` runs on every `WatchClock` beat: 500ms
+**2026-12-23: the scan left the main thread.** Under load it was a large part of what phone
+commands waited behind (about 23 of the 81 `WatchClock.fire` samples in a 5s main-thread
+sample). It now runs on a per-watcher queue (see ARCHITECTURE.md, "SessionStatusWatcher"), so
+the figures below are CPU cost and no longer main-thread time. The merged `applyRegistry` pass
+stays on main. FSEvents is still not done, and would now save only wakeups and CPU.
+
+**What it costs today.** The status scan runs on every `WatchClock` beat: 500ms
 when the app is active, 2s in the background. Each run lists `~/.claude/sessions/` (57 `.json`
 files and 114 entries on 2026-10-05, including leftovers from dead pids), calls
 `kill(pid, 0)` for every file, and reads each file's mtime with `resourceValues`. It decodes only
@@ -4462,9 +4468,9 @@ first one rules out the obvious approach:
 4. **Accounts multiply the roots.** `startStatusWatching(account:)` starts one watcher per
    claude account home, so it would be one stream per root. Codex status comes from
    elsewhere (`CodexRolloutWatcher`, `CodexNameWatcher`), which is out of scope here.
-5. **Keep `drain()` as the reconciler.** Have events *schedule* a `drain()` (coalesced onto the
-   main actor) instead of parsing individual events. The mtime cache already makes a no-change
-   drain cheap, the existing tests drive `drain()` directly, and FSEvents may drop or coalesce
+5. **Keep the full scan as the reconciler.** Have events *schedule* a scan (coalesced, as the
+   beat's is) instead of parsing individual events. The mtime cache already makes a no-change
+   scan cheap, the existing tests drive `drain()` directly, and FSEvents may drop or coalesce
    events (`kFSEventStreamEventFlagMustScanSubDirs`), which a full drain absorbs.
 
 **Expected win:** most of that ~1.9%, plus fewer main-thread wakeups while idle, which matters
