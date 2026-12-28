@@ -10,6 +10,9 @@ public enum FactoryCommand {
     static let help = """
         fd-factory: Flight Control on a server, with no Mac and no window.
 
+          fd-factory plan   --project DIR --intent-file FILE [--preset sketch|featurePlan|fullPlan]
+                            runs the planning rounds; with --resume [--intake ID], goes on with one that stopped
+          fd-factory release --project DIR [--intake ID]   writes the planned tasks and their dependencies to br
           fd-factory swarm  --project DIR --gate CMD [--cap 3] [--launcher mailbox|cli]
                             runs until every task is closed and on main
           fd-factory land   --project DIR --gate CMD       only lands what is closed; starts nothing
@@ -24,6 +27,14 @@ public enum FactoryCommand {
           fd-factory worker run       --project DIR --name X --exec CMD
                                       takes jobs until all is done; CMD runs in the worktree, with the prompt on stdin and FD_TASK, FD_TITLE,
                                       FD_KIND, FD_PROMPT (a file) and FD_ANSWER. Its last line may be {"tokens":N,"dollars":N,"summary":"…"}
+
+        Plan:
+          --launcher mailbox|cli   who takes the turns (mailbox)    --intent TEXT  in place of the file
+          --refinements N --polishes N   fewer or more rounds than the preset has
+          --agents claude,codex    for cli                          --model NAME   for every turn
+
+        --launcher cli starts claude or codex itself, with a shell and no sandbox around it, on the login of this user. It
+        needs --unconfined, and it spends money.
 
         Swarm and land:
           --gate CMD             the project's tests. Each landing runs them on the merge with main
@@ -41,7 +52,7 @@ public enum FactoryCommand {
     struct Arguments {
         var words: [String] = []
         private var values: [String: [String]] = [:]
-        private static let flags: Set<String> = ["json", "approve", "exit-when-stuck", "stay", "help", "unconfined"]
+        private static let flags: Set<String> = ["json", "approve", "exit-when-stuck", "stay", "resume", "help", "unconfined"]
 
         init(_ arguments: [String], known: Set<String>) throws {
             var rest = arguments[...]
@@ -72,6 +83,8 @@ public enum FactoryCommand {
             guard let command = rest.popFirst(), !["help", "--help", "-h"].contains(command) else { print(help); return arguments.isEmpty ? 2 : 0 }
             let given = Array(rest)
             switch command {
+            case "plan": return try await plan(given)
+            case "release": return try await release(given)
             case "swarm", "land": return try await swarm(given, startsWork: command == "swarm")
             case "status": return try status(given)
             case "retry": return try retry(given)
@@ -128,7 +141,7 @@ public enum FactoryCommand {
     @MainActor
     private static func swarm(_ given: [String], startsWork: Bool) async throws -> Int32 {
         let a = try Arguments(given, known: ["cap", "launcher", "gate", "setup", "copy", "failure-pattern", "main", "approve", "tasks", "stale-after",
-                                             "agent", "model", "exit-when-stuck", "stay"])
+                                             "agent", "model", "exit-when-stuck", "stay", "unconfined"])
         let project = try project(a)
         var options = Factory.Options(project: project, state: state(a, project))
         options.br = br(a)
@@ -150,11 +163,88 @@ public enum FactoryCommand {
         if let model = a["model"] { options.model = model }
         options.endsWhenStuck = a.has("exit-when-stuck")
         options.staysOpen = a.has("stay")
-        switch a["launcher"] ?? "mailbox" {
-        case "mailbox": break
-        default: throw Usage(text: "--launcher is mailbox")
+        let factory = try Factory(options)
+        guard try startsAgents(a) else { return try await factory.run().rawValue }
+        let mailbox = try Mailbox(state: options.state), root = options.state
+        let workers = (1...options.cap).map { number in
+            Task { try await WorkerSide.run(mailbox, root, "agent-cli-\(number)", [.task, .integrate]) { try FactoryAgent.command(for: $0) } }
         }
-        return try await Factory(options).run().rawValue
+        defer { workers.forEach { $0.cancel() } }
+        return try await factory.run().rawValue
+    }
+
+    /// Whether this program starts agents, and was allowed to.
+    private static func startsAgents(_ a: Arguments) throws -> Bool {
+        switch a["launcher"] ?? "mailbox" {
+        case "mailbox": return false
+        case "cli":
+            guard a.has("unconfined") else { throw Usage(text: "--launcher cli runs agents with a shell and no sandbox. Say so with --unconfined") }
+            return true
+        default: throw Usage(text: "--launcher is mailbox or cli")
+        }
+    }
+
+    // MARK: plan, release
+
+    private static func say(_ text: String) { FileHandle.standardError.write(Data("\(Date().formatted(.iso8601)) \(text)\n".utf8)) }
+
+    private static func intake(_ a: Arguments) throws -> UUID? {
+        try a["intake"].map { text in
+            guard let id = UUID(uuidString: text) else { throw Usage(text: "--intake is not an id: \(text)") }
+            return id
+        }
+    }
+
+    private static func plan(_ given: [String]) async throws -> Int32 {
+        let a = try Arguments(given, known: ["intent", "intent-file", "preset", "launcher", "refinements", "polishes", "agents", "model", "unconfined", "resume",
+                                             "intake", "stale-after"])
+        let project = try project(a), plan = FactoryPlan(project: project, state: state(a, project), br: br(a))
+        let startsAgents = try startsAgents(a)
+        try FileManager.default.createDirectory(at: plan.state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let lock = open(plan.state.appendingPathComponent("plan.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw Factory.Failure("another fd-factory plans this project") }
+        defer { close(lock) }
+        let id: UUID
+        if a.has("resume") {
+            guard let found = try intake(a) ?? plan.newest([.shaping]) else { throw Usage(text: "there is no plan to go on with") }
+            id = found
+        } else {
+            guard let intent = try a["intent"] ?? a["intent-file"].map({ try String(contentsOfFile: $0, encoding: .utf8) }), !intent.isEmpty else {
+                throw Usage(text: "plan needs --intent-file or --intent")
+            }
+            guard let preset = Preset(rawValue: a["preset"] ?? "featurePlan"), preset != .bead else { throw Usage(text: "--preset is sketch, featurePlan or fullPlan") }
+            // A mailbox worker is whoever takes the job, so there is one kind of seat.
+            let names = startsAgents ? (a["agents"] ?? "claude").split(separator: ",").map(String.init) : ["claude"]
+            let choices = try names.map { name -> (AgentID, ModelChoice) in
+                guard let agent = AgentID(rawValue: name), AgentProfiles.headlessReady.contains(agent) else { throw Usage(text: "\(name) cannot take planning turns") }
+                var choice = AgentProfiles.profile(for: agent).defaultPlanningChoice
+                if let model = a["model"] { choice.model = model }
+                return (agent, choice)
+            }
+            id = try plan.newIntake(intent: intent, preset: preset, models: AvailableModels(choices: Dictionary(choices, uniquingKeysWith: { $1 })),
+                                    refinements: try a.number("refinements", as: Int.self), polishes: try a.number("polishes", as: Int.self))
+        }
+        say("planning \(id)")
+        let stale = (try a.number("stale-after", as: Double.self) ?? 45) * 60
+        if let stopped = try await plan.run(id, seats: startsAgents ? .processes : .mailbox, staleAfter: stale, say: { say($0) }) {
+            say("planning stopped: \(stopped.detail) \(stopped.action)\nGo on with: fd-factory plan --resume --project \(project)")
+            return FactorySignals.isStopping ? 130 : 3
+        }
+        print(id.uuidString)
+        if let folder = plan.checkpoint(id) { say("the plan is ready: \(folder.path)/plan.md, its tasks: \(folder.path)/changeset.json\nWrite them to br with: fd-factory release --project \(project)") }
+        return 0
+    }
+
+    private static func release(_ given: [String]) async throws -> Int32 {
+        let a = try Arguments(given, known: ["intake", "json"])
+        let project = try project(a), plan = FactoryPlan(project: project, state: state(a, project), br: br(a))
+        guard let id = try intake(a) ?? plan.newest([.review, .partiallyReleased]) else { throw Usage(text: "there is no plan to release") }
+        let released = try await plan.release(id)
+        for warning in released.warnings { say(warning) }
+        if a.has("json") { print(String(decoding: Mailbox.json(released.ids), as: UTF8.self)); return 0 }
+        for (name, task) in released.ids.sorted(by: { $0.key < $1.key }) { print("\(task)  \(name)") }
+        if let folder = released.folder { print("the plan is committed in \(folder)") }
+        return 0
     }
 
     // MARK: status, retry
@@ -173,7 +263,7 @@ public enum FactoryCommand {
         print("\(project): \(status.isFinished ? "finished" : status.isRunning == true ? "running" : "not running")"
             + " · \(status.closed)/\(status.total) closed · \(status.landed) landed · \(status.sentBack) sent back"
             + (status.cost.tokens.map { " · \($0) tokens" } ?? "") + (status.cost.dollars.map { String(format: " · $%.2f", $0) } ?? "")
-            + (status.cost.seconds.map { " · \(Int($0 / 60)) min of work" } ?? ""))
+            + (status.cost.seconds.map { $0 < 120 ? " · \(Int($0)) s of work" : " · \(Int($0 / 60)) min of work" } ?? ""))
         for lane in status.lanes {
             print("  lane \(lane.number)  \(lane.state)  " + [lane.task, lane.landing ?? lane.hold].compactMap { $0 }.joined(separator: " · "))
         }
@@ -182,8 +272,8 @@ public enum FactoryCommand {
         return 0
     }
 
-    static func isRunning(_ state: URL) -> Bool {
-        let fd = open(state.appendingPathComponent("lock").path, O_RDWR | O_CLOEXEC)
+    static func isRunning(_ state: URL, _ lock: String = "lock") -> Bool {
+        let fd = open(state.appendingPathComponent(lock).path, O_RDWR | O_CLOEXEC)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         return flock(fd, LOCK_EX | LOCK_NB) != 0
@@ -227,6 +317,7 @@ public enum FactoryCommand {
             if let answer = a["answer"], let to = job.answerFile {
                 try Data(contentsOf: URL(fileURLWithPath: answer)).write(to: URL(fileURLWithPath: to), options: .atomic)
             }
+            try WorkerSide.check(job)
             try WorkerSide.commitRest(job)
             _ = try mailbox.finish(job.id, try report(true, a["summary"]))
             print("\(job.task) is done. The factory closes it, tests it with main and lands it, or sends it back.")
@@ -237,7 +328,7 @@ public enum FactoryCommand {
             for note in try mailbox.heartbeat(try task()).notes ?? [] { print(note) }
         case "run":
             guard let name = a["name"], let command = a["exec"] else { throw Usage(text: "worker run needs --name and --exec") }
-            return try await WorkerSide.run(mailbox, state, name, command, kinds)
+            return try await WorkerSide.run(mailbox, state, name, kinds) { _ in ("/bin/sh", ["-c", "exec < \"$FD_PROMPT\"\n" + command], ProcessInfo.processInfo.environment) }
         default: throw Usage(text: "worker next | done | fail | heartbeat | run")
         }
         return 0
@@ -254,10 +345,17 @@ enum WorkerSide {
             if let job = try mailbox.take(as: name, kinds: kinds) { return .job(job) }
             struct Over: Decodable { var isFinished: Bool }
             if let data = try? Data(contentsOf: FactoryStatus.url(state)), (try? JSONDecoder().decode(Over.self, from: data))?.isFinished == true,
-               !FactoryCommand.isRunning(state) { return .over }
+               !FactoryCommand.isRunning(state), !FactoryCommand.isRunning(state, "plan.lock") { return .over }
             guard Date() < end, !FactorySignals.isStopping else { return .nothing }
             try await Task.sleep(for: .milliseconds(500))
         }
+    }
+
+    /// Said now, while the worker is there to mend it.
+    static func check(_ job: Mailbox.Job) throws {
+        guard let answer = job.answerFile else { return }
+        guard let data = FileManager.default.contents(atPath: answer) else { throw Factory.Failure("the answer is not there yet: write it to \(answer)") }
+        do { _ = try JSONSerialization.jsonObject(with: data) } catch { throw Factory.Failure("\(answer) is not one JSON object: \(error)") }
     }
 
     /// A worker may forget a file. What nobody commits would stop its lane for ever (`SwarmController.finishLane`).
@@ -279,14 +377,15 @@ enum WorkerSide {
         let branch = try git(["rev-parse", "--abbrev-ref", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
         if let own = job.branch, branch != own { throw Factory.Failure("\(job.worktree) is on \(branch), not on \(own). Switch back, with your commits, and say done again") }
         guard try !git(["status", "--porcelain"]).isEmpty else { return }
-        if (try? git(["config", "user.email"])) == nil { FactoryGit.useOwnName() }
         _ = try git(["add", "-A"])
         _ = try git(["commit", "-m", "\(job.title) (\(job.task))"])
     }
 
+    typealias Command = @Sendable (Mailbox.Job) throws -> (executable: String, arguments: [String], environment: [String: String])
+
     /// Takes jobs one after the other and runs one command for each, until all is done.
-    static func run(_ mailbox: Mailbox, _ state: URL, _ name: String, _ command: String, _ kinds: Set<Mailbox.Kind>?) async throws -> Int32 {
-        while !FactorySignals.isStopping {
+    static func run(_ mailbox: Mailbox, _ state: URL, _ name: String, _ kinds: Set<Mailbox.Kind>?, _ command: Command) async throws -> Int32 {
+        while !FactorySignals.isStopping, !Task.isCancelled {
             guard case .job(let job) = try await next(mailbox, state, name, wait: 5, kinds) else {
                 if case .over = try await next(mailbox, state, name, wait: 0, kinds) { return 0 }
                 continue
@@ -295,7 +394,7 @@ enum WorkerSide {
             // The command may have said done itself.
             guard (try? mailbox.taken(job.id)) != nil else { continue }
             if report.ok {
-                do { try commitRest(job) } catch {
+                do { try check(job); try commitRest(job) } catch {
                     _ = try? mailbox.finish(job.id, .init(ok: false, text: (error as? LocalizedError)?.errorDescription ?? "\(error)", seconds: report.seconds))
                     continue
                 }
@@ -305,9 +404,9 @@ enum WorkerSide {
         return 0
     }
 
-    /// The last line of a command's output may be a JSON object with `tokens`, `dollars` and `summary`.
-    private static func perform(_ job: Mailbox.Job, _ command: String, _ mailbox: Mailbox) async -> Mailbox.Report {
-        var environment = ProcessInfo.processInfo.environment
+    private static func perform(_ job: Mailbox.Job, _ command: Command, _ mailbox: Mailbox) async -> Mailbox.Report {
+        var (executable, arguments, environment): (String, [String], [String: String])
+        do { (executable, arguments, environment) = try command(job) } catch { return .init(ok: false, text: (error as? LocalizedError)?.errorDescription ?? "\(error)") }
         environment["FD_TASK"] = job.task
         environment["FD_JOB"] = job.id
         environment["FD_TITLE"] = job.title
@@ -324,13 +423,11 @@ enum WorkerSide {
         defer { beat.cancel() }
         do {
             try Data(job.prompt.utf8).write(to: prompt)
-            let out = try await SystemCommandRunner().run(executable: "/bin/sh", arguments: ["-c", "exec < \"$FD_PROMPT\"\n" + command],
-                                                          cwd: URL(fileURLWithPath: job.worktree, isDirectory: true), environment: environment)
-            let text = String(decoding: out.stdout, as: UTF8.self)
-            struct Said: Decodable { var tokens: Int?, dollars: Double?, summary: String? }
-            let said = text.split(separator: "\n").last.flatMap { try? JSONDecoder().decode(Said.self, from: Data($0.utf8)) }
-            let why = out.exitCode == 0 ? said?.summary : "it ended with code \(out.exitCode): \((out.stderr.isEmpty ? text : out.stderr).suffix(600))"
-            return .init(ok: out.exitCode == 0, text: why, seconds: Date().timeIntervalSince(began), tokens: said?.tokens, dollars: said?.dollars)
+            let out = try await SystemCommandRunner().run(executable: executable, arguments: arguments, cwd: URL(fileURLWithPath: job.worktree, isDirectory: true),
+                                                          environment: environment, processGroup: true, onSpawn: nil)
+            let said = FactoryAgent.said(out.stdout)
+            let why = out.exitCode == 0 ? said.summary : "it ended with code \(out.exitCode): \((out.stderr.isEmpty ? String(decoding: out.stdout, as: UTF8.self) : out.stderr).suffix(600))"
+            return .init(ok: out.exitCode == 0, text: why, seconds: Date().timeIntervalSince(began), tokens: said.tokens, dollars: said.dollars)
         } catch { return .init(ok: false, text: "it could not start: \(error)", seconds: Date().timeIntervalSince(began)) }
     }
 }

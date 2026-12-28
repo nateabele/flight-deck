@@ -443,23 +443,8 @@ final class Factory {
     // MARK: Starting and ending
 
     private func prepare() async throws {
-        func git(_ arguments: [String]) async -> (text: String, ok: Bool) {
-            let out = try? await runner.run("git", arguments, cwd: project)
-            return (out?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", out?.exitCode == 0)
-        }
-        let common = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        guard common.ok else { throw Failure("\(project) is not a git repository") }
-        guard await git(["rev-parse", "--verify", "HEAD"]).ok else { throw Failure("\(project) has no commit yet") }
-        guard FileManager.default.fileExists(atPath: url.appendingPathComponent(".beads").path) else { throw Failure("\(project) has no tasks: run `br init` and `fd-factory release` there first") }
-        // br's files change at every claim. They are no lane's work, and must not stand in the way of a landing.
-        let exclude = URL(fileURLWithPath: common.text).appendingPathComponent("info/exclude")
-        let known = (try? String(contentsOf: exclude, encoding: .utf8)) ?? ""
-        let missing = [".beads/"].filter { !known.split(separator: "\n").contains(Substring($0)) }
-        if !missing.isEmpty {
-            try? FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? (known + (known.hasSuffix("\n") || known.isEmpty ? "" : "\n") + missing.joined(separator: "\n") + "\n").write(to: exclude, atomically: true, encoding: .utf8)
-        }
-        if await git(["config", "user.email"]).text.isEmpty { FactoryGit.useOwnName() }
+        try await FactoryGit.prepare(project)
+        guard FileManager.default.fileExists(atPath: url.appendingPathComponent(".beads").path) else { throw Failure("\(project) has no tasks: plan and release first, or run `br init` and `br create`") }
         if options.settings == nil, case .loaded(let file) = LaneSettingsStore().load(project: url), options.approves { state.approved = file.commandDigest; save() }
         switch readiness() {
         case .ready: break
@@ -633,11 +618,26 @@ struct FactoryStatus: Codable {
 }
 
 enum FactoryGit {
-    /// A server may have no name for git, and a merge commit needs one.
-    static func useOwnName() {
-        for who in ["AUTHOR", "COMMITTER"] {
-            setenv("GIT_\(who)_NAME", "fd-factory", 0)
-            setenv("GIT_\(who)_EMAIL", "fd-factory@localhost", 0)
+    /// What the swarm and the planning rounds need of a repository.
+    static func prepare(_ project: String) async throws {
+        func git(_ arguments: [String]) async -> (text: String, ok: Bool) {
+            let out = try? await SystemFlywheelProcessRunner().run("git", arguments, cwd: project)
+            return (out?.stdout.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", out?.exitCode == 0)
+        }
+        let common = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        guard common.ok else { throw Factory.Failure("\(project) is not a git repository") }
+        guard await git(["rev-parse", "--verify", "HEAD"]).ok else { throw Factory.Failure("\(project) has no commit yet") }
+        // br's files change at every claim. They are no lane's work, and must not stand in the way of a landing.
+        let exclude = URL(fileURLWithPath: common.text).appendingPathComponent("info/exclude")
+        let known = (try? String(contentsOf: exclude, encoding: .utf8)) ?? ""
+        if !known.split(separator: "\n").contains(".beads/") {
+            try? FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? (known + (known.hasSuffix("\n") || known.isEmpty ? "" : "\n") + ".beads/\n").write(to: exclude, atomically: true, encoding: .utf8)
+        }
+        // A server may have no name for git, and a commit needs one. In the repository, because the landing, the plan's
+        // export and the workers in their worktrees all commit, each with its own environment.
+        for (key, value) in [("user.name", "fd-factory"), ("user.email", "fd-factory@localhost")] where await git(["config", key]).text.isEmpty {
+            guard await git(["config", "--local", key, value]).ok else { throw Factory.Failure("git has no \(key), and it could not be set in \(project)") }
         }
     }
 }
