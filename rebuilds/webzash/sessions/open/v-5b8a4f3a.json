@@ -1,0 +1,668 @@
+{
+ "id": "v-5b8a4f3a",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-14 10:04:00",
+ "steps": [
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    5,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/settings/printer",
+   "referer": "/settings"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "11.69"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     "11.69"
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "0.25"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "1.5"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "11.69"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     "0"
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/printer"
+  },
+  {
+   "dt": 91,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "referer": "/reports/balancesheet",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "2024-Nov-19"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "2024-May-04"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:2024-Nov-19/enddate:2024-May-04",
+   "referer": "/reports/balancesheet"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:2024-Nov-19/enddate:2024-May-04/print:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:2024-Nov-19/enddate:2024-May-04"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:2024-Nov-19/enddate:2024-May-04",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:2024-Nov-19/enddate:2024-May-04",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "2024-May-27"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:2024-May-27/enddate:",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:2024-Nov-19/enddate:2024-May-04"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:2024-May-27/enddate:/downloadcsv:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:2024-May-27/enddate:"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:2024-May-27/enddate:/downloadxls:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:2024-May-27/enddate:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 132,
+   "method": "GET",
+   "path": "/settings/lock"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/settings/lock",
+   "referer": "/settings/lock",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "0"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/lock"
+  },
+  {
+   "dt": 65,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 13,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     "2024-Jun-21"
+    ],
+    [
+     "data[Report][enddate]",
+     "2025-Feb-19"
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    27,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:2024-Jun-21/enddate:2025-Feb-19",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:2024-Jun-21/enddate:2025-Feb-19/downloadcsv:true",
+   "referer": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:2024-Jun-21/enddate:2025-Feb-19"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:2024-Jun-21/enddate:2025-Feb-19/downloadxls:true",
+   "referer": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:2024-Jun-21/enddate:2025-Feb-19"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:2024-Jun-21/enddate:2025-Feb-19/print:true",
+   "referer": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:2024-Jun-21/enddate:2025-Feb-19"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/wzusers/index/sort:username/direction:desc",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 52,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/add",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzaccounts/add",
+   "referer": "/wzaccounts/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    36,
+    0
+   ]
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/wzaccounts/add",
+   "referer": "/wzaccounts/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "imp60"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "books2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    37,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/add"
+  },
+  {
+   "dt": 128,
+   "method": "GET",
+   "path": "/wzusers/changepass",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "wrong"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "longenough"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    40,
+    0
+   ]
+  },
+  {
+   "dt": 1242,
+   "method": "GET",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/changepass"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "demo1234"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "Spring-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    42,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/changepass"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "Spring-2026x"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    46,
+    0
+   ]
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "Spring-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    47,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/admin/index"
+  }
+ ]
+}

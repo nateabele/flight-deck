@@ -1,0 +1,757 @@
+{
+ "id": "v-eca6e4c6",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-05 12:38:00",
+ "steps": [
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234x"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 177,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    2,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    5,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "harbour54"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-North3"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Silver Loan"
+    ],
+    [
+     "data[Wzuser][email]",
+     "river7@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "guest"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "prime94"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-Blue33"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Blue Travel 36"
+    ],
+    [
+     "data[Wzuser][email]",
+     "harbour15@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "3"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/tags/add",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 536,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Oak Trading"
+    ],
+    [
+     "data[Tag][color]",
+     "d021b5"
+    ],
+    [
+     "data[Tag][background]",
+     "zzzzzz"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Oak Trading"
+    ],
+    [
+     "data[Tag][color]",
+     "#ff0000"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 153,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Coral Insurance"
+    ],
+    [
+     "data[Tag][color]",
+     "99bbff"
+    ],
+    [
+     "data[Tag][background]",
+     "4476d5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/add"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "dt": 87,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Petty Cash"
+    ],
+    [
+     "data[Ledger][code]",
+     "&amp; &lt;"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "2"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "4736.96"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Refund — order 5521"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Oak Deposit"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "5"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "4618.82"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "C:\\bills\\march"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    22,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/add"
+  },
+  {
+   "dt": 65,
+   "method": "GET",
+   "path": "/groups/add",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/groups/add",
+   "referer": "/groups/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Group][name]",
+     "😀 smile"
+    ],
+    [
+     "data[Group][code]",
+     "A4458"
+    ],
+    [
+     "data[Group][parent_id]",
+     "13"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/groups/add",
+   "referer": "/groups/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Group][name]",
+     ""
+    ],
+    [
+     "data[Group][code]",
+     "Robert'); DROP TABLE x;--"
+    ],
+    [
+     "data[Group][parent_id]",
+     "9"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    27,
+    0
+   ]
+  },
+  {
+   "dt": 46,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/add"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/groups/delete/14",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    30
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 116,
+   "method": "POST",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "union74"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-River8"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Coral Rent"
+    ],
+    [
+     "data[Wzuser][email]",
+     "prime96@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "0"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "1"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/add"
+  },
+  {
+   "dt": 24,
+   "method": "GET",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "union74"
+    ],
+    [
+     "data[Wzuser][password]",
+     ""
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Coral Rent"
+    ],
+    [
+     "data[Wzuser][email]",
+     "prime96@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "0"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "1"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    36,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/wzusers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/add"
+  }
+ ]
+}

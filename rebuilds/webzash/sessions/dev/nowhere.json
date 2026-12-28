@@ -82,6 +82,36 @@
   {
    "method": "GET",
    "path": "//accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/tags/index"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/accounts/show?x=1&y=2"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "//evil.example/x"
+  },
+  {
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/tags/index"
   }
  ]
 }

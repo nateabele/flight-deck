@@ -1,0 +1,625 @@
+{
+ "id": "v-1df63716",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-02 20:15:00",
+ "steps": [
+  {
+   "dt": 87,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 32,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/payment",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=4",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/payment",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 165,
+   "method": "POST",
+   "path": "/entries/add/payment",
+   "referer": "/entries/add/payment",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "23-Feb-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][cr_amount]",
+     "1363.00"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "1363"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "C:\\bills\\march"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/payment",
+   "referer": "/entries/add/payment",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "23-Feb-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][cr_amount]",
+     "1363.00"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "1363"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "C:\\bills\\march"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 38,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/printer",
+   "referer": "/settings"
+  },
+  {
+   "dt": 130,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "1.5"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0.00"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     "-0.01"
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "1.5"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     ""
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0.00"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     ""
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "1.5"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     ""
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "0.25"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0.25"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     ""
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "1.5"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     ""
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "0.25"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0.25"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     ""
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/settings/printer"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/entries/index/page:7",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 19,
+   "method": "POST",
+   "path": "/entries/delete/salesinv/93",
+   "referer": "/entries/index/page:7",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    23,
+    9
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/index/page:7"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/reports/ledgerstatement/ledgerid:21"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "receipt"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    28,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:receipt",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/entries/view/receipt/131",
+   "referer": "/entries/index/show:receipt"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/entries/delete/receipt/131",
+   "referer": "/entries/view/receipt/131",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    31,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/view/receipt/131"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}

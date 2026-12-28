@@ -1,0 +1,382 @@
+{
+ "id": "v-32355b29",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-02 18:22:00",
+ "steps": [
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 174,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "1"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/entries/email/39",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index",
+   "form": [
+    [
+     "data[email]",
+     "zoe.cafe@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/logs"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/logs/clear",
+   "referer": "/logs"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/logs"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/reports/profitloss",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/reports/profitloss",
+   "referer": "/reports/profitloss",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:1",
+   "referer": "/reports/profitloss"
+  },
+  {
+   "dt": 47,
+   "method": "POST",
+   "path": "/reports/profitloss/options:1/opening:1",
+   "referer": "/reports/profitloss/options:1/opening:1",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][startdate]",
+     "tomorrow"
+    ],
+    [
+     "data[Profitloss][enddate]",
+     "Feb-11-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:tomorrow/enddate:Feb-11-2026",
+   "referer": "/reports/profitloss/options:1/opening:1"
+  },
+  {
+   "dt": 72,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:tomorrow/enddate:Feb-11-2026"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:11",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/reports/ledgerstatement/ledgerid:11"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/edit/14",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/groups/edit/14",
+   "referer": "/groups/edit/14",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Silver Travel 1"
+    ],
+    [
+     "data[Group][code]",
+     "A6987"
+    ],
+    [
+     "data[Group][parent_id]",
+     "4"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/groups/edit/14"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/groups/edit/14"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/help/index",
+   "referer": "/groups/edit/14"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/help/index"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/entries/index/page:2",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index/page:2"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index/page:2"
+  }
+ ]
+}

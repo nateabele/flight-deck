@@ -1,0 +1,486 @@
+{
+ "id": "v-2956184a",
+ "kind": "agent-played",
+ "user": "alan",
+ "start": "2025-11-03 16:15:00",
+ "steps": [
+  {
+   "dt": 24,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 440,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/tags/add",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 121,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Robert'); DROP TABLE x;--"
+    ],
+    [
+     "data[Tag][color]",
+     "71a1b8"
+    ],
+    [
+     "data[Tag][background]",
+     "12345"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Delta Repairs"
+    ],
+    [
+     "data[Tag][color]",
+     "96e3ff"
+    ],
+    [
+     "data[Tag][background]",
+     "cf9920"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     "Mar-07-2026"
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:4/options:1/showall:0/startdate:Mar-07-2026/enddate:",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:4/options:1/showall:0/startdate:Mar-07-2026/enddate:/print:true",
+   "referer": "/reports/reconciliation/ledgerid:4/options:1/showall:0/startdate:Mar-07-2026/enddate:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:4/options:1/showall:0/startdate:Mar-07-2026/enddate:/downloadxls:true",
+   "referer": "/reports/reconciliation/ledgerid:4/options:1/showall:0/startdate:Mar-07-2026/enddate:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:4/options:1/showall:0/startdate:Mar-07-2026/enddate:/downloadcsv:true",
+   "referer": "/reports/reconciliation/ledgerid:4/options:1/showall:0/startdate:Mar-07-2026/enddate:"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Coral Travel"
+    ],
+    [
+     "data[Ledger][code]",
+     "BANK"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "1"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "7320.16"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Rent for March"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 77,
+   "method": "GET",
+   "path": "/search/index",
+   "referer": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/search/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/18",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/18",
+   "referer": "/ledgers/edit/18",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Rent"
+    ],
+    [
+     "data[Ledger][code]",
+     "6000"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "20"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "0.000"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Fuel and tolls"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/18"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/ledgers/edit/18",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/ledgers/edit/18",
+   "referer": "/ledgers/edit/18",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Rent"
+    ],
+    [
+     "data[Ledger][code]",
+     "6000"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "18"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "0.000"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "line one\r\nline two\r\nline three"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/18"
+  },
+  {
+   "dt": 337,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    27,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/trialbalance"
+  }
+ ]
+}

@@ -1,0 +1,229 @@
+{
+ "id": "v-f9e2becd",
+ "kind": "agent-played",
+ "user": "visitor",
+ "start": "2026-03-30 08:13:00",
+ "steps": [
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "quick6"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw39524"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "River Fees"
+    ],
+    [
+     "data[Wzuser][email]",
+     "quick6@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    2,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 19,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "<b>bold</b>"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-Quick5"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Prime Tools"
+    ],
+    [
+     "data[Wzuser][email]",
+     "river83@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "summit55"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw14228"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Prime Travel"
+    ],
+    [
+     "data[Wzuser][email]",
+     "summit55@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 6120,
+   "method": "GET",
+   "path": "/wzusers/verify?u=summit55&k={{mail:2:0}}"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/verify?u=summit55&k={{mail:2:0}}"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/verify?u=summit55&k={{mail:2:0}}"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "summit55"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw14228"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/wzusers/account"
+  }
+ ]
+}

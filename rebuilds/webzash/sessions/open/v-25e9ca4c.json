@@ -1,0 +1,454 @@
+{
+ "id": "v-25e9ca4c",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-23 11:26:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Oak Deposit"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "delta41@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Harbou"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Blue Deposit"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Oak Deposit"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "delta41@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Harbou"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Blue Deposit"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "River Fees 12"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "50"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Mail"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "north27@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Garden"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "River Loan"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 69,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "summit42"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw16441"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Zoë <Q> O'Neil"
+    ],
+    [
+     "data[Wzuser][email]",
+     "summit42@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 69,
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  }
+ ]
+}

@@ -1,0 +1,797 @@
+{
+ "id": "v-2aaa82e3",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-13 14:18:00",
+ "steps": [
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 143,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 102,
+   "method": "GET",
+   "path": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/entries/add/contra",
+   "referer": "/entries/add/contra",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "55818"
+    ],
+    [
+     "data[Entry][date]",
+     "Feb-01-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][0][cr_amount]",
+     "-5.000"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "-5"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Fuel and tolls"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin"
+  },
+  {
+   "dt": 113,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Assets"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "10"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "north97@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Delta9"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Summit Rent"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 143,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "River Rent"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Mail"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "north44@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Prime4"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "River Tools"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Silver Fees"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "silver59@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Garden"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Quick Repairs"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Silver Fees"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "silver59@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Garden"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Quick Repairs"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    28,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 99,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    31,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 43,
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/ledgers/edit/2",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/ledgers/edit/2",
+   "referer": "/ledgers/edit/2",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Savings Bank"
+    ],
+    [
+     "data[Ledger][code]",
+     "1020"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "17"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "8000.500"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    36,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/2"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/2",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/ledgers/edit/2",
+   "referer": "/ledgers/edit/2",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Savings Bank"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "7"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "8000.500"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    39,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/2"
+  },
+  {
+   "dt": 121,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/accounts/show"
+  }
+ ]
+}

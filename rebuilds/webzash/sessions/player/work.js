@@ -317,6 +317,29 @@ class Worker {
     const { d, p } = this; if (d.chance(.6)) await p.go(d.pick(['/dashboard', '/entries/index', '/accounts/show']));
     for (const u of d.some(['/entrytypes/index', '/tags/index', '/settings/index', '/settings/account', '/settings/cf', '/settings/email', '/settings/printer', '/settings/lock', '/settings/backup', '/logs/index', '/logs/clear', '/reports/index', '/reports/balancesheet', '/reports/reconciliation', '/admin/index', '/wzusers/index', '/wzusers/add', '/wzaccounts/index', '/wzaccounts/create', '/wzsettings/edit', '/search', '/entries/add/receipt', '/ledgers/add', '/groups/add', '/entrytypes/add', '/tags/add', '/wzusers/edit/1', '/groups/edit/17', '/ledgers/edit/3'], d.int(2, 5))) await p.go(u);
   }
+  async refusals() { // everything this person's role is refused, one address after another
+    const { d, p } = this, books = ['/entrytypes/index', '/entrytypes/add', '/entrytypes/edit/6', '/entrytypes/delete/6', '/settings/index', '/settings/account', '/settings/cf', '/settings/email', '/settings/printer', '/settings/lock', '/settings/backup', '/logs/index', '/logs/clear'], site = ['/admin/index', '/wzusers/index', '/wzusers/add', '/wzusers/edit/3', '/wzusers/delete/5', '/wzusers/resetpass/userid:2', '/wzusers/first', '/wzaccounts/index', '/wzaccounts/create', '/wzaccounts/add', '/wzaccounts/edit/1', '/wzaccounts/delete/2', '/wzaccounts/update', '/wzsettings/edit', '/wzsettings/sysinfo', '/ledgers/cl?id=1'];
+    const work = ['/tags/index', '/tags/add', '/tags/edit/2', '/tags/delete/2', '/groups/add', '/groups/edit/21', '/groups/delete/21', '/ledgers/delete/21', '/entries/delete/receipt/3', '/reports/index', '/reports/balancesheet', '/reports/profitloss', '/reports/trialbalance', '/reports/ledgerstatement/ledgerid:1', '/reports/ledgerentries/ledgerid:1', '/reports/reconciliation/ledgerid:1'], entry = ['/entries/add/receipt', '/entries/add/journal', '/entries/edit/receipt/3', '/entries/addrow/1', '/ledgers/add', '/ledgers/edit/21', '/search'];
+    const mine = { mary: site, alan: [...books, ...site], dora: [...books, ...site, ...work], gus: [...books, ...site, ...work, ...entry] }[this.user] || site;
+    const say = d.some(mine, d.int(6, 12)); if (this.user === 'gus') say.splice(d.int(0, 3), 0, ...d.some(entry, 3)); for (const u of say) if (!p.full()) await p.type(u);
+    if ('dora gus'.includes(this.user)) { // the pages show them links that they may not use
+      await p.go('/accounts/show'); await p.remove(d.pick(['/ledgers/delete/', '/groups/delete/']), d.int(0, 9)); await p.go('/entries/index'); await p.remove('/entries/delete/', d.int(0, 9));
+      if (this.user === 'gus') { await p.go('/entries/index'); const h = await this.someEntry(/^\/entries\/(edit|add)\//); if (h) await p.go(h); }
+    }
+  }
+  async removals() { // makes something new and deletes it again; then tries it on something in use
+    const { d, p } = this, all = { tags: ['/tags/index', 1], groups: ['/accounts/show', 18], ledgers: ['/accounts/show', 1], entrytypes: ['/entrytypes/index', 1], wzusers: ['/wzusers/index', 5], wzaccounts: ['/wzaccounts/index', 3] };
+    const kinds = Object.keys(all).filter(k => this.user === 'admin' || (!/^wz/.test(k) && !(this.user === 'alan' && k === 'entrytypes')));
+    const ids = k => p.page.evaluate(k => [...document.querySelectorAll('form[name^=post_]')].map(f => f.getAttribute('action')).filter(a => a.startsWith(`/${k}/delete/`)).map(a => +a.split('/').pop()), k).catch(() => []);
+    for (const k of d.some(kinds, d.int(2, 4))) {
+      if (p.full()) return; const [list, used] = all[k]; await p.go(`/${k}/add`); if (!await p.has('#content form')) return;
+      const set = k === 'wzaccounts' ? { 'Wzaccount.db_database': 'books2', 'Wzaccount.db_prefix': '' } : k === 'entrytypes' ? { 'Entrytype.label': `tmp${d.int(10, 99)}` } : k === 'groups' ? { 'Group.affects_gross': '0' } : {};
+      await this.form({ set }); await p.submit(); await p.go(list); const l = await ids(k), newest = Math.max(...l);
+      if (l.length) { await p.remove(`/${k}/delete/${newest}`); if (d.chance(.25)) { await p.back(); await p.remove(`/${k}/delete/${newest}`); } }
+      if (d.chance(.7)) { await p.go(list); await p.remove(`/${k}/delete/${d.chance(.6) ? used : d.pick(l.length ? l : [used])}`); }
+      if (d.chance(.3) && this.user !== 'alan') await p.go('/logs/index');
+    }
+  }
   async stale() { // old bookmarks, mistyped addresses, records that are gone
     const { d, p } = this, id = d.pick(['9999', '0', '-1', 'abc', '', '1e3', '99999999999999999999']), A = ['/entries/view/receipt/', '/entries/edit/payment/', '/entries/view/', '/entries/edit/nosuch/', '/entries/add/', '/entries/add/nosuch', '/entries/download/', '/entries/printpreview/', '/ledgers/edit/', '/groups/edit/', '/tags/edit/', '/entrytypes/edit/', '/reports/ledgerstatement/ledgerid:', '/reports/ledgerentries/ledgerid:', '/reports/reconciliation/ledgerid:', '/wzusers/edit/', '/wzaccounts/edit/', '/wzusers/resetpass/userid:', '/ledgers/cl?id=', '/entries/index/tag:', '/entries/index/show:'];
     for (const u of d.some(A, d.int(2, 4))) await p.type(/nosuch$/.test(u) ? u : u + id);
@@ -333,8 +356,8 @@ class Worker {
 const JOBS = {
   addEntry: ['amce', 14], editEntry: ['amce', 9], deleteEntry: ['amc', 7], viewEntries: ['amceg', 7], rowTools: ['amceg', 4], listEntries: ['amceg', 4], twoTabs: ['amc', 2], chart: ['amceg', 3], ledger: ['amce', 9], group: ['amc', 6], tags: ['amc', 6], entrytypes: ['am', 5], useNewType: ['am', 2],
   statement: ['amc', 7], trial: ['amc', 4], ledgerReport: ['amc', 6], reconcile: ['amc', 7], search: ['amce', 7], accountSettings: ['am', 6], mailSettings: ['am', 4], printer: ['am', 3], lock: ['am', 4], backup: ['am', 1], newYear: ['am', 6], logs: ['am', 4],
-  users: ['a', 14], books: ['a', 15], site: ['a', 7], sysinfo: ['a', 2], setupAgain: ['amceg', 1.6], profile: ['amceg', 3], changePassword: ['amceg', 2], register: ['-', 5], resend: ['-', 3], forgot: ['-', 4], wrongLogins: ['-', 4],
-  trespass: ['amceg', 4], stale: ['amceg', 4], wander: ['amceg', 4], dashboard: ['amceg', 2], nameTaken: ['amc', 5], lunch: ['amceg', 1.5], switchBooks: ['amcg', 2],
+  users: ['a', 14], books: ['a', 15], site: ['a', 7], sysinfo: ['a', 2], setupAgain: ['amceg-', 1.6], profile: ['amceg', 3], changePassword: ['amceg', 2], register: ['-', 5], resend: ['-', 3], forgot: ['-', 4], wrongLogins: ['-', 4],
+  trespass: ['amceg', 4], stale: ['amceg', 4], wander: ['amceg', 4], dashboard: ['amceg', 2], nameTaken: ['amc', 5], refusals: ['mceg', 9], removals: ['amc', 8], lunch: ['amceg', 1.5], switchBooks: ['amcg', 2],
 };
 const WHO = { admin: ['a', 40, [1, 1, 2, 2, 3]], mary: ['m', 26, [1, 1, 1, 2, 3]], alan: ['c', 20, [1, 1, 2]], dora: ['e', 12, [1]], gus: ['g', 9, [1, 1, 3]], '': ['-', 9, []] };
 
@@ -344,7 +367,7 @@ async function visit(p, dice, used = {}) {
   w.tags = () => w.listed('tags'); w.entrytypes = () => w.listed('entrytypes');
   await p.type(dice.pick(['/', '/wzusers/login', '/dashboard']));
   if (user) { await w.login(user); if (dice.chance(.93)) await w.choose(dice.pick(books)); }
-  const mine = Object.keys(JOBS).filter(j => JOBS[j][0].includes(who)), themes = dice.some(mine, dice.int(4, 9)); if (who === 'a') themes.push(dice.pick(['users', 'users', 'books', 'site'])); if (who !== '-') themes.push(dice.pick(mine.filter(j => /ledger$|group|tags|entrytypes|Entr/.test(j)))); // people do a few kinds of thing in one sitting
+  const mine = Object.keys(JOBS).filter(j => JOBS[j][0].includes(who)), themes = dice.some(mine, dice.int(4, 9)); if (who === 'a') themes.push(dice.pick(['users', 'users', 'books', 'site'])); if (who !== '-') themes.push(dice.pick(mine.filter(j => /ledger$|group|tags|entrytypes|Entr/.test(j)))); if (dice.chance(.6)) themes.push(...['refusals', 'removals', 'setupAgain'].filter(j => mine.includes(j) && dice.chance(.7))); // people do a few kinds of thing in one sitting
   while (!p.full()) {
     const job = dice.weighted((dice.chance(.85) ? themes : mine).map(j => [j, JOBS[j][1] / (1 + (done.filter(x => x === j).length)) / Math.sqrt(1 + (used[j] || 0))]));
     const n = p.requests; done.push(job); try { await w[job](); } catch (e) { if (process.env.LOUD) console.error(job, e.message.split('\n')[0]); }

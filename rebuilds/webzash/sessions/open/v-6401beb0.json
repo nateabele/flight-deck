@@ -1,0 +1,301 @@
+{
+ "id": "v-6401beb0",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-29 18:51:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/sort:dr_total/direction:asc",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 508,
+   "method": "GET",
+   "path": "/entries/view/payment/38",
+   "referer": "/entries/index/sort:dr_total/direction:asc"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/entries/delete/payment/38",
+   "referer": "/entries/view/payment/38",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/view/payment/38"
+  },
+  {
+   "dt": 40,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "referer": "/reports/balancesheet",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     ""
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "Mar-12-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:Mar-12-2026",
+   "referer": "/reports/balancesheet"
+  },
+  {
+   "dt": 127,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:Mar-12-2026/downloadxls:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:Mar-12-2026"
+  },
+  {
+   "dt": 99,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:Mar-12-2026/downloadcsv:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:Mar-12-2026"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:Mar-12-2026",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:Mar-12-2026",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "Feb-01-2026"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "Feb-03-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:Feb-01-2026/enddate:Feb-03-2026",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:Mar-12-2026"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:Feb-01-2026/enddate:Feb-03-2026/print:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:Feb-01-2026/enddate:Feb-03-2026"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:Feb-01-2026/enddate:Feb-03-2026/downloadxls:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:Feb-01-2026/enddate:Feb-03-2026"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:Feb-01-2026/enddate:Feb-03-2026"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "payment"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:payment",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index/show:payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index/show:payment"
+  }
+ ]
+}

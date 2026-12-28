@@ -1,0 +1,672 @@
+{
+ "id": "v-3ff0186f",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-23 17:01:00",
+ "steps": [
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 135,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entrytypes/edit/3",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/entrytypes/edit/3",
+   "referer": "/entrytypes/edit/3",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "contra"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Contra"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Transfer between Bank account and Cash account"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "3"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "4"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/edit/3"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Acme & Co"
+    ],
+    [
+     "data[Setting][address]",
+     "\"quoted\""
+    ],
+    [
+     "data[Setting][email]",
+     "books@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "$"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "none"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "01-Apr-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "31-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 132,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Oak Insurance"
+    ],
+    [
+     "data[Setting][address]",
+     "\"quoted\""
+    ],
+    [
+     "data[Setting][email]",
+     "books@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "$"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "none"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "01-Apr-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "31-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:-1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/download/-1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 99,
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:-1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerstatement"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/edit/5",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Summit Trading"
+    ],
+    [
+     "data[Wzuser][email]",
+     "ü@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "1"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/edit/5"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 154,
+   "method": "POST",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/edit/5",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Summit Trading"
+    ],
+    [
+     "data[Wzuser][email]",
+     "ü@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "0"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "3"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    28,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/edit/5"
+  },
+  {
+   "dt": 1447,
+   "method": "GET",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 570,
+   "method": "POST",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/edit/5",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Summit Trading"
+    ],
+    [
+     "data[Wzuser][email]",
+     "ü@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    31,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/edit/5"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    34,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    37,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "contra"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    40,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:contra",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/view/contra/64",
+   "referer": "/entries/index/show:contra"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/delete/contra/64",
+   "referer": "/entries/view/contra/64",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    43,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/view/contra/64"
+  }
+ ]
+}

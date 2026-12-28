@@ -1,0 +1,586 @@
+{
+ "id": "v-767d885c",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-19 10:33:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 151,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/reports/profitloss",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 172,
+   "method": "POST",
+   "path": "/reports/profitloss",
+   "referer": "/reports/profitloss",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:1",
+   "referer": "/reports/profitloss"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:1/downloadcsv:true",
+   "referer": "/reports/profitloss/options:1/opening:1"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:1/downloadxls:true",
+   "referer": "/reports/profitloss/options:1/opening:1"
+  },
+  {
+   "dt": 57,
+   "method": "POST",
+   "path": "/reports/profitloss/options:1/opening:1",
+   "referer": "/reports/profitloss/options:1/opening:1",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][startdate]",
+     ""
+    ],
+    [
+     "data[Profitloss][enddate]",
+     "09-Jun-2025"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:09-Jun-2025",
+   "referer": "/reports/profitloss/options:1/opening:1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/logs"
+  },
+  {
+   "dt": 135,
+   "method": "GET",
+   "path": "/logs/index/sort:date/direction:desc",
+   "referer": "/logs"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/logs/clear",
+   "referer": "/logs/index/sort:date/direction:desc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/logs/index/sort:date/direction:desc"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/9",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/ledgers/edit/9"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/9",
+   "referer": "/ledgers/edit/9",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Delivery Van"
+    ],
+    [
+     "data[Ledger][code]",
+     "1500"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "5"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "14000.00"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/9"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/9",
+   "referer": "/ledgers/edit/9",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Delivery Van"
+    ],
+    [
+     "data[Ledger][code]",
+     "1500"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "5"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "14000.00"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/9"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/contra",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/contra",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/contra",
+   "referer": "/entries/add/contra",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "0"
+    ],
+    [
+     "data[Entry][date]",
+     "21-Feb-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][cr_amount]",
+     "1696.89"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "1696.89"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Paid \"in full\""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/entries/add/contra",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/contra",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/contra",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/entries/add/contra",
+   "referer": "/entries/add/contra",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "02-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][0][cr_amount]",
+     "1530.00"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "1530"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "a_b%c"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    32,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}

@@ -1,0 +1,464 @@
+{
+ "id": "v-6a0edfdc",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-17 12:06:00",
+ "steps": [
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/entries/index/tag:3",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/view/salesinv/21",
+   "referer": "/entries/index/tag:3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/tag:3",
+   "referer": "/entries/view/salesinv/21"
+  },
+  {
+   "dt": 98,
+   "method": "GET",
+   "path": "/entries/view/salesinv/21",
+   "referer": "/entries/index/tag:3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 53,
+   "method": "GET",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 127,
+   "method": "POST",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/edit/4",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "silver94"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "nosuchdb"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "localhost"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/edit/4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/edit/4",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "silver94"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "nosuchdb"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "localhost"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/edit/4"
+  },
+  {
+   "dt": 114,
+   "method": "GET",
+   "path": "/wzaccounts/index/sort:db_datasource/direction:asc",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 147,
+   "method": "GET",
+   "path": "/wzaccounts/index/sort:db_datasource/direction:asc",
+   "referer": "/wzaccounts/index/sort:db_datasource/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index/sort:db_host/direction:asc",
+   "referer": "/wzaccounts/index/sort:db_datasource/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index/sort:db_port/direction:asc",
+   "referer": "/wzaccounts/index/sort:db_host/direction:asc"
+  },
+  {
+   "dt": 45,
+   "method": "GET",
+   "path": "/wzaccounts/index/sort:db_port/direction:asc",
+   "referer": "/wzaccounts/index/sort:db_port/direction:asc"
+  },
+  {
+   "dt": 26,
+   "method": "GET",
+   "path": "/wzaccounts/index/sort:db_database/direction:asc",
+   "referer": "/wzaccounts/index/sort:db_port/direction:asc"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/wzaccounts/index/sort:db_database/direction:asc",
+   "referer": "/wzaccounts/index/sort:db_database/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/lock"
+  },
+  {
+   "dt": 13,
+   "method": "POST",
+   "path": "/settings/lock",
+   "referer": "/settings/lock",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "0"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    26,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/lock"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "6"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][showall]",
+     "1"
+    ],
+    [
+     "data[Report][startdate]",
+     "Jan-12-2026"
+    ],
+    [
+     "data[Report][enddate]",
+     "Mar-10-2026"
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:6/options:1/showall:1/startdate:Jan-12-2026/enddate:Mar-10-2026",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:6/options:1/showall:1/startdate:Jan-12-2026/enddate:Mar-10-2026",
+   "referer": "/reports/reconciliation/ledgerid:6/options:1/showall:1/startdate:Jan-12-2026/enddate:Mar-10-2026",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "95"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "90"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     "Feb-09-2026"
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "56"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][3][id]",
+     "30"
+    ],
+    [
+     "data[ReportRec][3][recdate]",
+     "Jan-11-2026"
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    31,
+    1
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation/ledgerid:6/options:1/showall:1/startdate:Jan-12-2026/enddate:Mar-10-2026"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/reconciliation"
+  }
+ ]
+}

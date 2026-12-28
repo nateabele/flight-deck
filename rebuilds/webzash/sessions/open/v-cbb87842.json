@@ -1,0 +1,639 @@
+{
+ "id": "v-cbb87842",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-13 07:37:00",
+ "steps": [
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/settings/printer"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 168,
+   "method": "GET",
+   "path": "/settings/printer"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     ""
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/printer"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/printer",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/printer"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/page:6",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/entries/view/receipt/103",
+   "referer": "/entries/index/page:6"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/delete/receipt/103",
+   "referer": "/entries/view/receipt/103",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/view/receipt/103"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "North Travel"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "drcr"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "10"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "oak58@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Silver"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Summit Services"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 48,
+   "method": "GET",
+   "path": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Webzash Demo"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "10"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "a@b"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "secret"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Webzash Site"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    31,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Union Services 15"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "100"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Mail"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "quick24@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Harbou"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Union Services"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    34,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 129,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/entries/delete/payment/155",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    37,
+    5
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}
