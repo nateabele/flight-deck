@@ -288,7 +288,11 @@ abstract class AppController extends Controller
         return $this->getRequest()->getParam('named')[$name] ?? $default;
     }
 
-    /** The signed-in person's row of the users table (without the password), or one column of it. */
+    /**
+     * The signed-in person's row of the users table (without the password), or one column of it.
+     * Old behaviour kept: it is the row as it was at sign-in; whoever is disabled or removed since
+     * works on until signing out (bugs-found.json: changes-wait-for-next-sign-in).
+     */
     protected function person(?string $column = null): mixed
     {
         return $this->session()->read($column === null ? 'person' : "person.$column");

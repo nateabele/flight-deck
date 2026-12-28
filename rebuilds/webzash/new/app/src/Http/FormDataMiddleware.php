@@ -3,8 +3,6 @@ declare(strict_types=1);
 
 namespace App\Http;
 
-use Cake\Http\Exception\BadRequestException;
-use Cake\Http\Exception\NotFoundException;
 use Cake\Http\ServerRequest;
 use Cake\Utility\Hash;
 use Psr\Http\Message\ResponseInterface;
@@ -82,10 +80,10 @@ final class FormDataMiddleware implements MiddlewareInterface
     {
         $once = rawurldecode($path);
         if (preg_match('/%(?:2f|00)/i', $path . $once) === 1) {
-            throw new NotFoundException();
+            throw new UnreadableAddress('Not Found', 404);
         }
         if (preg_match('/%(?![0-9a-f]{2})/i', $once) === 1) {
-            throw new BadRequestException();
+            throw new UnreadableAddress('Bad Request', 400);
         }
     }
 }

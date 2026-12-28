@@ -1,4 +1,10 @@
 DELETE /wzsetups/install
+GET /Accounts/show
+GET /Entries/add
+GET /Tags/add
+GET /Wzusers/profile
+GET /Wzusers/register
+GET /accounts/Show
 GET /accounts/index
 GET /accounts/none
 GET /accounts/nothing
@@ -18,17 +24,21 @@ GET /entries/nosuch
 GET /entries/printpreview
 GET /entries/show
 GET /entries/view
-GET /help/index
-GET /logs/clear
-GET /logs/index
-GET /nosuch/index
+GET /entrytypes/add
+GET /entrytypes/delete
+GET /entrytypes/edit
+GET /entrytypes/index
 GET /groups/add
 GET /groups/delete
 GET /groups/edit
+GET /help/index
 GET /ledgers/add
 GET /ledgers/cl
 GET /ledgers/delete
 GET /ledgers/edit
+GET /logs/clear
+GET /logs/index
+GET /nosuch/index
 GET /nothing/at
 GET /nothing/index
 GET /reports/balancesheet
@@ -36,21 +46,34 @@ GET /reports/balancesheet downloadcsv
 GET /reports/balancesheet downloadxls
 GET /reports/balancesheet print
 GET /reports/index
+GET /reports/ledgerentries
+GET /reports/ledgerentries downloadcsv
+GET /reports/ledgerentries downloadxls
+GET /reports/ledgerentries print
+GET /reports/ledgerstatement
+GET /reports/ledgerstatement downloadxls
+GET /reports/ledgerstatement print
 GET /reports/profitloss
 GET /reports/profitloss downloadcsv
 GET /reports/profitloss downloadxls
 GET /reports/profitloss print
+GET /reports/reconciliation
+GET /reports/reconciliation downloadcsv
+GET /reports/reconciliation downloadxls
+GET /reports/reconciliation print
 GET /reports/trialbalance
 GET /reports/trialbalance downloadcsv
 GET /reports/trialbalance downloadxls
 GET /reports/trialbalance print
 GET /search/index
+GET /search/none
 GET /settings/account
 GET /settings/backup
 GET /settings/cf
 GET /settings/email
 GET /settings/index
 GET /settings/lock
+GET /settings/none
 GET /settings/printer
 GET /tags/add
 GET /tags/delete
@@ -61,6 +84,7 @@ GET /wzaccounts/create
 GET /wzaccounts/delete
 GET /wzaccounts/edit
 GET /wzaccounts/index
+GET /wzaccounts/nothing
 GET /wzaccounts/update
 GET /wzsettings/edit
 GET /wzsettings/index
@@ -93,6 +117,9 @@ POST /entries/edit
 POST /entries/email
 POST /entries/index
 POST /entries/printpreview
+POST /entrytypes/add
+POST /entrytypes/delete
+POST /entrytypes/edit
 POST /groups/add
 POST /groups/delete
 POST /groups/edit
@@ -101,11 +128,15 @@ POST /ledgers/delete
 POST /ledgers/edit
 POST /logs/clear
 POST /reports/balancesheet
+POST /reports/ledgerentries
+POST /reports/ledgerstatement
 POST /reports/profitloss
+POST /reports/reconciliation
 POST /search/index
 POST /settings/account
 POST /settings/cf
 POST /settings/email
+POST /settings/index
 POST /settings/lock
 POST /settings/printer
 POST /tags/add
@@ -115,6 +146,7 @@ POST /wzaccounts/add
 POST /wzaccounts/create
 POST /wzaccounts/delete
 POST /wzaccounts/edit
+POST /wzaccounts/update
 POST /wzsettings/edit
 POST /wzsetups/index
 POST /wzsetups/install
@@ -131,4 +163,5 @@ POST /wzusers/register
 POST /wzusers/resend
 POST /wzusers/resetpass
 PUT /entries/email
+PUT /search/index
 PUT /wzsetups/install

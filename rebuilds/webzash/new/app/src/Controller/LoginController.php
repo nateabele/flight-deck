@@ -105,7 +105,7 @@ final class LoginController extends AppController
         $user = $this->table(UsersTable::class)->row($this->person('id'));
         if ($user === null) {
             $this->say('User not found.', 'danger');
-            $this->set(['now' => '(NONE)', 'choices' => ['0' => '(NONE)'], 'anyBooks' => $accounts->find()->count() > 0]);
+            $this->set(['now' => '(NONE)', 'choices' => [], 'anyBooks' => false]);
 
             return null;
         }
@@ -135,8 +135,8 @@ final class LoginController extends AppController
 
         $this->session()->delete('defaultBooks');
         $keeper = new BookKeeper($this->session());
-        $id = (string)$this->sent('Wzuser.wzaccount_id');
-        if ((int)$id === 0) {
+        $id = $this->sent('Wzuser.wzaccount_id', '0');
+        if (!is_array($id) && (float)$id === 0.0) {
             $keeper->close();
 
             return $this->done('All accounts deactivated.', '/wzusers/account');
@@ -145,7 +145,7 @@ final class LoginController extends AppController
         $seesAll = (int)$user['all_accounts'] === 1;
         // Old behaviour kept: for somebody who may open all books, the role comes from the first
         // person these books are shared with, whoever that is (bugs-found.json: role-of-a-stranger).
-        $share = $shares->find()->where(['wzaccount_id' => $id] + ($seesAll ? [] : ['wzuser_id' => $user['id']]))->first();
+        $share = $shares->find()->where(['wzaccount_id IN' => $id === [] ? [''] : (array)$id] + ($seesAll ? [] : ['wzuser_id' => $user['id']]))->first();
         if ($share === null && !$seesAll) {
             $keeper->close();
 

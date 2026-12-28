@@ -1,4 +1,4 @@
-<?php /** @var \App\View\AppView $this */ ?>
+<?php /** @var \App\View\AppView $this @var bool $showsMessages */ ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -11,7 +11,7 @@
 </head>
 <body class="narrow">
 <main>
-    <?= $this->Page->messages() ?>
+    <?= $showsMessages ? $this->Page->messages() : '' ?>
     <?= $this->fetch('content') ?>
 </main>
 </body>
