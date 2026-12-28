@@ -104,7 +104,7 @@ class Side:
         self.cfg, self.name = cfg, name
         folder = folder or name
         project = f"{cfg['project']}{bench}{folder}"
-        self.app, self.dbhost = address(project + "-app-1"), address(project + "-db-1")
+        self.app, self.dbhost, self.box = address(project + "-app-1"), address(project + "-db-1"), project + "-app-1"
         self.mail, self.clock = LAB / str(bench) / folder / "mail", LAB / str(bench) / "clock/now"
         for _ in range(60):
             try: self.db = pymysql.connect(host=self.dbhost, user="root", password="root", autocommit=True, charset="utf8mb4", client_flag=pymysql.constants.CLIENT.MULTI_STATEMENTS); break
@@ -130,6 +130,8 @@ class Side:
             while c.nextset(): pass
             c.execute("analyze table " + ",".join(f"`{a}`.`{b}`" for a, b in self.sql("select table_schema, table_name from information_schema.tables where table_type='BASE TABLE' and table_schema not in ('" + "','".join(keep) + "') order by 1, 2")))
         for f in self.mail.glob("*"): f.unlink(missing_ok=True)
+        # What a program remembers on its own disk (table lists, say) belongs to the last session too.
+        if self.cfg.get("forget"): subprocess.run(["docker", "exec", self.box, "sh", "-c", self.cfg["forget"]], capture_output=True, check=True)
         self.jar, self.tokens, self.last, self.mails, self.cache = {}, {}, [], [], {}
         self.pages = []                    # the token of each form on each answer, in order
         self.state_cache = {}
@@ -429,7 +431,7 @@ def run(a):
     def work(b):
         while True:
             with lock:
-                if not todo: return
+                if not todo or (a.first and any("explained" not in d for r in results for x in r["steps"] for d in x["diffs"])): return
                 s = todo.popleft()
             r = b.session(s, explained)
             with lock: results.append(r)
@@ -539,7 +541,7 @@ def record(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); sp = p.add_subparsers(dest="cmd", required=True)
-    r = sp.add_parser("run"); r.add_argument("--app", required=True); r.add_argument("--sessions", required=True); r.add_argument("--benches", default="0"); r.add_argument("--out"); r.add_argument("--only"); r.add_argument("--quiet", action="store_true"); r.add_argument("--show", type=int, default=2); r.add_argument("--width", type=int, default=500)
+    r = sp.add_parser("run"); r.add_argument("--app", required=True); r.add_argument("--sessions", required=True); r.add_argument("--benches", default="0"); r.add_argument("--out"); r.add_argument("--only"); r.add_argument("--quiet", action="store_true"); r.add_argument("--first", action="store_true", help="stop after the first session with an unexplained difference"); r.add_argument("--show", type=int, default=2); r.add_argument("--width", type=int, default=500)
     c = sp.add_parser("record"); c.add_argument("--app", required=True); c.add_argument("--bench", type=int, default=0); c.add_argument("--port", type=int, default=8800); c.add_argument("--out", required=True); c.add_argument("--id", default="session"); c.add_argument("--kind", default="agent-played"); c.add_argument("--user", default=""); c.add_argument("--start", default="2026-03-16 09:00:00"); c.add_argument("--speed", type=float, default=1.0)
     a = p.parse_args(); sys.exit(run(a) if a.cmd == "run" else record(a))
 if __name__ == "__main__": main()

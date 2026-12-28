@@ -3,6 +3,7 @@
  "seed": "seed/seed.sql",
  "token_fields": "^(data\\[_Token\\]|_Token\\[|_csrfToken)",
  "static": "^/(webzash/(css|js|img|fonts)/|css/|js/|img/|favicon)",
+ "forget": "find /var/www/html/app/tmp -type f -delete 2>/dev/null; true",
  "random_columns": [
   "wzusers.verification_key",
   "logs.host_ip"
