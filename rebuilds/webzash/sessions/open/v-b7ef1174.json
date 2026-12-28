@@ -1,0 +1,139 @@
+{
+ "id": "v-b7ef1174",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-04 15:10:00",
+ "steps": [
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 116,
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:15",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/ledgerstatement/ledgerid:15"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/ledgerstatement/ledgerid:15"
+  }
+ ]
+}

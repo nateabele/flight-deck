@@ -1,0 +1,743 @@
+{
+ "id": "v-b8c613ab",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-03 09:16:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 13,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][showall]",
+     "1"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:1/startdate:/enddate:",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:1/startdate:/enddate:",
+   "referer": "/reports/reconciliation/ledgerid:1/options:1/showall:1/startdate:/enddate:",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "359"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     "03-Mar-2026"
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "360"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "356"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][3][id]",
+     "348"
+    ],
+    [
+     "data[ReportRec][3][recdate]",
+     "02-Mar-2026"
+    ],
+    [
+     "data[ReportRec][4][id]",
+     "341"
+    ],
+    [
+     "data[ReportRec][4][recdate]",
+     "07-Feb-2026"
+    ],
+    [
+     "data[ReportRec][5][id]",
+     "332"
+    ],
+    [
+     "data[ReportRec][5][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][6][id]",
+     "325"
+    ],
+    [
+     "data[ReportRec][6][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][7][id]",
+     "323"
+    ],
+    [
+     "data[ReportRec][7][recdate]",
+     "25-Jan-2026"
+    ],
+    [
+     "data[ReportRec][8][id]",
+     "316"
+    ],
+    [
+     "data[ReportRec][8][recdate]",
+     "22-Mar-2026"
+    ],
+    [
+     "data[ReportRec][9][id]",
+     "315"
+    ],
+    [
+     "data[ReportRec][9][recdate]",
+     "21-Jan-2026"
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    1
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:1/startdate:/enddate:/print:true",
+   "referer": "/reports/reconciliation/ledgerid:1/options:1/showall:1/startdate:/enddate:"
+  },
+  {
+   "dt": 133,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:1/startdate:/enddate:/downloadcsv:true",
+   "referer": "/reports/reconciliation/ledgerid:1/options:1/showall:1/startdate:/enddate:"
+  },
+  {
+   "dt": 143,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation/ledgerid:1/options:1/showall:1/startdate:/enddate:"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][showall]",
+     "1"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:16",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "star18"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Star Fees"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Refund — order 5521"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "2"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "R-"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "4"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/addrow/4",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/star18",
+   "referer": "/entries/add/star18",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "03-May-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "36077.23"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "20580.09"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][2][dr_amount]",
+     "1641"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][3][dr_amount]",
+     "3566"
+    ],
+    [
+     "data[Entryitem][4854342615][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4854342615][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][4854342615][dr_amount]",
+     "5084.55"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][4][dr_amount]",
+     "5205.59"
+    ],
+    [
+     "data[Entry][narration]",
+     "Refund — order 5521"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/star18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/star18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/entrytypes/delete/7",
+   "referer": "/entrytypes/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    47,
+    6
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 150,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entrytypes/index"
+  }
+ ]
+}

@@ -1,0 +1,731 @@
+{
+ "id": "v-f632489b",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-05-04 08:03:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 160,
+   "method": "GET",
+   "path": "/search"
+  },
+  {
+   "dt": 117,
+   "method": "POST",
+   "path": "/search",
+   "referer": "/search",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "17"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "0"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "4"
+    ],
+    [
+     "data[Search][amount1]",
+     "2101"
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     "27-Jan-2026"
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][narration]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:",
+   "referer": "/search"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:/sort:date/direction:desc",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entries/view/receipt/115",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:/sort:date/direction:desc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:/sort:date/direction:desc",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:"
+  },
+  {
+   "dt": 113,
+   "method": "POST",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:/sort:date/direction:desc",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:/sort:date/direction:desc",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "1"
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "2"
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "6"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "C"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     "4823"
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     "27-Jan-2026"
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][narration]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:1%2C2%2C6/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:4823/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:4/amount1:2101/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:/sort:date/direction:desc"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/search/index/search:1/ledger_ids:1%2C2%2C6/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:4823/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:",
+   "referer": "/search/index/search:1/ledger_ids:1%2C2%2C6/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:4823/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "1"
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "2"
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "6"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "C"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     "6306.64"
+    ],
+    [
+     "data[Search][amount2]",
+     "799"
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     "27-Jan-2026"
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][narration]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:1%2C2%2C6/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:6306.64/amount2:799/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:",
+   "referer": "/search/index/search:1/ledger_ids:1%2C2%2C6/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:4823/amount2:/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:1%2C2%2C6/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:6306.64/amount2:799/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:/sort:date/direction:desc",
+   "referer": "/search/index/search:1/ledger_ids:1%2C2%2C6/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:6306.64/amount2:799/fromdate:/todate:27-Jan-2026/tag_ids:0/narration:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=7",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=21",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "referer": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "12-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "-5.00"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "21"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "-5"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Refund — order 5521"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=12",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=21",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "referer": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "13-Apr-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "12"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "16259.80"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "21"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "7342.39"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "8917.41"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Correction of wrong posting"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    23,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/memo",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=16",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 151,
+   "method": "POST",
+   "path": "/entries/add/memo",
+   "referer": "/entries/add/memo",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "02-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1909.00"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "16"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1909"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Cash sale at counter"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/memo"
+  }
+ ]
+}

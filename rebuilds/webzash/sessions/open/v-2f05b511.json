@@ -1,0 +1,439 @@
+{
+ "id": "v-2f05b511",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-09 13:04:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 83,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/tags/add",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "<b>bold</b>"
+    ],
+    [
+     "data[Tag][color]",
+     "e6c818"
+    ],
+    [
+     "data[Tag][background]",
+     "red"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "River Supplies"
+    ],
+    [
+     "data[Tag][color]",
+     "1234567"
+    ],
+    [
+     "data[Tag][background]",
+     "ff0000"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Union Tools"
+    ],
+    [
+     "data[Tag][color]",
+     "4cadad"
+    ],
+    [
+     "data[Tag][background]",
+     "2722fa"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/add"
+  },
+  {
+   "dt": 90,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/entries/delete/receipt/151",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    10
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 84,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/page:8",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1052,
+   "method": "GET",
+   "path": "/entries/edit/payment/85",
+   "referer": "/entries/index/page:8"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=8",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/payment/85",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/payment/85",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=12",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/payment/85",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/edit/payment/85",
+   "referer": "/entries/edit/payment/85",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entry][number]",
+     "21"
+    ],
+    [
+     "data[Entry][date]",
+     "09-Sep-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "8"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "483.47"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "483.47"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "12"
+    ],
+    [
+     "data[Entryitem][4][dr_amount]",
+     ""
+    ],
+    [
+     "data[Entry][narration]",
+     "Cheque 1085"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=8",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=12",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/payment/85",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/payment/85",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/payment/85",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/edit/payment/85"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/edit/payment/85"
+  }
+ ]
+}

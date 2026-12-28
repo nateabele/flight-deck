@@ -1,0 +1,436 @@
+{
+ "id": "v-38442e87",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2025-12-02 13:30:00",
+ "steps": [
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234x"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    2,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    5,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "receipt"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:receipt",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:receipt/sort:number/direction:asc",
+   "referer": "/entries/index/show:receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/tag:1",
+   "referer": "/entries/index/show:receipt/sort:number/direction:asc"
+  },
+  {
+   "dt": 169,
+   "method": "GET",
+   "path": "/entries/printpreview/122",
+   "referer": "/entries/index/tag:1"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/entries/download/122",
+   "referer": "/entries/index/tag:1"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/reports/profitloss",
+   "referer": "/entries/index/tag:1"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/profitloss",
+   "referer": "/reports/profitloss",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][startdate]",
+     "19-Apr-2025"
+    ],
+    [
+     "data[Profitloss][enddate]",
+     "05-Oct-2025"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:19-Apr-2025/enddate:05-Oct-2025",
+   "referer": "/reports/profitloss"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:19-Apr-2025/enddate:05-Oct-2025/print:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:19-Apr-2025/enddate:05-Oct-2025"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:19-Apr-2025/enddate:05-Oct-2025/downloadcsv:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:19-Apr-2025/enddate:05-Oct-2025"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:19-Apr-2025/enddate:05-Oct-2025",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:19-Apr-2025/enddate:05-Oct-2025",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:1",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:19-Apr-2025/enddate:05-Oct-2025"
+  },
+  {
+   "dt": 80,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:1/downloadcsv:true",
+   "referer": "/reports/profitloss/options:1/opening:1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:1/downloadxls:true",
+   "referer": "/reports/profitloss/options:1/opening:1"
+  },
+  {
+   "dt": 42,
+   "method": "GET",
+   "path": "/reports/profitloss",
+   "referer": "/reports/profitloss/options:1/opening:1"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/reports/profitloss",
+   "referer": "/reports/profitloss",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][startdate]",
+     ""
+    ],
+    [
+     "data[Profitloss][enddate]",
+     "22-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:22-Mar-2026",
+   "referer": "/reports/profitloss"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:22-Mar-2026/downloadxls:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:22-Mar-2026"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:22-Mar-2026/downloadcsv:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:22-Mar-2026"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:22-Mar-2026/print:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:22-Mar-2026"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:22-Mar-2026"
+  },
+  {
+   "dt": 156,
+   "method": "POST",
+   "path": "/reports/profitloss",
+   "referer": "/reports/profitloss",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][startdate]",
+     ""
+    ],
+    [
+     "data[Profitloss][enddate]",
+     "19-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    30,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026",
+   "referer": "/reports/profitloss"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026/print:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026/downloadcsv:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026"
+  },
+  {
+   "dt": 138,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026/downloadxls:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][startdate]",
+     ""
+    ],
+    [
+     "data[Profitloss][enddate]",
+     "30-Aug-2025"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    32,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:30-Aug-2025",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:19-Mar-2026"
+  },
+  {
+   "dt": 152,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:30-Aug-2025/print:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:30-Aug-2025"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:/enddate:30-Aug-2025/downloadcsv:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:30-Aug-2025"
+  },
+  {
+   "dt": 124,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:30-Aug-2025"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:/enddate:30-Aug-2025"
+  }
+ ]
+}

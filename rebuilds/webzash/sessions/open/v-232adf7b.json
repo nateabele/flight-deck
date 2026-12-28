@@ -1,0 +1,643 @@
+{
+ "id": "v-232adf7b",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-02 17:11:00",
+ "steps": [
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 138,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:1",
+   "referer": "/reports/reconciliation/ledgerid:1",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "360"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "356"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "325"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     "yesterday"
+    ],
+    [
+     "data[ReportRec][3][id]",
+     "310"
+    ],
+    [
+     "data[ReportRec][3][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][4][id]",
+     "307"
+    ],
+    [
+     "data[ReportRec][4][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][5][id]",
+     "300"
+    ],
+    [
+     "data[ReportRec][5][recdate]",
+     "15-Jul-2025"
+    ],
+    [
+     "data[ReportRec][6][id]",
+     "268"
+    ],
+    [
+     "data[ReportRec][6][recdate]",
+     "27-Oct-2025"
+    ],
+    [
+     "data[ReportRec][7][id]",
+     "264"
+    ],
+    [
+     "data[ReportRec][7][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][8][id]",
+     "255"
+    ],
+    [
+     "data[ReportRec][8][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][9][id]",
+     "216"
+    ],
+    [
+     "data[ReportRec][9][recdate]",
+     "28-Feb-2026"
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    1
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:1",
+   "referer": "/reports/reconciliation/ledgerid:1",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "360"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     "27-Nov-2025"
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "356"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "310"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     "10-Mar-2026"
+    ],
+    [
+     "data[ReportRec][3][id]",
+     "307"
+    ],
+    [
+     "data[ReportRec][3][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][4][id]",
+     "264"
+    ],
+    [
+     "data[ReportRec][4][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][5][id]",
+     "255"
+    ],
+    [
+     "data[ReportRec][5][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][6][id]",
+     "208"
+    ],
+    [
+     "data[ReportRec][6][recdate]",
+     "28-Jan-2026"
+    ],
+    [
+     "data[ReportRec][7][id]",
+     "204"
+    ],
+    [
+     "data[ReportRec][7][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][8][id]",
+     "196"
+    ],
+    [
+     "data[ReportRec][8][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][9][id]",
+     "189"
+    ],
+    [
+     "data[ReportRec][9][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    1
+   ]
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1/page:3",
+   "referer": "/reports/reconciliation/ledgerid:1"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:1/page:3",
+   "referer": "/reports/reconciliation/ledgerid:1/page:3",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "11"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     "11-Mar-2026"
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    1
+   ]
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "harbour4"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Prime Deposit"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "2"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "1"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "4"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/harbour4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/harbour4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/harbour4",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/harbour4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/harbour4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/harbour4",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/harbour4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/harbour4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/harbour4",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/harbour4"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/harbour4",
+   "referer": "/entries/add/harbour4",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "19967"
+    ],
+    [
+     "data[Entry][date]",
+     "26-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "57100.11"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "249.5"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "56850.61"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "line one\r\nline two\r\nline three"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/harbour4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/delete/7",
+   "referer": "/entrytypes/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    6
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/99999999999999999999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 92,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:99999999999999999999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/wzusers/first"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/dashboard/index"
+  }
+ ]
+}

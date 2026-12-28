@@ -1,0 +1,408 @@
+{
+ "id": "v-60d5e879",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-15 07:39:00",
+ "steps": [
+  {
+   "dt": 64,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/reports/ledgerentries",
+   "referer": "/reports/ledgerentries",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:2",
+   "referer": "/reports/ledgerentries"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:2/downloadcsv:true",
+   "referer": "/reports/ledgerentries/ledgerid:2"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:2/print:true",
+   "referer": "/reports/ledgerentries/ledgerid:2"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:2/downloadxls:true",
+   "referer": "/reports/ledgerentries/ledgerid:2"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/ledgerentries/ledgerid:2",
+   "referer": "/reports/ledgerentries/ledgerid:2",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Report][startdate]",
+     "Feb-21-2026"
+    ],
+    [
+     "data[Report][enddate]",
+     "Feb-22-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:1/options:1/startdate:Feb-21-2026/enddate:Feb-22-2026",
+   "referer": "/reports/ledgerentries/ledgerid:2"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/ledgerentries/ledgerid:1/options:1/startdate:Feb-21-2026/enddate:Feb-22-2026",
+   "referer": "/reports/ledgerentries/ledgerid:1/options:1/startdate:Feb-21-2026/enddate:Feb-22-2026",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Report][startdate]",
+     "Jan-03-2026"
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:3/options:1/startdate:Jan-03-2026/enddate:",
+   "referer": "/reports/ledgerentries/ledgerid:1/options:1/startdate:Feb-21-2026/enddate:Feb-22-2026"
+  },
+  {
+   "dt": 155,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:3/options:1/startdate:Jan-03-2026/enddate:/downloadcsv:true",
+   "referer": "/reports/ledgerentries/ledgerid:3/options:1/startdate:Jan-03-2026/enddate:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:3/options:1/startdate:Jan-03-2026/enddate:/print:true",
+   "referer": "/reports/ledgerentries/ledgerid:3/options:1/startdate:Jan-03-2026/enddate:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/addrow/3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=11",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=6",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=8",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=19",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/entries/add/payment",
+   "referer": "/entries/add/payment",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "2.5"
+    ],
+    [
+     "data[Entry][date]",
+     "Jan-01-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][cr_amount]",
+     "19700.168"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "11"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "1862.12"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "6"
+    ],
+    [
+     "data[Entryitem][2][dr_amount]",
+     "136.5"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "8"
+    ],
+    [
+     "data[Entryitem][3][dr_amount]",
+     "8424.53"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][4][dr_amount]",
+     "7554.32"
+    ],
+    [
+     "data[Entryitem][4364700797][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4364700797][ledger_id]",
+     "19"
+    ],
+    [
+     "data[Entryitem][4364700797][dr_amount]",
+     "1722.698"
+    ],
+    [
+     "data[Entry][narration]",
+     "Cash sale at counter"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/payment"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}

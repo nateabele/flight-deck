@@ -1,0 +1,305 @@
+{
+ "id": "v-ffc19150",
+ "kind": "agent-played",
+ "user": "dora",
+ "start": "2026-03-28 08:48:00",
+ "steps": [
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/page:9",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/entries/view/salesinv/71",
+   "referer": "/entries/index/page:9"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/printpreview/71",
+   "referer": "/entries/view/salesinv/71"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/email/71",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/view/salesinv/71",
+   "form": [
+    [
+     "data[email]",
+     "x y@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/entries/email/71",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/view/salesinv/71",
+   "form": [
+    [
+     "data[email]",
+     "client@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/entries/index/page:9",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/view/salesinv/71",
+   "referer": "/entries/index/page:9"
+  },
+  {
+   "dt": 77,
+   "method": "GET",
+   "path": "/entries/printpreview/71",
+   "referer": "/entries/view/salesinv/71"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/entries/view/salesinv/71"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<script>alert(1)</script>"
+    ],
+    [
+     "data[Wzuser][email]",
+     "union40@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<script>alert(1)</script>"
+    ],
+    [
+     "data[Wzuser][email]",
+     "nobody"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/help/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/help/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/help/index",
+   "referer": "/help/index"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/help/index",
+   "referer": "/help/index"
+  },
+  {
+   "dt": 167,
+   "method": "GET",
+   "path": "/entries/add/9999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/nosuch"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/index.php"
+  }
+ ]
+}

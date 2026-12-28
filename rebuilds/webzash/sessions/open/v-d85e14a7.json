@@ -1,0 +1,386 @@
+{
+ "id": "v-d85e14a7",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-11 10:49:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "memo"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:memo",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/view/memo/1",
+   "referer": "/entries/index/show:memo"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/delete/memo/1",
+   "referer": "/entries/view/memo/1",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/view/memo/1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/logs"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/logs/clear",
+   "referer": "/logs"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/logs"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/logs"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/logs/index/sort:url/direction:asc",
+   "referer": "/logs"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/entries/index/show:99999999999999999999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/ledgers/cl?id=99999999999999999999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/edit/99999999999999999999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/resetpass/userid:99999999999999999999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/wzusers/first"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    26,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/backup",
+   "referer": "/settings"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/settings/backup"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Oak Services 17"
+    ],
+    [
+     "data[Wzuser][email]",
+     "admin@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    31,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 172,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Union Trading"
+    ],
+    [
+     "data[Wzuser][email]",
+     "admin@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    34,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Union Trading"
+    ],
+    [
+     "data[Wzuser][email]",
+     "admin@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    37,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 28,
+   "method": "GET",
+   "path": "/wzusers/account"
+  }
+ ]
+}
