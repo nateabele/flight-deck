@@ -12,7 +12,7 @@ cell, and forms (target, fields, values, choices). Markup, classes, scripts and 
 """
 import argparse, collections, concurrent.futures as cf, datetime as dt, difflib, glob, hashlib, http.client, http.server
 import json, os, pathlib, re, struct, subprocess, sys, threading, time, urllib.parse as up
-import email, email.policy
+import email, email.policy, email.utils
 import lxml.html, pymysql
 
 LAB = pathlib.Path(os.environ.get("LAB", "/tmp/lab"))
@@ -43,14 +43,22 @@ class Page:
         self.tokens = {}
         text = body.decode("utf-8", "replace")
         self.title, self.text, self.links, self.tables, self.forms, self.last_tokens = [], [], [], [], [], []
+        self.asks, self.token_forms = [], []
         if not text.strip(): return
         doc = lxml.html.document_fromstring(text) if text.strip() else None
         t = doc.find(".//title"); self.title = words(t.text_content()) if t is not None else []
         root = doc.find("body"); root = doc if root is None else root
         self.walk(root)
         for a in root.iter("a"):
-            h = a.get("href")
+            h, click = a.get("href"), a.get("onclick") or ""
+            pop = re.search(r"""window\.open\(\s*(['"])(.*?)\1""", click)
+            if pop: h = pop[2]             # a print button: the window it opens is where it leads
             if h and h != "#" and not h.startswith("javascript"): self.links.append((" ".join(words(a.text_content())), local(h)))
+        # "Are you sure ?" before something is deleted, wherever the markup keeps the question.
+        for e in root.iter("a", "button", "form", "input"):
+            q = e.get("data-confirm-message") or e.get("data-confirm")
+            m = None if q else re.search(r"""confirm\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')""", (e.get("onclick") or "") + (e.get("onsubmit") or ""))
+            if q or m: self.asks.append(q or re.sub(r"\\(.)", r"\1", m[1] if m[1] is not None else m[2]))
         for tb in root.iter("table"):
             self.tables.append([[" ".join(words(self.plain(c))) for c in tr if c.tag in ("td", "th")] for tr in tb.iter("tr")])
         for f in root.iter("form"): self.form(f, cfg)
@@ -84,7 +92,9 @@ class Page:
             elif typ in ("checkbox", "radio"): value = (e.get("value") or "on", e.get("checked") is not None)
             else: value = e.get("value") or ""
             fields.append((name, typ, value, e.get("disabled") is not None, e.get("readonly") is not None, e.get("maxlength") if typ not in ("hidden",) else None, e.get("multiple") is not None))
-        if not only: self.tokens[action.split("?")[0]] = tok; self.last_tokens = tok
+        if not only:
+            self.tokens[action.split("?")[0]] = tok; self.last_tokens = tok
+            if tok: self.token_forms.append((action.split("?")[0], tok))
         self.forms.append((action, method, fields))
 
 # ---------------------------------------------------------------- one side of a bench
@@ -95,7 +105,7 @@ class Side:
         folder = folder or name
         project = f"{cfg['project']}{bench}{folder}"
         self.app, self.dbhost = address(project + "-app-1"), address(project + "-db-1")
-        self.mail = LAB / str(bench) / folder / "mail"
+        self.mail, self.clock = LAB / str(bench) / folder / "mail", LAB / str(bench) / "clock/now"
         for _ in range(60):
             try: self.db = pymysql.connect(host=self.dbhost, user="root", password="root", autocommit=True, charset="utf8mb4", client_flag=pymysql.constants.CLIENT.MULTI_STATEMENTS); break
             except pymysql.err.OperationalError: time.sleep(1)
@@ -111,47 +121,82 @@ class Side:
         with self.db.cursor() as c:
             for (d,) in self.sql("show databases"):
                 if d not in keep: c.execute(f"drop database `{d}`")
-            c.execute(seed)
+            # Rows the program leaves unordered (two entries of one day) come in the order of the
+            # database's query plan, and the plan follows statistics refreshed in the background at any
+            # moment. Counted once here and then left alone, the same questions get the same order. Sorting
+            # a join in memory also breaks ties by memory address, another one in each server process;
+            # with the scratch tables on disk (here: tmpfs) ties fall by position and are the same everywhere.
+            c.execute("set global innodb_stats_auto_recalc=0, tmp_memory_table_size=0"); c.execute(seed)
             while c.nextset(): pass
+            c.execute("analyze table " + ",".join(f"`{a}`.`{b}`" for a, b in self.sql("select table_schema, table_name from information_schema.tables where table_type='BASE TABLE' and table_schema not in ('" + "','".join(keep) + "') order by 1, 2")))
         for f in self.mail.glob("*"): f.unlink(missing_ok=True)
         self.jar, self.tokens, self.last, self.mails, self.cache = {}, {}, [], [], {}
+        self.pages = []                    # the token of each form on each answer, in order
         self.state_cache = {}
+
+    def cookies(self):
+        """What a browser would send now. Cookies run out by the bench's clock, as logins do."""
+        now = struct.unpack("<q", self.clock.read_bytes()[:8])[0]
+        self.jar = {k: v for k, v in self.jar.items() if v[1] is None or v[1] > now}
+        return "; ".join(f"{k}={v[0]}" for k, v in self.jar.items())
+
+    def keep_cookies(self, headers):
+        now = struct.unpack("<q", self.clock.read_bytes()[:8])[0]
+        for k, v in headers:
+            if k.lower() != "set-cookie": continue
+            first, *rest = v.split(";"); n, _, val = first.partition("=")
+            at = {x.partition("=")[0].strip().lower(): x.partition("=")[2].strip() for x in rest}; until = None
+            try:
+                if at.get("max-age"): until = now + int(at["max-age"])
+                elif at.get("expires"): until = email.utils.parsedate_to_datetime(at["expires"].replace("-", " ")).timestamp()
+            except (ValueError, TypeError): pass
+            self.jar[n.strip()] = (val, until)
 
     def send(self, method, path, body=None, headers=None):
         for attempt in (0, 1):
             try:
                 if self.conn is None: self.conn = http.client.HTTPConnection(self.app, 80, timeout=60)
                 h = {"Host": HOST, "User-Agent": "Mozilla/5.0 (lab)", **(headers or {})}
-                if self.jar: h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.jar.items())
+                c = self.cookies()
+                if c: h["Cookie"] = c
                 self.conn.request(method, path, body=body, headers=h)
                 r = self.conn.getresponse(); data = r.read(); break
             except (http.client.HTTPException, ConnectionError, OSError):
                 self.conn = None
-                if attempt: return Answer(0, {}, b"no answer", self.cfg)
-        for k, v in r.getheaders():
-            if k.lower() == "set-cookie":
-                n, _, val = v.split(";")[0].partition("=")
-                if val in ("deleted", "") or "max-age=0" in v.lower(): self.jar.pop(n, None)
-                else: self.jar[n] = val
+                if attempt: self.pages.append([]); return Answer(0, {}, b"no answer", self.cfg)
+        self.keep_cookies(r.getheaders())
         a = Answer(r.status, {k.lower(): v for k, v in r.getheaders()}, data, self.cfg)
+        self.pages.append(a.page.token_forms if a.page else [])
         if a.page:
             self.tokens.update(a.page.tokens)
             if a.page.forms: self.last = a.page.last_tokens
         return a
 
+    def token(self, step, path):
+        """The form token to send. A recording says which form of which earlier answer was submitted
+        (token_from: [answer, form]), so an old tab or a second form on the page is replayed as it was."""
+        path, how = path.split("?")[0], step.get("token", "ok")
+        if how not in ("ok", "bad"): return []
+        tok = None
+        if how == "ok" and step.get("token_from"):
+            n, k = step["token_from"]
+            if n < len(self.pages) and k < len(self.pages[n]) and self.pages[n][k][0] == path: tok = self.pages[n][k][1]
+        tok = tok or self.tokens.get(path) or self.last
+        return tok if how == "ok" else [(k, "0" * len(v) if v else v) for k, v in tok]
+
     def play(self, step, fill):
         """One recorded request, with this side's own form tokens and mailed secrets put in."""
         path = fill(step["path"], self)
         h = dict(step.get("headers") or {})
+        # Refused visitors are sent back to where they came from, so where they came from is part of the request.
+        if step.get("referer"): h["Referer"] = f"http://{HOST}{fill(step['referer'], self)}"
         if step["method"] == "GET": return self.send("GET", path, None, h)
         if step.get("multipart"):
             b = "labboundary7d1f"; out = b""
-            for k, v in step["form"]: out += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{fill(v, self)}\r\n'.encode()
+            for k, v in step["form"] + [list(t) for t in self.token(step, path)]: out += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{fill(v, self)}\r\n'.encode()
             for f in step.get("files", []): out += f'--{b}\r\nContent-Disposition: form-data; name="{f["name"]}"; filename="{f["filename"]}"\r\nContent-Type: {f["type"]}\r\n\r\n'.encode() + f["data"].encode() + b"\r\n"
             return self.send(step["method"], path, out + f"--{b}--\r\n".encode(), {**h, "Content-Type": f"multipart/form-data; boundary={b}"})
-        form = [(k, fill(v, self)) for k, v in step.get("form", [])]
-        if step.get("token", "ok") == "ok": form += self.tokens.get(path.split("?")[0]) or self.last
-        elif step["token"] == "bad": form += [(k, "0" * len(v) if v else v) for k, v in self.tokens.get(path.split("?")[0]) or self.last]
+        form = [(k, fill(v, self)) for k, v in step.get("form", [])] + self.token(step, path)
         return self.send(step["method"], path, up.urlencode(form).encode(), {**h, "Content-Type": "application/x-www-form-urlencoded"})
 
     def new_mails(self):
@@ -238,6 +283,7 @@ class Compare:
     def answers(self, old, new):
         d = []
         def add(kind, o, n): d.append({"kind": kind, "old": o, "new": n})
+        if 0 in (old.status, new.status): add("no answer", old.status, new.status); return d   # two dead programs do not agree
         if old.status != new.status: add("status", old.status, new.status)
         lo, ln = local(old.headers.get("location")), local(new.headers.get("location"))
         if self.norm(lo) != ln: add("redirect", lo, ln)
@@ -251,7 +297,7 @@ class Compare:
             if self.pairs.swap(old.body.decode("latin1")) != new.body.decode("latin1"):
                 add("download", *self.first(old.body.decode("utf8", "replace").split("\n"), new.body.decode("utf8", "replace").split("\n")))
             return d
-        for part in ("title", "text", "links", "tables", "forms"):
+        for part in ("title", "text", "links", "asks", "tables", "forms"):
             o, n = self.norm(getattr(old.page, part)), self.norm_new(getattr(new.page, part))
             o, n = self.random_rows(o), self.random_rows(n)
             if o != n:
@@ -415,6 +461,14 @@ def record(a):
     clock = open(LAB / str(a.bench) / "clock/now", "r+b", buffering=0); start = epoch(a.start); began = last = time.time()
     clock.write(struct.pack("<q", start)); steps, lock = [], threading.Lock()
     static = re.compile(cfg["static"])
+    answers, wait = [], [0]
+    def token_from(sent):
+        """Which form of which earlier answer these token fields came from: [answer, form], or None."""
+        keys = {v for k, v in sent if v and len(v) >= 32}
+        for n in range(len(answers) - 1, -1, -1):
+            for k, (path, tok) in enumerate(answers[n]):
+                if keys and sorted(tok) == sorted(sent) : return [n, k]
+        return None
     def templ(v):
         """A value that came out of a mail is written as its place in that mail, not as itself."""
         for i, m in enumerate(side.mails):
@@ -427,38 +481,57 @@ def record(a):
         def go(self):
             nonlocal last
             body = self.rfile.read(int(self.headers.get("content-length") or 0))
-            if static.search(self.path): return self.forward(body)
+            if static.search(self.path): return self.answer(*self.forward(body, False))
+            m = re.match(r"/__wait/(\d+)$", self.path)      # the visitor thinks, or goes to lunch
+            if m: wait[0] += int(m[1]); return self.answer(204, [], b"")
             with lock:
-                now = time.time(); dt_ = max(1, round((now - last) * a.speed)); last = now
+                now = time.time(); dt_ = max(1, round((now - last) * a.speed)) + wait[0]; last = now; wait[0] = 0
                 t = struct.unpack("<q", open(LAB / str(a.bench) / "clock/now", "rb").read(8))[0] + dt_
                 clock.seek(0); clock.write(struct.pack("<q", t))
                 step = {"dt": dt_, "method": self.command, "path": templ(self.path)}
                 if self.headers.get("x-requested-with"): step["headers"] = {"X-Requested-With": self.headers["x-requested-with"]}
+                ref = self.headers.get("referer") or ""; me = f"http://{self.headers['host']}"
+                if ref.startswith(me): step["referer"] = templ(ref[len(me):] or "/")
                 if self.command != "GET":
                     ct = self.headers.get("content-type", "")
                     if "multipart" in ct:
                         m = email.message_from_bytes(b"Content-Type: " + ct.encode() + b"\r\n\r\n" + body, policy=email.policy.HTTP); step.update(multipart=True, form=[], files=[])
+                        pairs = []
                         for p in m.iter_parts():
                             nm, fn = p.get_param("name", header="content-disposition"), p.get_filename()
-                            if fn is None: step["form"].append([nm, templ(p.get_payload(decode=True).decode())])
+                            if fn is None: pairs.append((nm, p.get_payload(decode=True).decode()))
                             else: step["files"].append({"name": nm, "filename": fn, "type": p.get_content_type(), "data": p.get_payload(decode=True).decode("latin1")})
-                    else:
-                        pairs = up.parse_qsl(body.decode(), keep_blank_values=True)
-                        step["form"] = [[k, templ(v)] for k, v in pairs if not re.match(cfg["token_fields"], k)]
-                        step["token"] = "ok" if len(step["form"]) < len(pairs) else "missing"
-                steps.append(step); self.forward(body); side.new_mails()
-                json.dump({"id": a.id, "kind": a.kind, "user": a.user, "start": a.start, "steps": steps}, open(a.out, "w"), indent=1, ensure_ascii=False)
-        def forward(self, body):
+                    else: pairs = up.parse_qsl(body.decode(), keep_blank_values=True)
+                    step["form"] = [[k, templ(v)] for k, v in pairs if not re.match(cfg["token_fields"], k)]
+                    sent = [(k, v) for k, v in pairs if re.match(cfg["token_fields"], k)]
+                    src = token_from(sent)
+                    step["token"] = "missing" if not sent else "ok" if src else "bad"
+                    if src: step["token_from"] = src
+                steps.append(step); got = self.forward(body); side.new_mails()
+                pg = Answer(got[0], {k.lower(): v for k, v in got[1]}, got[2], cfg).page
+                answers.append(pg.token_forms if pg else [])
+                with open(a.out, "w") as f: json.dump({"id": a.id, "kind": a.kind, "user": a.user, "start": a.start, "steps": steps}, f, indent=1, ensure_ascii=False)
+            self.answer(*got)              # after saving: an impatient visitor may have hung up
+        def forward(self, body, page=True):
+            # The recorder keeps the cookies itself, by the bench's clock: the browser's own clock is
+            # another one, and a replay must be signed in exactly when the recording was.
             c = http.client.HTTPConnection(side.app, 80, timeout=60)
-            h = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "accept-encoding", "if-modified-since", "if-none-match")}; h["Host"] = HOST
-            c.request(self.command, self.path, body or None, h); r = c.getresponse(); data = r.read()
+            h = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "cookie", "accept-encoding", "if-modified-since", "if-none-match")}; h["Host"] = HOST
+            if "Referer" in h: h["Referer"] = h["Referer"].replace(f"http://{self.headers['host']}", f"http://{HOST}")
+            if page and side.cookies(): h["Cookie"] = side.cookies()
+            c.request(self.command, self.path, body or None, h); r = c.getresponse()
+            if page: side.keep_cookies(r.getheaders())
+            return r.status, r.getheaders(), r.read()
+        def answer(self, status, headers, data):
             me = f"http://{self.headers['host']}"
-            self.send_response(r.status)
-            for k, v in r.getheaders():
-                if k.lower() in ("transfer-encoding", "content-length", "connection", "keep-alive"): continue
+            self.send_response(status)
+            for k, v in headers:
+                if k.lower() in ("transfer-encoding", "content-length", "connection", "keep-alive", "set-cookie"): continue
                 self.send_header(k, v.replace(f"http://{HOST}", me))
-            if "text/html" in (r.getheader("content-type") or ""): data = data.replace(f"http://{HOST}".encode(), me.encode())
-            self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+            if "text/html" in dict((k.lower(), v) for k, v in headers).get("content-type", ""): data = data.replace(f"http://{HOST}".encode(), me.encode())
+            self.send_header("Content-Length", str(len(data))); self.end_headers()
+            try: self.wfile.write(data)
+            except ConnectionError: pass
         do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = go
     s = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), H); print(f"recording http://127.0.0.1:{a.port}/ into {a.out}", flush=True)
     try: s.serve_forever()
