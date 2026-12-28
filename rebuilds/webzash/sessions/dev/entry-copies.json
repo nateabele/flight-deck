@@ -1,0 +1,675 @@
+{
+ "id": "dev-entry-copies",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/1",
+   "form": [
+    [
+     "data[email]",
+     "a@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/1",
+   "form": [
+    [
+     "data[email]",
+     "a@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/download/1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/2"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/156"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/0"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/-1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/99999999999999999999"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/3abc"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/1.5"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/2/page:3"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/page:3"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/%C3%A9"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/download/1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/download/156"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/download/"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/download/-1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/email"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/email/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/0",
+   "form": [
+    [
+     "data[email]",
+     "a@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/9999",
+   "form": [
+    [
+     "data[email]",
+     "a@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/1",
+   "form": [],
+   "token": "missing"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/1",
+   "form": [
+    [
+     "email",
+     "plain@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/1",
+   "form": [
+    [
+     "data[email][]",
+     "a@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     ""
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "nobody"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "a@b"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "x y@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "o'brien@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "a@exämple.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "a@example.com,b@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "<b>x</b>@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     " a@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "a.@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "a@example.com\r\nBcc: b@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/2",
+   "form": [
+    [
+     "data[email]",
+     "A.B+c@Example.CO.UK"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "PUT",
+   "path": "/entries/email/3abc",
+   "form": [
+    [
+     "data[email]",
+     "put@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/printpreview/1",
+   "form": [
+    [
+     "data[x]",
+     "1"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/download/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/1",
+   "form": [
+    [
+     "data[email]",
+     "alan@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/3"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/3",
+   "form": [
+    [
+     "data[email]",
+     "dora@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/download/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/1",
+   "form": [
+    [
+     "data[email]",
+     "admin@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/printpreview/4",
+   "referer": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/download/4"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/email/4",
+   "form": [
+    [
+     "data[email]",
+     "gus@example.com"
+    ]
+   ],
+   "token": "missing",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index"
+  }
+ ]
+}
