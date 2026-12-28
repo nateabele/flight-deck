@@ -194,7 +194,7 @@ export function mount(element, { which = 'old', path = '/', autologin = '', acco
       const pre = el('pre'), text = m.text || m.html.replace(/<[^>]+>/g, ' ');
       // Links in a mail lead back into the program.
       for (const part of text.split(/(https?:\/\/app\.local\/[^\s"'<>]*)/)) {
-        const a = part.startsWith('http://app.local') && el('a', { href: '#', textContent: part, onclick: e => { e.preventDefault(); const u = new URL(part); go(u.pathname + u.search); } });
+        const a = /^https?:\/\/app\.local/.test(part) && el('a', { href: '#', textContent: part, onclick: e => { e.preventDefault(); const u = new URL(part); go(u.pathname + u.search); } });
         pre.append(a || part);
       }
       return el('div', {}, el('strong', { textContent: m.subject }), el('div', { textContent: 'To ' + m.to.join(', ') }), pre);

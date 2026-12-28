@@ -52,6 +52,8 @@ async function boot(keep) {
   for (const [k, v] of Object.entries(pack.bin)) if (!keep || !k.startsWith('/data/')) put(k, unb64(v));
   for (const d of ['/data/db', '/data/mail', '/data/sess']) php.mkdir(d);
   if (keep) for (const [k, v] of keep) put(k, v);
+  // The engine always says HTTPS=off, which CakePHP 5 takes for https; a web server says nothing.
+  put('/internal/shared/preload/http.php', "<?php if (($_SERVER['HTTPS'] ?? '') === 'off') { unset($_SERVER['HTTPS']); }");
 }
 
 function saved() {
