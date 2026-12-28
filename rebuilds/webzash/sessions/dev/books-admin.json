@@ -1,0 +1,749 @@
+[
+ {
+  "id": "dev-books-edit",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/0"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/99"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/2x"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/1"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/edit/1",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzaccount][label]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_datasource]",
+      "Database/Mysql"
+     ],
+     [
+      "data[Wzaccount][db_database]",
+      "fresh1"
+     ],
+     [
+      "data[Wzaccount][db_schema]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_host]",
+      "db"
+     ],
+     [
+      "data[Wzaccount][db_port]",
+      "3306"
+     ],
+     [
+      "data[Wzaccount][db_login]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_password]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_prefix]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "0"
+     ],
+     [
+      "data[Wzaccount][db_settings]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/edit/1",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzaccount][label]",
+      "gulf2026"
+     ],
+     [
+      "data[Wzaccount][db_datasource]",
+      "Database/Mysql"
+     ],
+     [
+      "data[Wzaccount][db_database]",
+      "fresh1"
+     ],
+     [
+      "data[Wzaccount][db_schema]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_host]",
+      "db"
+     ],
+     [
+      "data[Wzaccount][db_port]",
+      "3306"
+     ],
+     [
+      "data[Wzaccount][db_login]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_password]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_prefix]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "0"
+     ],
+     [
+      "data[Wzaccount][db_settings]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/edit/1",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzaccount][label]",
+      "changed"
+     ],
+     [
+      "data[Wzaccount][db_datasource]",
+      "Database/Mysql"
+     ],
+     [
+      "data[Wzaccount][db_database]",
+      "fresh1"
+     ],
+     [
+      "data[Wzaccount][db_schema]",
+      "s"
+     ],
+     [
+      "data[Wzaccount][db_host]",
+      "db"
+     ],
+     [
+      "data[Wzaccount][db_port]",
+      "3306"
+     ],
+     [
+      "data[Wzaccount][db_login]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_password]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_prefix]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "0"
+     ],
+     [
+      "data[Wzaccount][db_settings]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/edit/1",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzaccount][label]",
+      "acme2026"
+     ],
+     [
+      "data[Wzaccount][db_datasource]",
+      "Database/Mysql"
+     ],
+     [
+      "data[Wzaccount][db_database]",
+      "books1"
+     ],
+     [
+      "data[Wzaccount][db_schema]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_host]",
+      "db"
+     ],
+     [
+      "data[Wzaccount][db_port]",
+      "3306"
+     ],
+     [
+      "data[Wzaccount][db_login]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_password]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_prefix]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "0"
+     ],
+     [
+      "data[Wzaccount][db_settings]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/4"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/edit/4",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzaccount][label]",
+      "changed"
+     ],
+     [
+      "data[Wzaccount][db_datasource]",
+      "Database/Postgres"
+     ],
+     [
+      "data[Wzaccount][db_database]",
+      "fresh1"
+     ],
+     [
+      "data[Wzaccount][db_schema]",
+      "own"
+     ],
+     [
+      "data[Wzaccount][db_host]",
+      "db"
+     ],
+     [
+      "data[Wzaccount][db_port]",
+      "3306"
+     ],
+     [
+      "data[Wzaccount][db_login]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_password]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_prefix]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "0"
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "1"
+     ],
+     [
+      "data[Wzaccount][db_settings]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/4"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/edit/4",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzaccount][label]",
+      "changed"
+     ],
+     [
+      "data[Wzaccount][db_datasource]",
+      "Database/Mysql"
+     ],
+     [
+      "data[Wzaccount][db_database]",
+      "fresh1"
+     ],
+     [
+      "data[Wzaccount][db_schema]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_host]",
+      "db"
+     ],
+     [
+      "data[Wzaccount][db_port]",
+      "1e3"
+     ],
+     [
+      "data[Wzaccount][db_login]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_password]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_prefix]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "0"
+     ],
+     [
+      "data[Wzaccount][db_settings]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/2x"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/edit/2x",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzaccount][label]",
+      "gulf2027"
+     ],
+     [
+      "data[Wzaccount][db_datasource]",
+      "Database/Mysql"
+     ],
+     [
+      "data[Wzaccount][db_database]",
+      "books2"
+     ],
+     [
+      "data[Wzaccount][db_schema]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_host]",
+      "db"
+     ],
+     [
+      "data[Wzaccount][db_port]",
+      "3306"
+     ],
+     [
+      "data[Wzaccount][db_login]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_password]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_prefix]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "0"
+     ],
+     [
+      "data[Wzaccount][db_settings]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/1"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/update"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/update",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "dev-books-delete",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/delete"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/delete/4"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/delete/1",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": []
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": [],
+    "token": "none"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/nothing"
+   }
+  ]
+ },
+ {
+  "id": "dev-books-role-mary",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/create"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/add"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/1"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/update"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/delete/1"
+   }
+  ]
+ },
+ {
+  "id": "dev-books-role-alan",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/create"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/add"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/1"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/update"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/delete/1"
+   }
+  ]
+ },
+ {
+  "id": "dev-books-role-gus",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "gus"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/create"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/add"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/edit/1"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/update"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/delete/1"
+   }
+  ]
+ },
+ {
+  "id": "dev-books-nobody",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzaccounts"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/update"
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/create"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/add",
+    "form": []
+   }
+  ]
+ }
+]
