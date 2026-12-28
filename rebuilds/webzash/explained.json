@@ -1,6 +1,14 @@
 [
- {"id": "setup-open-with-capital",
+ {
+  "id": "setup-open-with-capital",
   "path": "^/Wzsetups(/(index|install|upgrade))?(/|\\?|$)",
   "match": ".",
-  "why": "On an installed site the old program shows its installation form to anybody who writes the address with a capital W. The rebuild refuses there, as both do at /wzsetups. Reported to the owner as an old bug, who decides."}
+  "why": "On an installed site the old program shows its installation form to anybody who writes the address with a capital W. The rebuild refuses there, as both do at /wzsetups. Reported to the owner as an old bug, who decides."
+ },
+ {
+  "id": "newer-versions",
+  "path": "^/wzsettings/sysinfo$",
+  "match": "^\\{\"kind\": \"page text\", \"old\": \\[\\[\"\\\\\"PHP\\\\\"\", \"\\\\\"version\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"PHP\\\\\"\", \"\\\\\"BC\\\\\"\"\\], \\[\"\\\\\"Sqlite3\\\\\"\", \"\\\\\"library\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"CakePHP\\\\\"\", \"\\\\\"version\\\\\"\"\\], \\[\"\\\\\"CakePHP\\\\\"\", \"\\\\\"version\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"Powered\\\\\"\", \"\\\\\"by\\\\\"\"\\]\\], \"new\": \\[\\[\"\\\\\"PHP\\\\\"\", \"\\\\\"version\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"PHP\\\\\"\", \"\\\\\"BC\\\\\"\"\\], \\[\"\\\\\"Sqlite3\\\\\"\", \"\\\\\"library\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"CakePHP\\\\\"\", \"\\\\\"version\\\\\"\"\\], \\[\"\\\\\"CakePHP\\\\\"\", \"\\\\\"version\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"Powered\\\\\"\", \"\\\\\"by\\\\\"\"\\]\\]\\}$",
+  "why": "The system information page names the versions of PHP, SQLite and CakePHP it runs on. Newer ones are the point of the rebuild. Only these three numbers may differ; any other word on the page still counts."
+ }
 ]
