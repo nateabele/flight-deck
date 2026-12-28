@@ -124,6 +124,9 @@ private final class FlywheelChild: @unchecked Sendable {
         // A thread of its own rather than a queue's: one held open by a leftover process never ends.
         Thread.detachNewThread {
             box.data = pipe.fileHandleForReading.readDataToEndOfFile()
+            // Not left to deinit: on Linux, Foundation keeps the `Process` and its pipes alive for as long as
+            // the thread that started it, and two descriptors stayed open for every command.
+            try? pipe.fileHandleForReading.close()
             group.leave()
         }
     }

@@ -353,11 +353,17 @@ public struct SystemCommandRunner: CommandRunner {
                 let out = Buffer(), err = Buffer()
                 group.enter()
                 DispatchQueue.global().async {
-                    out.data = Self.drain(stdoutPipe.fileHandleForReading, onStdout); group.leave()
+                    out.data = Self.drain(stdoutPipe.fileHandleForReading, onStdout)
+                    // Closed by hand: on Linux, Foundation keeps the `Process` and its pipes alive for as
+                    // long as the thread that started it, and both stayed open after every command.
+                    try? stdoutPipe.fileHandleForReading.close()
+                    group.leave()
                 }
                 group.enter()
                 DispatchQueue.global().async {
-                    err.data = stderrPipe.fileHandleForReading.readDataToEndOfFile(); group.leave()
+                    err.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+                    try? stderrPipe.fileHandleForReading.close()
+                    group.leave()
                 }
                 group.notify(queue: .global()) {
                     exited.wait()
