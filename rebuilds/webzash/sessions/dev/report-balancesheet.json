@@ -1,0 +1,586 @@
+{
+ "id": "dev-report-balancesheet",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "05-Apr-2025"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "31-Dec-2025"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     ""
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "31-Dec-2025"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "01-Mar-2026"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     ""
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "31-Feb-2026"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "nonsense"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "<b>x</b> é"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "a b&c"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "1"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "01-Mar-2026"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "02-Mar-2026"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "2026-03-01"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "01-Mar-2026"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     ""
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "01-Mar-2026"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     ""
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "form": [],
+   "token": "missing"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:1"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:1/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:1/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:31-Dec-2025"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:31-Dec-2025/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:31-Dec-2025/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:31-Dec-2025/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:31-Feb-2026/enddate:"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/startdate:abc/enddate:xyz"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:0/startdate:01-Mar-2026"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/startdate:%20"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/opening:1"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/enddate:01-Jan-2020/print:0"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/startdate:01-Jan-2030"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/startdate:01-Mar-2026/enddate:05-Mar-2026/downloadcsv:true"
+  },
+  {
+   "method": "POST",
+   "path": "/reports/balancesheet/options:1/startdate:01-Mar-2026",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "03-Mar-2026"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "4 <i>"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  }
+ ]
+}
