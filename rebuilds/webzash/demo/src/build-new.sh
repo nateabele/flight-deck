@@ -24,5 +24,5 @@ new() {
   cp php/new-Locale.php $a/vendor/symfony/polyfill-intl-icu/Resources/stubs/Locale.php
   cp -r .work/db $s/data/db
   engine new 8.5
-  node tools/pack.mjs $s dist/program-new.json '{"label":"the rebuild","docroot":"/www/app/webroot","statics":[["/","/www/app/webroot/"]],"env":{"WEBZASH_VAR":"/data/var"},"ini":{"memory_limit":"256M","display_errors":"0","log_errors":"1","date.timezone":"UTC","session.save_path":"/data/sess"}}'
+  node tools/pack.mjs $s dist/program-new.json '{"label":"the rebuild","pending":'"$(php tools/pending.php $a)"',"docroot":"/www/app/webroot","statics":[["/","/www/app/webroot/"]],"env":{"WEBZASH_VAR":"/data/var"},"ini":{"memory_limit":"256M","display_errors":"0","log_errors":"1","date.timezone":"UTC","session.save_path":"/data/sess"}}'
 }

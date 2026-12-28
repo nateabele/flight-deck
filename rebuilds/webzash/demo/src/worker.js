@@ -89,19 +89,27 @@ function css(f, url) {
   return assets.get('css:' + f);
 }
 const attr = (tag, n) => { const m = tag.match(new RegExp('\\s' + n + '\\s*=\\s*("([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i')); return m && (m[2] ?? m[3] ?? m[4]).replace(/&amp;/g, '&'); };
+// The page has no address of its own, so a script that sends it elsewhere asks the host instead.
+const reroute = s => s.replace(/\b(?:window\.|document\.|self\.)?location(?:\.href)?\s*=(?!=)/g, '__app.href =')
+  .replace(/\b(?:window\.|document\.|self\.)?location\.(reload|replace|assign)\(/g, '__app.$1(');
 function inline(html, at) { // the page with its own scripts, styles and pictures inside it
+  let late = ''; // deferred scripts run when the page has been read, which inline ones only do at its end
   const local = u => { const p = u && abs(u, at); return p && [find(p), p]; };
-  return html
-    // The page has no address of its own, so a script that sends it elsewhere asks the host instead.
-    .replace(/\b(?:window\.|document\.|self\.)?location(?:\.href)?\s*=(?!=)/g, '__app.href =')
-    .replace(/\b(?:window\.|document\.|self\.)?location\.(reload|replace|assign)\(/g, '__app.$1(')
-    .replace(/<script\b([^>]*\ssrc=[^>]*)>\s*<\/script>/gi, (m, a) => { const l = local(attr(a, 'src')); return l && l[0]
-      ? `<script${/type=["']?module/i.test(a) ? ' type="module"' : ''}>${textOf(l[0]).replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')}</script>` : m; })
+  const page = reroute(html)
+    .replace(/<script\b([^>]*\ssrc=[^>]*)>\s*<\/script>/gi, (m, a) => {
+      const l = local(attr(a, 'src')); if (!l || !l[0]) return m;
+      const code = /jquery|bootstrap|select2/i.test(l[0]) ? textOf(l[0]) : reroute(textOf(l[0])), module = /type=["']?module/i.test(a);
+      const tag = `<script${module ? ' type="module"' : ''}>${code.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')}</script>`;
+      if (module || !/\sdefer\b/i.test(a)) return tag;
+      late += tag; return ''; })
     .replace(/<link\b[^>]*>/gi, m => {
       if (!/\brel\s*=\s*["']?[^"'>]*stylesheet/i.test(m)) return /\brel\s*=\s*["']?[^"'>]*icon/i.test(m) ? '' : m;
       const l = local(attr(m, 'href')); return l && l[0] ? `<style>${css(...l)}</style>` : ''; })
     .replace(/(<(?:img|input)\b[^>]*?\ssrc=)(["'])(.*?)\2/gi, (m, a, q, u) => { const l = local(u.replace(/&amp;/g, '&')); return l && l[0] ? a + q + dataUri(l[0]) + q : m; });
+  const end = late ? page.toLowerCase().lastIndexOf('</body>') : -1;
+  return !late ? page : end < 0 ? page + late : page.slice(0, end) + late + page.slice(end);
 }
+const NOT_YET = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Not rebuilt yet</title></head><body style="font:17px/1.5 system-ui,sans-serif;margin:0;padding:32px 20px;color:#1c2522"><h1 style="font-size:24px;margin:0 0 8px">Not rebuilt yet</h1><p style="margin:0;max-width:40ch">The old program has this page. The new one gets it in a later version.</p></body></html>`;
 
 function takeMail() {
   const all = php.listFiles('/data/mail').sort(), fresh = all.slice(mails); mails = all.length;
@@ -111,6 +119,8 @@ function takeMail() {
 async function once(method, path, headers, body) {
   const f = method === 'GET' && find(path);
   if (f) return { status: 200, headers: { 'content-type': [mime[f.split('.').pop()] || 'application/octet-stream'] }, bytes: f in pack.text ? enc.encode(pack.text[f]) : unb64(pack.bin[f]) };
+  const [, area = '', leaf] = path.split(/[?#]/)[0].split('/');
+  if (pack.pending?.includes(`/${area}/${leaf || 'index'}`)) return { status: 501, headers: { 'content-type': ['text/html'] }, bytes: enc.encode(NOT_YET) };
   const h = { host: 'app.local', 'user-agent': 'Mozilla/5.0 (demo)', accept: 'text/html,*/*', 'accept-language': 'en', ...headers };
   if (cookies.size) h.cookie = [...cookies].map(([k, v]) => k + '=' + v).join('; ');
   const opt = { scriptPath: pack.docroot + '/index.php', relativeUri: path, method, headers: h, protocol: 'http',

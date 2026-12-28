@@ -1,7 +1,9 @@
 // demo.js — a real PHP program running inside the page.
 //   import { mount } from './demo.js';
 //   const app = mount(element, { which: 'old', path: '/entries', autologin: 'admin', account: 1 });
-//   await app.ready;  app.go('/reports/trialbalance');  app.on('page', p => p.path);  app.destroy();
+//   await app.ready;  app.go('/reports/trialbalance');  app.path;  app.reset();  app.destroy();
+//   app.on('page', e => …)  e.path, e.method, e.status; e.asked is what the person did, e.by is
+//   undefined for a person and 'link' or 'start' otherwise. other.repeat(e) does the same there.
 // Everything is asked of a worker (worker-old.js, worker-new.js); no server and no service worker.
 const HERE = new URL('.', import.meta.url).href;
 const PASSWORD = 'demo1234';
@@ -168,13 +170,14 @@ export function mount(element, { which = 'old', path = '/', autologin = '', acco
     emit('page', r);
     return shown;
   }
-  async function go(p, { method, body, type, replace, quiet } = {}) {
+  async function go(p, { method, body, type, replace, quiet, by } = {}) {
     if (gone) return;
-    const mine = ++turn;
+    const mine = ++turn, at = now?.path;
     mailbox.hidden = true; busy.hidden = false;
     try {
       const r = await request({ path: p, method, body, headers: type ? { 'content-type': type } : {}, page: true });
       if (mine !== turn) return r;
+      Object.assign(r, { by, asked: { method: method || 'GET', path: p, body, type, at } });
       if (now && !replace && !quiet && now.path !== r.path) stack.push(now.path);
       back.disabled = !stack.length;
       await show(r);
@@ -213,6 +216,22 @@ export function mount(element, { which = 'old', path = '/', autologin = '', acco
   };
   addEventListener('message', onMessage);
 
+  // Does what was done in another program of this kind: opens the same page, or sends the same
+  // form with this one's own tokens. `e` is the other one's "page" event; ours carries by: 'link'.
+  async function repeat(e, by = 'link') {
+    const { method, path: p, body, type, at } = e.asked;
+    if (method === 'GET') return go(p, { by });
+    if (typeof body !== 'string' || !at) return go(e.path, { by });
+    const secret = k => /_Token|_csrfToken/.test(k), doc = new DOMParser().parseFromString((await request({ path: at })).text, 'text/html');
+    const names = new Set(new URLSearchParams(body).keys()), bare = u => u.split(/[?#]/)[0].replace(/\/$/, '');
+    const f = [...doc.forms].find(f => bare(f.getAttribute('action') || at) === bare(p) && [...f.elements].some(x => secret(x.name) || names.has(x.name)));
+    if (!f) return go(e.path, { by });
+    const q = new URLSearchParams();
+    for (const x of f.elements) if (secret(x.name)) q.append(x.name, x.value);
+    for (const [k, v] of new URLSearchParams(body)) if (!secret(k)) q.append(k, v);
+    return go(p, { by, method, type, body: q.toString() });
+  }
+
   // Fills in and sends a form of the program itself, so no door is opened that a person lacks.
   async function fill(p, pick) {
     const r = await request({ path: p }), doc = new DOMParser().parseFromString(r.text, 'text/html');
@@ -246,17 +265,18 @@ export function mount(element, { which = 'old', path = '/', autologin = '', acco
     worker.onerror = e => { for (const w of open.values()) w.no(new Error(e.message || 'the worker failed')); open.clear(); };
     await call('init', { base: HERE, program });
     if (autologin) { said.textContent = `Signing in as ${autologin}`; await login(autologin); }
-    const r = await go(path);
+    const r = await go(path, { by: 'start' });
     address.disabled = again.disabled = false;
     return r;
   }
   const ready = start().catch(e => { meter.hidden = true; said.textContent = 'Could not start: ' + e.message; emit('error', e); throw e; });
   ready.catch(() => {});
   return {
-    ready, go, request, login,
+    ready, go, repeat, request, login,
+    get path() { return now?.path ?? null; },
     on: (t, f) => { (heard[t] ||= []).push(f); },
     // Back to the starting data and signed in as before.
-    reset: async () => { await call('reset'); mails = []; mail.disabled = true; stack = []; if (autologin) await login(autologin); return go(path, { replace: 1 }); },
+    reset: async () => { await call('reset'); mails = []; mail.disabled = true; stack = []; if (autologin) await login(autologin); return go(path, { replace: 1, by: 'start' }); },
     php: code => call('php', { code }),
     destroy: () => { gone = true; worker?.terminate(); removeEventListener('message', onMessage); root.replaceChildren(); },
   };
