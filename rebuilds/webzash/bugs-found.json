@@ -147,9 +147,7 @@
     "id": "weak-password-hash",
     "title": "Passwords are stored as salted SHA-1",
     "where": "Login, every place that sets a password",
-    "steps": [
-      "Look at the password column of wzusers"
-    ],
+    "steps": "Look at the password column of wzusers.",
     "what_happens": "Each password is one round of SHA-1 with the same salt for everybody. Whoever gets a copy of the table can guess most passwords quickly.",
     "what_you_would_expect": "A slow hash made for passwords, with its own salt for each person.",
     "severity": "high"
@@ -158,11 +156,7 @@
     "id": "role-of-a-stranger",
     "title": "Somebody who may open all accounts gets another person's role",
     "where": "Users / Activate account",
-    "steps": [
-      "Give a user access to all accounts",
-      "Share account 1 with another user as guest",
-      "Sign in as the first user and activate account 1"
-    ],
+    "steps": "Give a user access to all accounts. Share account 1 with another user as guest. Sign in as the first user and activate account 1.",
     "what_happens": "The role is read from the first person the account is shared with, not from the user who signed in.",
     "what_you_would_expect": "The user's own role.",
     "severity": "high"
@@ -171,9 +165,7 @@
     "id": "resend-link-as-text",
     "title": "The link to a new verification mail shows as code",
     "where": "Login",
-    "steps": [
-      "Sign in as a user whose email is not verified"
-    ],
+    "steps": "Sign in as a user whose email is not verified.",
     "what_happens": "The message shows the HTML of the link (<a href=...>here</a>) instead of a link.",
     "what_you_would_expect": "A link to click.",
     "severity": "low"
@@ -182,9 +174,7 @@
     "id": "potrait",
     "title": "\"Potrait\" on the printer settings",
     "where": "Settings / Printer",
-    "steps": [
-      "Open the printer settings and look at Orientation"
-    ],
+    "steps": "Open the printer settings and look at Orientation.",
     "what_happens": "The choice reads \"Potrait\".",
     "what_you_would_expect": "\"Portrait\".",
     "severity": "low"
@@ -193,34 +183,16 @@
     "id": "dashboard-log-dates",
     "title": "No dates beside the recent activity",
     "where": "Dashboard",
-    "steps": [
-      "Sign in as an administrator or manager with logging on",
-      "Open the dashboard"
-    ],
+    "steps": "Sign in as an administrator or manager with logging on. Open the dashboard.",
     "what_happens": "The column for the day is empty beside every event, because the stored moment is read as a day only.",
     "what_you_would_expect": "The day of each event.",
-    "severity": "low"
-  },
-  {
-    "id": "tag-escaped-twice",
-    "title": "Tags with & or quotes show as code",
-    "where": "Tags, and every list that shows tags",
-    "steps": [
-      "Add a tag named Q&A",
-      "Open the list of tags"
-    ],
-    "what_happens": "The label reads Q&amp;A.",
-    "what_you_would_expect": "Q&A.",
     "severity": "low"
   },
   {
     "id": "csv-quotes",
     "title": "A quote in a name breaks the CSV reports",
     "where": "Reports / Download .CSV",
-    "steps": [
-      "Name an entry type or subtitle text with a double quote",
-      "Download a report as CSV"
-    ],
+    "steps": "Name an entry type or subtitle text with a double quote. Download a report as CSV.",
     "what_happens": "The quote is written as it is (or as &quot; where names are escaped for HTML), so spreadsheets split the row wrongly or show code.",
     "what_you_would_expect": "The quote doubled, as CSV needs, and no HTML codes.",
     "severity": "medium"
@@ -229,10 +201,7 @@
     "id": "report-names-escaped-twice",
     "title": "Ledger names with & read as code in the spreadsheets",
     "where": "Reports / Ledger statement, Ledger entries, Reconciliation, downloads",
-    "steps": [
-      "Name a ledger Smith & Sons and use it in an entry",
-      "Download the ledger statement as CSV"
-    ],
+    "steps": "Name a ledger Smith & Sons and use it in an entry. Download the ledger statement as CSV.",
     "what_happens": "The name is written as Smith &amp;amp; Sons.",
     "what_you_would_expect": "Smith & Sons.",
     "severity": "medium"
@@ -241,10 +210,7 @@
     "id": "mail-sender-is-login",
     "title": "Mails are sent from the login name of the mail server",
     "where": "Settings / Email",
-    "steps": [
-      "Set the email username to a login that is not an address, such as mailer",
-      "Make the program send a mail"
-    ],
+    "steps": "Set the email username to a login that is not an address, such as mailer. Make the program send a mail.",
     "what_happens": "The login is used as the sender's address; with a login that is not an address no mail is sent.",
     "what_you_would_expect": "The address in \"From\" is the sender.",
     "severity": "medium"
@@ -253,10 +219,7 @@
     "id": "huge-amounts-a-cent-off",
     "title": "Very large amounts show a cent off",
     "where": "Everywhere amounts are shown",
-    "steps": [
-      "Give a ledger the opening balance 99999999999999.99",
-      "Open the chart of accounts"
-    ],
+    "steps": "Give a ledger the opening balance 99999999999999.99. Open the chart of accounts.",
     "what_happens": "It shows 99,999,999,999,999.98. The stored amount is right.",
     "what_you_would_expect": "The stored amount.",
     "severity": "low"
