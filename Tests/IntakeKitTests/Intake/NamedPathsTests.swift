@@ -209,6 +209,7 @@ final class NamedPathsTests: XCTestCase {
 
     // MARK: - The VM is given copies, not the folder beside the file
 
+    #if !os(Linux) // The VM is Virtualization.framework's.
     func testTheVMGetsReadOnlyCopiesOfNamedFilesAndNotTheirParent() throws {
         let note = try file(home.appendingPathComponent("context.md"), "NOTE\n")
         try file(home.appendingPathComponent("secret.txt"), "SECRET\n")
@@ -230,6 +231,7 @@ final class NamedPathsTests: XCTestCase {
         XCTAssertEqual(try AgentContainer.mounts(readable: [note.path], writable: [], scratch: root.path + "/scratch", userHome: home.path)
             .map(\.source).filter { $0 == note.path }, [note.path])
     }
+    #endif
 
     // MARK: - Looking is bounded
 

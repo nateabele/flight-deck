@@ -132,8 +132,14 @@ final class LandingHalfTests: XCTestCase {
         let (b, git) = try await blockedUpdate()
         let end = Date() + 10
         kill(git.processIdentifier, SIGKILL)
+        #if os(Linux)
+        // Foundation waits there for the filter too, which waits for this file. git is gone since the signal.
+        try remove("../block")
+        git.waitUntilExit()
+        #else
         git.waitUntilExit()
         try remove("../block")
+        #endif
         while OrphanedGit.isIn(r.project), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
         try? FileManager.default.removeItem(atPath: r.project + "/.git/index.lock")
         r.relaunch()
@@ -154,8 +160,14 @@ final class LandingHalfTests: XCTestCase {
         let (b, git) = try await blockedUpdate()
         let end = Date() + 10
         kill(git.processIdentifier, SIGKILL)
+        #if os(Linux)
+        // Foundation waits there for the filter too, which waits for this file. git is gone since the signal.
+        try remove("../block")
+        git.waitUntilExit()
+        #else
         git.waitUntilExit()
         try remove("../block")
+        #endif
         while OrphanedGit.isIn(r.project), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
         let lock = r.project + "/.git/index.lock"
         try r.write("", to: ".git/index.lock")
@@ -173,8 +185,14 @@ final class LandingHalfTests: XCTestCase {
     func testAnAgentMayNotCommitWhatALandingLeft() async throws {
         let (b, git) = try await blockedUpdate()
         kill(git.processIdentifier, SIGKILL)
+        #if os(Linux)
+        // Foundation waits there for the filter too, which waits for this file. git is gone since the signal.
+        try remove("../block")
+        git.waitUntilExit()
+        #else
         git.waitUntilExit()
         try remove("../block")
+        #endif
         let end = Date() + 10
         while OrphanedGit.isIn(r.project), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
         try? FileManager.default.removeItem(atPath: r.project + "/.git/index.lock")
@@ -203,8 +221,14 @@ final class LandingHalfTests: XCTestCase {
 
     private func killTheUpdate(_ git: Process) async throws {
         kill(git.processIdentifier, SIGKILL)
+        #if os(Linux)
+        // Foundation waits there for the filter too, which waits for this file. git is gone since the signal.
+        try remove("../block")
+        git.waitUntilExit()
+        #else
         git.waitUntilExit()
         try remove("../block")
+        #endif
         let end = Date() + 10
         while OrphanedGit.isIn(r.project), Date() < end { try await Task.sleep(nanoseconds: 20_000_000) }
         try? FileManager.default.removeItem(atPath: r.project + "/.git/index.lock")

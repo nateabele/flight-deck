@@ -9,11 +9,11 @@ final class SwarmLogCacheTests: XCTestCase {
     private var root: URL!
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("SwarmLogCacheTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
     /// A whole second, so the date set is the date read back (a `Date` drops a file's nanoseconds).
     private func pin(_ url: URL) throws {

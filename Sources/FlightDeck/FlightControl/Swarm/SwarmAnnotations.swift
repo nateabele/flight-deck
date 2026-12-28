@@ -1,6 +1,10 @@
 import FleetKit
 import IntakeKit
+#if canImport(AppKit)
 import SwiftUI
+#else
+import Foundation
+#endif
 
 struct SwarmSessionAnnotation: Equatable {
     /// `fd-3x9 · snapshot-tests` (spec §6).
@@ -170,6 +174,7 @@ extension SwarmService {
     }
 }
 
+#if canImport(AppKit)
 /// The chips after a swarm session's title. Plain text and shapes only: anything that takes a
 /// mouse-down here breaks the row's drag and rename (see `SessionRow`'s comments).
 struct SwarmRowChips: View {
@@ -401,3 +406,4 @@ extension SwarmAnnotations {
                 "“\(LockText.shown(contest.message))”"]
     }
 }
+#endif

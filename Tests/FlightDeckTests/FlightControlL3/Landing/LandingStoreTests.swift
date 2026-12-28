@@ -7,8 +7,8 @@ final class LandingStoreTests: XCTestCase {
     private var root: URL!
     private let at = Date(timeIntervalSince1970: 1_790_000_000.25)
 
-    override func setUp() { root = FileManager.default.temporaryDirectory.appendingPathComponent("landings-\(UUID().uuidString)") }
-    override func tearDown() { try? FileManager.default.removeItem(at: root) }
+    override func setUp() async throws { root = FileManager.default.temporaryDirectory.appendingPathComponent("landings-\(UUID().uuidString)") }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
     private var folder: URL { root.appendingPathComponent("landings") }
     private var files: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() }

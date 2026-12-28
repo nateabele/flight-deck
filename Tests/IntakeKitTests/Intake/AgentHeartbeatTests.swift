@@ -16,7 +16,7 @@ final class AgentHeartbeatTests: XCTestCase {
     private func stat(_ url: URL) -> (inode: UInt64, size: Int64) {
         var s = Darwin.stat()
         XCTAssertEqual(lstat(url.path, &s), 0)
-        return (s.st_ino, s.st_size)
+        return (UInt64(s.st_ino), Int64(s.st_size))
     }
 
     func testEveryBeatKeepsTheSameFileAndLengthAcrossANewDigit() throws {

@@ -1,3 +1,4 @@
+import Foundation
 @testable import FlightDeck
 
 /// One fake `FlywheelProcessRunner` shared by every Observe test. Answers different

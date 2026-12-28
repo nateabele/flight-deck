@@ -310,6 +310,7 @@ final class OwnWorktreesWatchTests: XCTestCase {
 
     // MARK: The app's own way to a launch
 
+#if canImport(AppKit)
     /// Every launch goes through the sheet's model, also the reconciler's and the phone's.
     func testALaunchLooksFirstAndOnlyBesideAnotherSwarm() async throws {
         let git = Git(), rig = SwarmRig()
@@ -349,4 +350,5 @@ final class OwnWorktreesWatchTests: XCTestCase {
         XCTAssertNil(alone.laneNote)
         await service.settle()
     }
+#endif
 }

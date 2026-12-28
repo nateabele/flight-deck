@@ -304,6 +304,8 @@ final class SwarmHeldTaskTests: XCTestCase {
         XCTAssertEqual(claims(rig), 3)
     }
 
+    // The reconciler and the launch sheet it starts swarms with are the app's: Packages/FlightControlLinux has neither.
+#if canImport(AppKit)
     // MARK: What the intake reads as
 
     private func execution(_ r: ReconcilerRig, _ intake: ReleasedIntakeRef, blocked: Set<String> = []) throws -> IntakeDisplayStatus {
@@ -423,6 +425,8 @@ final class SwarmHeldTaskTests: XCTestCase {
         XCTAssertEqual(claims(r.rig, "a1"), 0)
     }
 
+#endif
+
     func testThePersonIsToldWhatToDo() async {
         let (rig, c) = swarm()
         await run(20, rig, c)
@@ -431,6 +435,7 @@ final class SwarmHeldTaskTests: XCTestCase {
         XCTAssertEqual(rig.host.alerts.map(\.body), ["Two agents lost it. \(advice)."])
     }
 
+#if canImport(AppKit)
     func testARelaunchTriesItAgain() async throws {
         let (r, a, c) = try await heldIntake()
         c.stop(reason: "test")
@@ -443,4 +448,5 @@ final class SwarmHeldTaskTests: XCTestCase {
         XCTAssertEqual(live.held, [])
         XCTAssertTrue(live.agents.contains { $0.task == "a1" && $0.state == .working })
     }
+#endif
 }

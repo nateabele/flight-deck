@@ -216,10 +216,12 @@ final class SwarmBlockerTests: XCTestCase {
         XCTAssertEqual(s.blockers(project: project), [:])
     }
 
+#if canImport(AppKit)
     func testTheReplyErrorWords() {
         XCTAssertNil(SessionStore.blockerReplyError(.sent))
         XCTAssertNil(SessionStore.blockerReplyError(.queued))
         XCTAssertEqual(SessionStore.blockerReplyError(.unknownSession), "The agent's tab is closed.")
         XCTAssertEqual(SessionStore.blockerReplyError(.rejected(.tooLong)), "The reply is longer than 8000 characters. Shorten it.")
     }
+#endif
 }

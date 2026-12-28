@@ -1,0 +1,53 @@
+# Tests of the app that cannot pass on Linux, and why. scripts/test-flight-control-linux.sh lets these fail,
+# and says when one of them passes. What is not built there at all is in the exclude lists of Package.swift.
+
+AgentContainerTests.testWithNoContainerRuntimeInstalledTheAgentRunsSandboxedAndTheLaunchSaysWhy  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testACLIThatPatchesInProcessWritesOnlyItsOwnFolders  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testAChildCannotRerunTheCLIToReachItsLogin  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testALinkedWorktreesCommonGitFolderIsReadable  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testASandboxedLocalTurnReachesChatThroughItsProxyAloneAndNoOtherLoopbackPort  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testASandboxedLocalTurnWithTheModelDownIsRefusedAndOtherModelsAreUntouched  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testAStandInAgentCannotReachALocalSocketButStillReachesTheNetwork  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testAStandInAgentReadsTheRepoAndReachesTheNetworkButNotTheSentinel  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testAThreadTurnReadsTheListedVisualsAndCannotWriteThem  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testAgyIsRefusedBecauseItsToolsReadItsLogin  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testAnAgentNotOnPathIsRefused  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testClaudesConfigAndKeychainAreItsOwn  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testCodexHomeIsItsOwnExceptWhatRunsCodeAndItsSandboxYields  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testEachLaunchGetsAThrowawayCopyOfTheTaskDatabase  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testEveryLinkOnTheWayToTheCLIIsReadable  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testGeminiHomeIsItsOwnAndItsSandboxFlagYields  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testGitReadsNoUserConfigAndRunsNoConfiguredCommand  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testGrokHomeIsItsOwn  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testOpenCodeDataStateAndCacheAreItsOwn  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testTheBuiltInClaudeHomesStateFileIsItsOwn  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testTheEnvironmentIsAnAllowList  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testTheFileOpencodeConfigNamesIsReadableByTheCLIAlone  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testTheLaunchNamesTheLoginsItWithheld  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testTheLaunchRunsTheCLIInsideTheProfileWithAPrivateScratch  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentSandboxTests.testTheTaskCopyNeverFollowsALinkOrCopiesAnythingButSmallRegularFiles  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+AgentVMPinsScriptTests.testAPinIsReadFromItsOwnStepNeverFromALinePrintedElsewhere  the script under test uses `sed -i ''`, which is macOS's sed
+CutoverPlanTests.testEveryExecutableInTheHooksFolderStillRuns  a hook named Pre-Rebase does not run after the change-over where names are case-sensitive. git never asks for that name, and fd-factory changes no hooks
+GateRunnerTests.testACancelledWrapperGivesUpOnItsGroupOnce  Foundation on Linux calls a process ended only when all that it started have ended too
+GateRunnerTests.testAScriptThatKillsItsOwnGroupKeepsItsResult  bash 5 and dash end a script by its own `kill 0` trap, macOS's bash 3.2 does not. The gate reads as failed, never as passed
+GateRunnerTests.testFlightdeckIsFoundWithNoShims  the shims of the Mac app's tabs, for which there is a stand-in
+GateRunnerTests.testTheShimsAreStillFirstInsideTheLoginShell  the shims of the Mac app's tabs, for which there is a stand-in
+GateRunnerTests.testTheWrapperWritesTheResultWhenItCannotEndItsGroup  Foundation on Linux calls a process ended only when all that it started have ended too
+HookConfigTests.testALoginShellThatHangsOrFailsIsNoAnswer  Foundation on Linux calls a process ended only when all that it started have ended too
+HookStateTests.testABackupThatFailsChangesNothingAndLeavesNoCopy  needs hdiutil, which only macOS has
+HookStateTests.testARunnerThatCannotBeRuledOutCountsAsRunning  it takes process 1 for one whose arguments cannot be read, and on Linux they can
+LandingGitTests.testAHalfWrittenFastForwardSaysSo  needs a flag that stops the owner of a file from changing it
+LandingGitTests.testASlowLandingIsLeftToFinish  XCTest on Linux does not look at the predicate again while it waits. The file it waits for is written
+LandingGitTests.testAnEditThatEqualsTheMergeIsAnOrdinaryRefusal  needs a flag that stops the owner of a file from changing it
+LandingSafetyTests.testHalfALandingInMainIsNobodysToCommit  needs a flag that stops the owner of a file from changing it
+LandingServiceTests.testAPartOfALandingInMainIsToldToThePerson  needs a flag that stops the owner of a file from changing it
+LandingServiceTests.testMainChangingOurFilesIsTestedAgainAndHaltsAtThree  its gate uses `sed -i ''`, which is macOS's sed
+NamedPathsTests.testARealSandboxedAgentReadsTheNamedFileAndNothingBesideItNorWritesIt  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+NamedPathsTests.testTheGrantNeverIncludesADeniedPathOnAnyRuntime  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+NamedPathsTests.testTheSandboxGrantsANamedFileAsThatFileAndNeverWritable  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+NamedPathsTests.testTheSandboxKeepsTheSeatsOwnIntakeFolderAndStillDropsANamedDeniedOne  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+RoundExecutorTests.testAGeminiSeatIsRefusedWithTheFix  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+RoundExecutorTests.testASeatThatFailsToSignInNamesTheWithheldKey  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+RoundExecutorTests.testEverySeatRunsInsideTheAgentSandbox  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+RoundExecutorTests.testTheSignInPreflightRunsInsideTheSandboxToo  needs sandbox-exec, which only macOS has. Planning agents are refused without it
+ThreadTurnExecutorTests.testATurnRunsInsideTheAgentSandbox  needs sandbox-exec, which only macOS has. Planning agents are refused without it

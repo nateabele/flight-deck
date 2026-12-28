@@ -609,6 +609,7 @@ final class LandingServiceTests: XCTestCase {
         XCTAssertEqual(r.integrator.heardTexts, ["they cannot both hold"])
     }
 
+#if canImport(AppKit)
     /// What the Integrator is told each side was for.
     func testTheTasksBehindEachSideAreFound() async throws {
         let (a, b, _) = try await conflict()
@@ -637,6 +638,7 @@ final class LandingServiceTests: XCTestCase {
         let brought = await sides.tasks(of: run)
         XCTAssertEqual(brought.map(\.id), ["b1"])
     }
+#endif
 
     // MARK: Several lanes
 

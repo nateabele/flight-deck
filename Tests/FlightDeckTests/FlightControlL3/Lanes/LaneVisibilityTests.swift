@@ -99,12 +99,12 @@ final class LaneVisibilityTests: XCTestCase {
     private var clock = Date(timeIntervalSince1970: 1_800_000_000)
     private var visibility: LaneVisibility!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         rig = try VisibilityRig()
         runner = WatchedRunner()
         visibility = make()
     }
-    override func tearDown() { try? FileManager.default.removeItem(at: rig.root) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: rig.root) }
 
     /// As after an app restart: only the file is left.
     private func make(limit: TimeInterval = 120) -> LaneVisibility {

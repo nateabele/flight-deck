@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import IntakeKit
 
@@ -84,4 +85,16 @@ final class RoutingCapabilityRegistry {
 enum ControlEnvironment {
     static func session(forToken token: String, secret: Data) -> UUID? { nil }
     static func intakeRunner(forToken token: String, secret: Data) -> UUID? { nil }
+}
+
+/// The app's also builds the phone's screens. Only its digest is used here.
+enum IntakeDetailProjection {
+    static func hash(_ data: Data) -> String { SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined() }
+}
+
+extension NSString {
+    var abbreviatingWithTildeInPath: String {
+        let path = String(describing: self), home = NSHomeDirectory()
+        return path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
 }

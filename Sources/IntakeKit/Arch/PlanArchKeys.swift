@@ -23,7 +23,8 @@ public enum PlanArchKeys {
 
     /// The body of each `fd-arch` block, in order. Fence rules are the editor's (`PlanVisualFence`'s).
     static func blockBodies(in plan: String) -> [String] {
-        let lines = plan.components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
+        // Swift's own `components`, which Linux has, does not split a CRLF at its "\n": the two are one Character.
+        let lines = plan.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
         var out: [String] = []
         var i = 0
         while i < lines.count {

@@ -7,10 +7,10 @@ final class LockStoreTests: XCTestCase {
     private var root: URL!
     private var directory: URL { root.appendingPathComponent("locks") }
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("lock-store-\(UUID().uuidString)")
     }
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
     private func table(_ path: String = "a.swift") -> LockTable {
         // A fractional time: the 120 s rule reads it, so a save must not round it.

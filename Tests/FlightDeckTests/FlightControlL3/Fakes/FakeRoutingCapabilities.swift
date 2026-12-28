@@ -2,6 +2,8 @@ import Foundation
 import IntakeKit
 @testable import FlightDeck
 
+// Packages/FlightControlLinux has no adapters.
+#if canImport(AppKit)
 /// A conformer for an agent the standard registry does not register — grok, which is not
 /// tab-ready (unify brief R4) — so "any registered adapter" is exercised without a real one.
 /// It used to be a free-string harness, `"fake"`; `AgentID` has only real agents now.
@@ -28,6 +30,7 @@ final class FakeRoutingCapabilities: AgentRoutingCapabilities {
         overrideCalls.append(overrides); return overridesResult ?? .supported(options)
     }
 }
+#endif
 
 @MainActor
 final class FakeSwarmSpawner: SwarmSpawner {

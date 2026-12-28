@@ -41,11 +41,11 @@ final class LandingAgentTests: XCTestCase {
     private var root: URL!
     private let project = "/p/A"
 
-    override func setUp() {
+    override func setUp() async throws {
         desk = Desk()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("landing-agent-\(UUID().uuidString)")
     }
-    override func tearDown() { try? FileManager.default.removeItem(at: root) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
     private func agent() -> LandingAgent {
         let desk = desk!

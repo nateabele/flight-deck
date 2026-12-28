@@ -1038,7 +1038,11 @@ final class LandingSafetyTests: XCTestCase {
         let shell = Process()
         shell.executableURL = URL(fileURLWithPath: "/bin/sh")
         shell.arguments = ["-c", "cd '\(folder)'; git -c alias.wait='!sleep 20' wait >/dev/null 2>&1 &"]
-        try shell.run(); shell.waitUntilExit()
+        try shell.run()
+        #if !os(Linux)
+        // Foundation waits there for the git too, until it has ended. The loop below waits long enough for the shell.
+        shell.waitUntilExit()
+        #endif
         let end = Date() + 10
         while !OrphanedGit.isIn(folder), Date() < end { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(OrphanedGit.isIn(folder))

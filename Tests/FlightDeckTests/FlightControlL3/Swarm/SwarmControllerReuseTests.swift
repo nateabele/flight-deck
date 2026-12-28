@@ -62,11 +62,13 @@ final class SwarmControllerReuseTests: XCTestCase {
         }
     }
 
+#if canImport(AppKit)
     func testWhichAgentsCanBeReset() throws {
         let store = SessionStore(provider: nil, persistence: nil)
         let can = AgentID.allCases.filter { store.routingCapabilities.capabilities(for: $0)?.resetsContext == true }
         XCTAssertEqual(can, [.claude, .gemini])
     }
+#endif
 
     func testADifferentConfigIsNotReused() async {
         let rig = SwarmRig()

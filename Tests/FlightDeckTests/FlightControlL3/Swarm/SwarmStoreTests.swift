@@ -9,10 +9,10 @@ final class SwarmStoreTests: XCTestCase {
     private var root: URL!
     private let at = Date(timeIntervalSince1970: 1_790_000_000)
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("swarm-store-\(UUID().uuidString)")
     }
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
 
     private func record(_ state: SwarmState, project: String = "/p") -> SwarmRecord {
         SwarmRecord(id: UUID(), project: project, cap: 3, poolCaps: [:], filter: .allReady,
