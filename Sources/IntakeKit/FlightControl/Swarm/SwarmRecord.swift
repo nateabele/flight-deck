@@ -470,13 +470,16 @@ public struct SwarmLogEntry: Codable, Equatable, Sendable {
         case lane
         /// An agent that had stopped was told that what it waits for landed, or to look again.
         case wakeAgent
+        /// What an attempt at a task took (`SwarmLogEntry.cost`).
+        case cost
     }
     public var at: Date
     public var kind: Kind
     public var task: String?
     public var session: UUID?
     public var detail: String
-    public init(at: Date, kind: Kind, task: String? = nil, session: UUID? = nil, detail: String = "") {
-        self.at = at; self.kind = kind; self.task = task; self.session = session; self.detail = detail
+    public var cost: TaskCost? = nil
+    public init(at: Date, kind: Kind, task: String? = nil, session: UUID? = nil, detail: String = "", cost: TaskCost? = nil) {
+        self.at = at; self.kind = kind; self.task = task; self.session = session; self.detail = detail; self.cost = cost
     }
 }

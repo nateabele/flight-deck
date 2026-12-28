@@ -40,6 +40,8 @@ protocol SwarmAgentLauncher: AnyObject {
     func close(_ session: UUID)
 }
 
+// The two that work a tab. On a server (`Packages/FlightControlLinux`) an agent has none.
+#if canImport(AppKit)
 /// Waits for a composer by asking the same gate a phone prompt goes through: `submitPrompt`
 /// answers `notRunning` until the tab has a live status and a surface, then `sent` or `queued`;
 /// a queued prompt is typed when the inject gate sees a real composer box. Polling, because
@@ -203,6 +205,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
             discard: discard, task: task)
     }
 }
+#endif
 
 /// The contract spawn's sequence, shared by `StoreSwarmSpawner` and the integration rig so the
 /// rig runs production's failure handling, not a copy of it.

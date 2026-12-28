@@ -282,6 +282,7 @@ final class LeaseKeeper {
 }
 
 extension LeaseKeeper {
+#if canImport(AppKit)
     /// The app's keeper: readings from the store's tabs, a task returned through its swarm's controller.
     static func live(swarm: SwarmService, store: SessionStore, usage: UsageService, clock: WatchClock?,
                      now: @escaping () -> Date) -> LeaseKeeper {
@@ -323,6 +324,7 @@ extension LeaseKeeper {
         swarm.onRecordsChanged = { [weak built] in built?.checkNudges() }
         return built
     }
+#endif
 
     /// How everything Flight Deck types at a swarm's agent by itself starts: this nudge, and the wakes of
     /// `WorkWait`. Guided mode tells them from a message of the person's by this.
@@ -333,6 +335,7 @@ extension LeaseKeeper {
     }
 }
 
+#if canImport(AppKit)
 /// Reads an agent's tab, process, account and transcript for its lease.
 @MainActor
 final class LeaseReader {
@@ -440,3 +443,4 @@ final class LeaseReader {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 }
+#endif

@@ -35,6 +35,8 @@ protocol SwarmHost: AnyObject {
     func flywheelAgents(inProject project: String) -> [(session: UUID, agentName: String)]
 }
 
+// The app's host. `Packages/FlightControlLinux` builds this file with a host that has no tabs.
+#if canImport(AppKit)
 extension SessionStore: SwarmHost {
     func isAgentIdle(_ id: UUID) -> Bool { status(for: id)?.activity == .idle }
 
@@ -86,3 +88,4 @@ extension SessionStore: SwarmHost {
         }
     }
 }
+#endif
