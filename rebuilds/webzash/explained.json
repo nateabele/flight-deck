@@ -10,5 +10,11 @@
   "path": "^/wzsettings/sysinfo$",
   "match": "^\\{\"kind\": \"page text\", \"old\": \\[\\[\"\\\\\"PHP\\\\\"\", \"\\\\\"version\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"PHP\\\\\"\", \"\\\\\"BC\\\\\"\"\\], \\[\"\\\\\"Sqlite3\\\\\"\", \"\\\\\"library\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"CakePHP\\\\\"\", \"\\\\\"version\\\\\"\"\\], \\[\"\\\\\"CakePHP\\\\\"\", \"\\\\\"version\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"Powered\\\\\"\", \"\\\\\"by\\\\\"\"\\]\\], \"new\": \\[\\[\"\\\\\"PHP\\\\\"\", \"\\\\\"version\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"PHP\\\\\"\", \"\\\\\"BC\\\\\"\"\\], \\[\"\\\\\"Sqlite3\\\\\"\", \"\\\\\"library\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"CakePHP\\\\\"\", \"\\\\\"version\\\\\"\"\\], \\[\"\\\\\"CakePHP\\\\\"\", \"\\\\\"version\\\\\"\", \"\\\\\":\\\\\"\", \"\\\\\"\\d+(\\.\\d+)+\\\\\"\", \"\\\\\"Powered\\\\\"\", \"\\\\\"by\\\\\"\"\\]\\]\\}$",
   "why": "The system information page names the versions of PHP, SQLite and CakePHP it runs on. Newer ones are the point of the rebuild. Only these three numbers may differ; any other word on the page still counts."
+ },
+ {
+  "id": "bare-folders",
+  "path": "^/(app|app/webroot|files|js|css|img|files/|js/|css/|img/|favicon\\.ico)$",
+  "match": "\"kind\": \"(status|redirect)\"",
+  "why": "Addresses of the web server's own folders, not of the program: the old server forwards or forbids them, the new one says not found. No page links to them. On the owner's list."
  }
 ]

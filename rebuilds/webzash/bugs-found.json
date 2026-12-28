@@ -709,5 +709,14 @@
     "what_happens": "Every page goes on as before with the old role, for as long as the session lives. A deleted user is only noticed on the profile and password pages.",
     "what_you_would_expect": "Losing access takes effect at the next click.",
     "severity": "high"
+  },
+  {
+    "id": "server-folders-answer",
+    "title": "The web server's folders show that they exist",
+    "where": "Addresses such as /app, /files/, /js/",
+    "steps": "Open /app, /files/ or /css/ without a file name.",
+    "what_happens": "The old server forwards /app and answers 'forbidden' for the others, which tells a stranger that the folders are there. The rebuild answers 'not found', also for the little browser icon /favicon.ico, which it does not have.",
+    "what_you_would_expect": "'Not found' for folders, and an icon.",
+    "severity": "low"
   }
 ]
