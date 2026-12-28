@@ -1,0 +1,6064 @@
+[
+ {
+  "id": "cross-reports-loss",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/21"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/21",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Unused Expense"
+     ],
+     [
+      "data[Ledger][code]",
+      ""
+     ],
+     [
+      "data[Ledger][group_id]",
+      "14"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "C"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "500.10"
+     ],
+     [
+      "data[Ledger][type]",
+      "0"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/21"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/21",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Unused Expense"
+     ],
+     [
+      "data[Ledger][code]",
+      ""
+     ],
+     [
+      "data[Ledger][group_id]",
+      "14"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "D"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "99999.99"
+     ],
+     [
+      "data[Ledger][type]",
+      "0"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/16"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/16",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Goods Purchased"
+     ],
+     [
+      "data[Ledger][code]",
+      "5000"
+     ],
+     [
+      "data[Ledger][group_id]",
+      "16"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "C"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "900000"
+     ],
+     [
+      "data[Ledger][type]",
+      "0"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "cross-reports-turned",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/13"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/13",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Product Sales"
+     ],
+     [
+      "data[Ledger][code]",
+      "4000"
+     ],
+     [
+      "data[Ledger][group_id]",
+      "15"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "D"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "9000000.5"
+     ],
+     [
+      "data[Ledger][type]",
+      "0"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/3"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/3",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Petty Cash"
+     ],
+     [
+      "data[Ledger][code]",
+      "1000"
+     ],
+     [
+      "data[Ledger][group_id]",
+      "6"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "C"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "1000000000"
+     ],
+     [
+      "data[Ledger][type]",
+      "1"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/11"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/11",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Owner Capital"
+     ],
+     [
+      "data[Ledger][code]",
+      "3000"
+     ],
+     [
+      "data[Ledger][group_id]",
+      "8"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "D"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "1000000000"
+     ],
+     [
+      "data[Ledger][type]",
+      "0"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/14"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/14",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Indirect <Expenses>"
+     ],
+     [
+      "data[Group][code]",
+      "IE\"1"
+     ],
+     [
+      "data[Group][parent_id]",
+      "4"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/16"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/16",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Goods \"Purchased\", <b>"
+     ],
+     [
+      "data[Ledger][code]",
+      "5000"
+     ],
+     [
+      "data[Ledger][group_id]",
+      "4"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "D"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "10"
+     ],
+     [
+      "data[Ledger][type]",
+      "0"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "cross-reports-formats",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/21"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/21",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Unused Expense"
+     ],
+     [
+      "data[Ledger][code]",
+      ""
+     ],
+     [
+      "data[Ledger][group_id]",
+      "14"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "D"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "12345678.9"
+     ],
+     [
+      "data[Ledger][type]",
+      "0"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "A <b> & \"co\""
+     ],
+     [
+      "data[Setting][address]",
+      "1\n2 <i>"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "<b>€</b>"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "##,##.##"
+     ],
+     [
+      "data[Setting][date_format]",
+      "Y-M-d|yy-M-dd"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:21"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:21"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:21"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:1/narration:"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme"
+     ],
+     [
+      "data[Setting][address]",
+      ""
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "\"&"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "###,###.##"
+     ],
+     [
+      "data[Setting][date_format]",
+      "M-d-Y|M-dd-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "2025-Apr-01"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "2026-Mar-31"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1"
+   }
+  ]
+ },
+ {
+  "id": "cross-reports-loop",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/20"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/20",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Office"
+     ],
+     [
+      "data[Group][code]",
+      "OFF"
+     ],
+     [
+      "data[Group][parent_id]",
+      "21"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:18"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/edit/21"
+   },
+   {
+    "method": "POST",
+    "path": "/ledgers/edit/21",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Ledger][name]",
+      "Unused Expense"
+     ],
+     [
+      "data[Ledger][code]",
+      ""
+     ],
+     [
+      "data[Ledger][group_id]",
+      "14"
+     ],
+     [
+      "data[Ledger][op_balance_dc]",
+      "C"
+     ],
+     [
+      "data[Ledger][op_balance]",
+      "0.005"
+     ],
+     [
+      "data[Ledger][type]",
+      "0"
+     ],
+     [
+      "data[Ledger][reconciliation]",
+      "0"
+     ],
+     [
+      "data[Ledger][notes]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "cross-balancesheet-odd",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "2"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      ""
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "1abc"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      " 1"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      ""
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "<b>\"x\"</b>"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      ""
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      "Zoë 😀"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      " "
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      " "
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      "01-Apr-2025"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "now"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      "tomorrow"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "1e3"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      "-1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "01-Jan-1960"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      "01-Jan-9999"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate][]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening][]",
+      "1"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      ""
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ],
+     [
+      "data[Other][x]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ],
+     [
+      "data[Balancesheet][more]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/balancesheet",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Balancesheet][opening]",
+      "0"
+     ],
+     [
+      "data[Balancesheet][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Balancesheet][enddate]",
+      ""
+     ]
+    ],
+    "token": "bad"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/startdate:now/enddate:tomorrow"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/startdate[]:01-Jan-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/startdate:01-Jan-1960/enddate:01-Jan-9999"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/enddate:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/startdate:%3Cb%3E%22/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/startdate:%3Cb%3E%22/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/startdate:1900-01-01"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:0/print:true/downloadcsv:true/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:x/startdate:01-Jan-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/startdate:01-Jan-2026/startdate:01-Feb-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/startdate:Zo%C3%AB"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/enddate:2026-02-30"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/x/y"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet?print=true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print"
+   }
+  ]
+ },
+ {
+  "id": "cross-profitloss-odd",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "2"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      ""
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "1abc"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][opening]",
+      " 1"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      ""
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "<b>\"x\"</b>"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      ""
+     ],
+     [
+      "data[Profitloss][enddate]",
+      "Zoë 😀"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "0"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      " "
+     ],
+     [
+      "data[Profitloss][enddate]",
+      " "
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      "01-Apr-2025"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "now"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      "tomorrow"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "1e3"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      "-1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "01-Jan-1960"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      "01-Jan-9999"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate][]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening][]",
+      "1"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      ""
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ],
+     [
+      "data[Other][x]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ],
+     [
+      "data[Profitloss][more]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/profitloss",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Profitloss][opening]",
+      "0"
+     ],
+     [
+      "data[Profitloss][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Profitloss][enddate]",
+      ""
+     ]
+    ],
+    "token": "bad"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/startdate:now/enddate:tomorrow"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/startdate[]:01-Jan-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/startdate:01-Jan-1960/enddate:01-Jan-9999"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/enddate:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/startdate:%3Cb%3E%22/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/startdate:%3Cb%3E%22/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/startdate:1900-01-01"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:0/print:true/downloadcsv:true/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:x/startdate:01-Jan-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/startdate:01-Jan-2026/startdate:01-Feb-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/startdate:Zo%C3%AB"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/enddate:2026-02-30"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/x/y"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss?print=true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/x/y"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/trialbalance",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[x][y]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/index/1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/none"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index/1"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index/print:true"
+   }
+  ]
+ },
+ {
+  "id": "cross-reports-new-books",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzaccounts/create"
+   },
+   {
+    "method": "POST",
+    "path": "/wzaccounts/create",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzaccount][label]",
+      "acme2027"
+     ],
+     [
+      "data[Wzaccount][name]",
+      "Acme <Next> & Söhne 日本"
+     ],
+     [
+      "data[Wzaccount][address]",
+      "1 Road\r\n<b>Town</b>"
+     ],
+     [
+      "data[Wzaccount][email]",
+      "a@example.com"
+     ],
+     [
+      "data[Wzaccount][currency_symbol]",
+      "₹"
+     ],
+     [
+      "data[Wzaccount][currency_format]",
+      "##,###.##"
+     ],
+     [
+      "data[Wzaccount][decimal_places]",
+      "2"
+     ],
+     [
+      "data[Wzaccount][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Wzaccount][fy_start]",
+      "01-Apr-2027"
+     ],
+     [
+      "data[Wzaccount][fy_end]",
+      "31-Mar-2028"
+     ],
+     [
+      "data[Wzaccount][db_datasource]",
+      "Database/Mysql"
+     ],
+     [
+      "data[Wzaccount][db_database]",
+      "fresh1"
+     ],
+     [
+      "data[Wzaccount][db_schema]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_host]",
+      "db"
+     ],
+     [
+      "data[Wzaccount][db_port]",
+      "3306"
+     ],
+     [
+      "data[Wzaccount][db_login]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_password]",
+      "webzash"
+     ],
+     [
+      "data[Wzaccount][db_prefix]",
+      ""
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "0"
+     ],
+     [
+      "data[Wzaccount][db_persistent]",
+      "1"
+     ],
+     [
+      "data[Wzaccount][db_settings]",
+      "x=1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "5"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/balancesheet/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/profitloss/options:1/opening:0/startdate:01-Jan-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/trialbalance/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/index"
+   },
+   {
+    "method": "GET",
+    "path": "/entries/index"
+   }
+  ]
+ },
+ {
+  "id": "cross-search-odd",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "4"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      "3"
+     ],
+     [
+      "data[Search][entrynumber2]",
+      "1"
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "1"
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "1"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "D"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "-17"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "9999"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "x"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      "Zoë 😀 \"q\" 'a'"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      "line1\r\nline2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      "a:b,c;d?e#f&g=h+i"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      " "
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      "-5"
+     ],
+     [
+      "data[Search][amount2]",
+      "1e3"
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[Search][todate]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      "<b>\""
+     ],
+     [
+      "data[Search][todate]",
+      "0"
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      "<script>"
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Other][x]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      "twice"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      "twice"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ],
+     [
+      "data[Search][extra]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      "3"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index"
+   },
+   {
+    "method": "POST",
+    "path": "/search/index",
+    "form": [
+     [
+      "data[Search][ledger_ids]",
+      ""
+     ],
+     [
+      "data[Search][ledger_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrytype_ids]",
+      ""
+     ],
+     [
+      "data[Search][entrytype_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][entrynumber_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][entrynumber1]",
+      ""
+     ],
+     [
+      "data[Search][entrynumber2]",
+      ""
+     ],
+     [
+      "data[Search][amount_dc]",
+      "0"
+     ],
+     [
+      "data[Search][amount_restriction]",
+      "1"
+     ],
+     [
+      "data[Search][amount1]",
+      ""
+     ],
+     [
+      "data[Search][amount2]",
+      ""
+     ],
+     [
+      "data[Search][fromdate]",
+      ""
+     ],
+     [
+      "data[Search][todate]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids]",
+      ""
+     ],
+     [
+      "data[Search][tag_ids][]",
+      "0"
+     ],
+     [
+      "data[Search][narration][]",
+      "x"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/narration[]:rent"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/fromdate[]:01-Jan-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/entrynumber1[]:3"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/amount1[]:500"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/amount_dc[]:D"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/narration:a/narration:b"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/tag_ids:1"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/search[]:1"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/search:1abc"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/sort:date/direction:up"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/sort:narration"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/sort:dr_total/direction:desc"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/sort:Entry.date"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/sort:Entry.id/direction:DESC"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/limit:0"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/limit:-3"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/limit:abc"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/limit:1000"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/page:-1"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/page:1.5"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/page:2abc"
+   },
+   {
+    "method": "GET",
+    "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:/page[]:2"
+   }
+  ]
+ },
+ {
+  "id": "cross-ledger-reports-odd",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "-6"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      " 3"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3x"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      "0"
+     ],
+     [
+      "data[Report][enddate]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Report][enddate]",
+      "Zoë 😀"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      "\"<b>'"
+     ],
+     [
+      "data[Report][enddate]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][ledger_id][]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][startdate][]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][extra]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[x]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "4"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "4"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:3x"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:3.0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:-3"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:%203"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/options:1/startdate[]:01-Jan-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/options:1/startdate:01-Jan-2026/startdate:01-Feb-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/options:1/enddate:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/options:1/startdate:01-Jan-2027/enddate:01-Jan-2020"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/options:1/startdate:now/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:2/print:true/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/ledgerid:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/sort:date/direction:asc/page:2/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/sort:Entry.narration/direction:desc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid[]:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "-6"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      " 3"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3x"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      "0"
+     ],
+     [
+      "data[Report][enddate]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Report][enddate]",
+      "Zoë 😀"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      "\"<b>'"
+     ],
+     [
+      "data[Report][enddate]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][ledger_id][]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][startdate][]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][extra]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[x]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "4"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "4"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:3x"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:3.0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:-3"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:%203"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/options:1/startdate[]:01-Jan-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/options:1/startdate:01-Jan-2026/startdate:01-Feb-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/options:1/enddate:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/options:1/startdate:01-Jan-2027/enddate:01-Jan-2020"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/options:1/startdate:now/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:2/print:true/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/ledgerid:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/sort:date/direction:asc/page:2/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/sort:Entry.narration/direction:desc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid[]:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "-6"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      " 3"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3x"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      "0"
+     ],
+     [
+      "data[Report][enddate]",
+      "0"
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Report][enddate]",
+      "Zoë 😀"
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      "\"<b>'"
+     ],
+     [
+      "data[Report][enddate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ],
+     [
+      "data[Report][ledger_id][]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ],
+     [
+      "data[Report][startdate][]",
+      "01-Jan-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ],
+     [
+      "data[Report][extra]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[x]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "4"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "4"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:3x"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:3.0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:-3"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:%203"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/options:1/startdate[]:01-Jan-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/options:1/startdate:01-Jan-2026/startdate:01-Feb-2026"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/options:1/enddate:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/options:1/startdate:01-Jan-2027/enddate:01-Jan-2020"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/options:1/startdate:now/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:2/print:true/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/ledgerid:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/sort:date/direction:asc/page:2/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/sort:Entry.narration/direction:desc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid[]:1"
+   }
+  ]
+ }
+]
