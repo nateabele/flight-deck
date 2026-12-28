@@ -63,3 +63,44 @@ login, and what happens inside a page's own scripts beyond the requests they sen
 `hidden.enc`: a tar, `openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt`.
 The builders and the keeper work on one machine as one system user, so that the hidden set stayed
 closed there rests on the rules above and on file permissions, not on a wall between machines.
+
+## The exam
+
+**28 December 2026, 23:13 UTC: 0 unexplained differences.** Played once, all 95 hidden sessions, on benches
+5 to 8. The run did not break and was not repeated.
+
+Tested: commit `cabe29eb03346bda4afb4bc56b8a8a11aaf3a38f`, image `webzash-new`
+`sha256:5996459400cad2dc3988fba29a6df91b703f526c3aee688d1f386829f85ccecd`. No checkout was mounted, and all
+252 files of the program inside the four running containers were the same as in that commit.
+
+| | |
+|---|---|
+| sessions | 95 |
+| requests | 3028 |
+| requests with nothing unexplained | 3028 (3026 with no difference at all) |
+| unexplained differences | 0 |
+| explained differences | 2, both by `newer-versions` |
+| mails compared | 47 |
+| time | 55 seconds |
+
+**Checked before.** `hidden.enc` has the SHA-256 above. `judge.json` is the one it was locked with. `judge.py`
+(now `7af49a77b685a1401983a2244bf51c9e698d6dbb59dab6d8d2438a08f97290a3`) has one change since the lock: an
+uploaded file is sent byte for byte. Both sides are sent the same bytes, so it hides nothing. The pairing of IP
+addresses of different length and `--first` were already in the locked judge. That pairing applies only where
+`judge.json` calls a value random, and stays one to one. `--first` was not used.
+
+**The rules in `explained.json`.**
+
+| rule | used | the keeper's view |
+|---|---|---|
+| `newer-versions` | 2 | Fair. It lets only the three version numbers on the system page differ. |
+| `setup-open-with-capital` | 0 | Fair in purpose, a security repair. Written too widely: it would excuse any difference at that address, saved data too. |
+| `bare-folders` | 0 | Fair. Status and redirect only, at a short list of the web server's folders. |
+| `inner-functions` | 0 | Fair. Status and redirect only. |
+
+**Did a builder read the hidden set?** No sign of it: no copy of the locked file besides the two known ones, no
+session file or session name on disk or in the agents' logs that is not an open one, and no logged command that
+opens the lock. This is not proof: all agents were one system user, and file access times are not kept here.
+
+**What the result does not say.** The visits were played by an agent, not by people, and the same player made the
+open and the hidden ones. What is listed above as not covered was not examined.
