@@ -1,0 +1,1251 @@
+{
+ "id": "dev-carry-forward-books",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "next1"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "5"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "next2"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Third"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "Y-M-d|yy-M-dd"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "2027-Apr-01"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "2028-Mar-31"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "next3"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "next3"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "next3"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "m"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "gulf2027"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "books3"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "g_"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "2"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "7"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "gulf2028"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "books3"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "h_"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "closed26"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "books1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "c"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "4"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "x1"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "books2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "c"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "zz"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "zz"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "zz"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "method": "POST",
+   "path": "/settings/cf",
+   "form": [
+    [
+     "data[Wzaccount][label]",
+     "next1"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Acme <Next> & Söhne 日本"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ]
+  }
+ ]
+}

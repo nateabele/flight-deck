@@ -2,7 +2,7 @@
  "headline": "An old accounting program and its rebuild, side by side",
  "lead": "Webzash is a real open-source program from the CakePHP 2 days: 26,700 lines, double-entry books, no release since 2021. Both versions run in this page. Click in one and the other follows.",
  "score_title": "{pct}% of the recorded requests give the same answer",
- "score_text": "A judge sends the same recorded requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. The first screens are done; the rest of the program is being rebuilt now.",
+ "score_text": "A judge sends the same recorded requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. Five builders are working through the remaining screens now, so this number is unfinished work, not a result.",
  "jumps": [
   [
    "Dashboard",
@@ -75,11 +75,11 @@
  "trust": [
   [
    "Who made the requests",
-   "An agent playing eight different users in a real browser. No real people yet."
+   "An agent playing made-up people with five different roles in a real browser. No real people yet."
   ],
   [
    "The locked exam",
-   "A separate keeper agent took about 30% of the visits at random and encrypted them before any builder started. Builders and I have never seen them. They are played once, at the end."
+   "A separate keeper agent took 95 of 317 visits (3,028 requests) at random and encrypted them. Neither the builders nor I have seen them. The keeper began first, but recorded the later batches while building had already started. They are played once, at the end."
   ],
   [
    "A known program",

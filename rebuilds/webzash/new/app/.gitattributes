@@ -1,0 +1,2 @@
+# Several builders add lines at once; both sides are kept.
+matched.txt merge=union

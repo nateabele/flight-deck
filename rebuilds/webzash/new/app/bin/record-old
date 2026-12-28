@@ -1,0 +1,3 @@
+#!/bin/sh
+# Asks the old program's own money and date functions again, and keeps the answers for the unit tests.
+cd "$(dirname "$0")/.." && docker exec -i "wz${BENCH:-0}old-app-1" php < tests/record-old.php > tests/recorded/old-answers.json

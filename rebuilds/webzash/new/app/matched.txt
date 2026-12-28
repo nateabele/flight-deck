@@ -1,0 +1,73 @@
+DELETE /wzsetups/install
+GET /accounts/index
+GET /accounts/none
+GET /accounts/nothing
+GET /accounts/show
+GET /admin/index
+GET /admin/none
+GET /dashboard/index
+GET /dashboard/none
+GET /entries/download
+GET /entries/email
+GET /entries/index
+GET /entries/nosuch
+GET /entries/printpreview
+GET /entries/show
+GET /entries/view
+GET /entries/nosuch
+GET /entries/show
+GET /entries/nosuch
+GET /entries/printpreview
+GET /entries/show
+GET /nothing/at
+GET /nothing/index
+GET /reports/balancesheet
+GET /reports/balancesheet downloadcsv
+GET /reports/balancesheet downloadxls
+GET /reports/balancesheet print
+GET /reports/index
+GET /reports/trialbalance
+GET /reports/trialbalance downloadcsv
+GET /reports/trialbalance downloadxls
+GET /reports/trialbalance print
+GET /tags/add
+GET /tags/delete
+GET /tags/edit
+GET /tags/index
+GET /wzsetups/none
+GET /wzsetups/checkOkToInstall
+GET /wzsetups/index
+GET /wzsetups/install
+GET /wzsetups/none
+GET /wzsetups/upgrade
+GET /wzusers/account
+GET /wzusers/changepass
+GET /wzusers/first
+GET /wzusers/forgot
+GET /wzusers/login
+GET /wzusers/logout
+GET /wzusers/none
+GET /wzusers/profile
+GET /wzusers/register
+GET /wzusers/resend
+GET /wzusers/tplogin
+GET /wzusers/verify
+POST /entries/email
+POST /entries/index
+POST /entries/printpreview
+POST /reports/balancesheet
+POST /tags/add
+POST /tags/delete
+POST /tags/edit
+POST /wzsetups/index
+POST /wzsetups/install
+POST /wzsetups/upgrade
+POST /wzusers/account
+POST /wzusers/changepass
+POST /wzusers/forgot
+POST /wzusers/login
+POST /wzusers/profile
+POST /wzusers/register
+POST /wzusers/resend
+PUT /entries/email
+PUT /wzsetups/install

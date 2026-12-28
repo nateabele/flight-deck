@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Adds a mistake of the old program to rebuilds/webzash/bugs-found.json. Reads one JSON object:
+
+    bin/old-bug <<'E'
+    {"id": "tag-double-escaped", "title": "...", "where": "...", "steps": "...",
+     "what_happens": "...", "what_you_would_expect": "...", "severity": "low"}
+    E
+
+severity: high (money, stored data or who may do what), medium (somebody is misled), low (looks).
+An id that is there already is replaced. Safe to run from several builders at once."""
+import fcntl, json, os, sys
+from pathlib import Path
+
+FIELDS = ["id", "title", "where", "steps", "what_happens", "what_you_would_expect", "severity"]
+bug = json.load(sys.stdin)
+if sorted(bug) != sorted(FIELDS): sys.exit("needs exactly: " + ", ".join(FIELDS))
+if bug["severity"] not in ("high", "medium", "low"): sys.exit("severity is high, medium or low")
+path = Path(os.environ.get("FLIGHT_DECK", "/home/user/flight-deck")) / "rebuilds/webzash/bugs-found.json"
+with open("/tmp/bugs-found.lock", "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    bugs = [b for b in (json.loads(path.read_text()) if path.exists() else []) if b["id"] != bug["id"]]
+    bugs.append({k: bug[k] for k in FIELDS})
+    path.write_text(json.dumps(bugs, indent=2, ensure_ascii=False) + "\n")
+print(f"{len(bugs)} in {path}")

@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Runs sessions through the judge and holds the answers against matched.txt. Called by gate.sh."""
+import collections, json, re, subprocess, sys, tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+deck, bench, everything, reached = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1"
+words = sys.argv[5:]
+
+def page(method, path):
+    """GET /entries/edit/payment/12?x=1 -> 'GET /entries/edit'; 'GET /wzusers' -> 'GET /wzusers/index'."""
+    parts = [p for p in path.split("?")[0].split("/") if p]
+    area = parts[0] if parts else "dashboard"; rest = parts[1] if len(parts) > 1 else "index"
+    named = "/".join(sorted(p.split(":")[0] for p in parts if re.match(r"(downloadcsv|downloadxls|print):", p)))
+    return f"{method} /{area}/{rest}" + (f" {named}" if named else "")
+
+def main():
+    lab = deck / "rebuilds/webzash"; core = sorted((lab / "sessions/dev").glob("*.json")); open_ = sorted((lab / "sessions/open").glob("*.json"))
+    chosen = core + open_ if everything else core + [f for f in open_ if any(w in f.name or w in f.read_text() for w in words)]
+    out = Path(tempfile.gettempdir()) / f"gate-{bench}.json"
+    with tempfile.TemporaryDirectory() as d:
+        for f in chosen: (Path(d) / f"{f.parent.name}-{f.name}").write_text(f.read_text())
+        subprocess.run([sys.executable, str(deck / "factory/judge/judge.py"), "run", "--app", str(lab), "--sessions", d, "--benches", bench, "--out", str(out), "--quiet"], cwd=deck, stdout=subprocess.DEVNULL)
+    report = json.loads(out.read_text()); good, bad = collections.Counter(), collections.defaultdict(list)
+    for s in report["sessions"]:
+        spoiled = False             # after a first difference the later ones may only repeat it
+        for st in s["steps"]:
+            left = [x for x in st["diffs"] if "explained" not in x]; k = page(st["method"], st["path"])
+            if not left: good[k] += 1
+            else: bad[k].append((s["id"], st["n"], st["path"], left, spoiled)); spoiled = True
+    listed = HERE / "matched.txt"; matched = listed.read_text().splitlines() if listed.exists() else []
+    worse = {k: [b for b in v if not b[4]] for k, v in bad.items() if k in matched}
+    # A reached page fails the gate when it is the first thing to go wrong in a session. What it shows
+    # after another page went wrong (a row not stored, say) may be that page's doing.
+    worse = {k: v for k, v in worse.items() if v}
+    for k, v in worse.items():
+        sid, n, path, left, _ = v[0]; print(f"WORSE  {k}: {len(v)} session(s), first {sid} #{n} {path}")
+        for x in left[:3]: print(f"       [{x['kind']}] {x.get('where', '')}\n       old {json.dumps(x['old'], ensure_ascii=False)[:400]}\n       new {json.dumps(x['new'], ensure_ascii=False)[:400]}")
+    if reached and not worse:
+        matched = sorted(set(matched) | {k for k in good if all(b[4] for b in bad.get(k, []))}); listed.write_text("\n".join(matched) + "\n")
+    summary = report["summary"]
+    print(f"{summary['requests_matching']} of {summary['requests']} requests match in {summary['sessions']} sessions; "
+          f"{len(matched)} pages reached; {summary['seconds']} s; details in {out}")
+    todo = sorted(((len(v), k) for k, v in bad.items() if k not in matched), reverse=True)
+    if todo and (words or everything): print("not reached yet: " + ", ".join(f"{k} ({n})" for n, k in todo[:20]))
+    print("GATE FAIL" if worse else "GATE PASS"); return 1 if worse else 0
+
+sys.exit(main())

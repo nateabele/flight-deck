@@ -25,7 +25,7 @@ for (const [mode, q, vp] of [['with an origin', '', { width: 1100, height: 900 }
     ok(`starts signed in (${Date.now() - t0} ms)`, /dashboard/.test(await at(/dashboard/)));
     await prog.getByText('Acme & Co').first().waitFor({ timeout: 5000 });
     await page.screenshot({ path: `.work/shots/${which}-${vp.width}-dashboard.png` });
-    if (vp.width < 600) await prog.locator('button.navbar-toggle, [data-bs-toggle=collapse], .menu-toggle').first().click();
+    if (vp.width < 600) await prog.locator('button.navbar-toggle, .menu-button, [data-bs-toggle=collapse], .menu-toggle').first().click();
     await prog.getByRole('link', { name: 'Accounts', exact: true }).first().click();
     ok('a link in the menu opens the accounts', /accounts\/show/.test(await at(/accounts\/show/)));
     await prog.getByText('First National Bank').first().waitFor();

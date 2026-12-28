@@ -1,0 +1,39 @@
+/* The list of entries, one entry, and the window that mails one. */
+
+.entry-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem 1.5rem; margin-bottom: 1rem; }
+.add-entry > summary { padding: .45rem .95rem; border-radius: var(--round); }
+.add-entry > ul { list-style: none; margin: 0; }
+.add-entry > ul a { text-decoration: none; }
+.entry-filter .field { display: flex; align-items: center; gap: .6rem; margin: 0; }
+.entry-filter label { margin: 0; }
+.entry-filter select { min-width: 12rem; width: auto; }
+
+.entries th, .entries td { padding-inline: .55rem; }
+.entries td:nth-child(3) { min-width: 13.5rem; }
+.entries td:nth-child(-n+2), .entry-line small { white-space: nowrap; }
+.entries .narration { margin-top: .15rem; color: var(--soft); font-size: .88rem; overflow-wrap: anywhere; }
+.entries .row-actions > * { vertical-align: middle; }
+.entries .row-actions > * + * { margin-left: .65rem; }
+table.entry { max-width: 52rem; margin: 1rem 0; }
+
+/* Signs without words; their names are in aria-label. */
+.sign { display: inline-block; width: 1.15rem; height: 1.15rem; padding: 0; border: 0; background: var(--brand); cursor: pointer; mask: var(--sign) center / contain no-repeat; }
+.sign:hover { background: var(--brand-dark); }
+.sign:focus-visible { mask: none; background: var(--sign) center / contain no-repeat var(--brand-tint); }
+.buttons .sign { width: 1.4rem; height: 1.4rem; align-self: center; }
+.sign.mail { --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f5c4d' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='14' rx='2'/%3E%3Cpath d='m3 7 9 6 9-6'/%3E%3C/svg%3E"); }
+.sign.download { --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f5c4d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 20h16'/%3E%3C/svg%3E"); }
+.sign.print { --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f5c4d' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M7 8V3h10v5M7 17H3V8h18v9h-4M7 14h10v7H7z'/%3E%3C/svg%3E"); }
+.button.danger { background: var(--paper); color: var(--bad); border-color: var(--bad); }
+.button.danger:hover { background: var(--bad-tint); color: var(--bad); border-color: var(--bad); }
+
+dialog { width: min(30rem, calc(100vw - 2rem)); padding: 1.25rem; border: 1px solid var(--line); border-radius: 8px; color: inherit; box-shadow: 0 16px 48px rgb(20 40 34 / .28); }
+dialog::backdrop { background: rgb(20 40 34 / .45); }
+.dialog-head { display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: start; gap: 1rem; }
+.dialog-close { border: 0; background: none; color: var(--soft); font: inherit; cursor: pointer; }
+dialog [hidden] { display: none; }
+
+@media (max-width: 40rem) {
+    .add-entry > ul { position: absolute; box-shadow: 0 8px 24px rgb(20 40 34 / .16); }
+}
+@media print { .entry-tools { display: none; } }

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Shows what the old and the new program answer to one page, and the difference.
+
+    bin/look USER BOOKS PATH [--old | --new]     bin/look mary 1 /reports/trialbalance/downloadcsv:true
+
+Both sides start from the seed data. USER '-' asks without signing in; BOOKS '-' without choosing books. BENCH=n picks the bench (0)."""
+import difflib, html, http.client, os, re, subprocess, sys, urllib.parse
+from pathlib import Path
+
+LAB = Path(os.environ.get("FLIGHT_DECK", "/home/user/flight-deck"))
+sys.path.insert(0, str(LAB / "factory/judge")); import judge  # noqa: E402
+
+def ask(address, jar, method, path, form=None):
+    c = http.client.HTTPConnection(address, 80, timeout=60)
+    head = {"Host": "books.example", "Cookie": "; ".join(f"{k}={v}" for k, v in jar.items())}
+    if form is not None: head["Content-Type"] = "application/x-www-form-urlencoded"
+    c.request(method, path, urllib.parse.urlencode(form) if form is not None else None, head)
+    r = c.getresponse(); body = r.read().decode("utf-8", "replace")
+    for line in r.headers.get_all("Set-Cookie") or []:
+        k, _, v = line.split(";")[0].partition("="); jar[k] = v
+    return r, body
+
+def send(address, jar, path, **fields):
+    page = ask(address, jar, "GET", path)[1]
+    form = re.findall(r"<form.*?</form>", page, re.S)[-1]
+    hidden = [t for t in re.findall(r"<input[^>]*>", form) if 'type="hidden"' in t]
+    value = lambda tag, name: html.unescape((re.search(name + r'="([^"]*)"', tag) or [0, ""])[1])
+    ask(address, jar, "POST", path, [(value(t, "name"), value(t, "value")) for t in hidden] + list(fields.items()))
+
+def main():
+    user, books, path = sys.argv[1:4]; out = {}; bench = int(os.environ.get("BENCH", "0"))
+    cfg, seed = judge.config(str(LAB / "rebuilds/webzash"))
+    for side in ("old", "new"): judge.Side(bench, side, cfg).reset(seed)
+    for side in ("old", "new"):
+        name = f"wz{bench}{side}-app-1"
+        address = subprocess.check_output(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name], text=True).strip()
+        jar = {}
+        if user != "-": send(address, jar, "/wzusers/login", **{"data[Wzuser][username]": user, "data[Wzuser][password]": "demo1234"})
+        if books != "-": send(address, jar, "/wzusers/account", **{"data[Wzuser][wzaccount_id]": books})
+        r, body = ask(address, jar, "GET", path)
+        keep = ("content-type", "content-disposition", "location")
+        out[side] = [f"{r.status}\n"] + [f"{k}: {v}\n" for k, v in r.getheaders() if k.lower() in keep] + body.splitlines(True)
+    for side in ("old", "new"):
+        if f"--{side}" in sys.argv: return sys.stdout.writelines(out[side])
+    sys.stdout.writelines(difflib.unified_diff(out["old"], out["new"], "old", "new", n=1))
+
+main()
