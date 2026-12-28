@@ -48,6 +48,8 @@ To work on the rebuild, make `new/app` a git repository of its own somewhere els
 - **Matching visits are not enough.** 13,457 requests agreed while the rebuild let anybody sign in when the
   administrator's password was empty. Going through every known old mistake on both programs found it. Do that,
   and a security review, before the exam.
+  Rows that no page can produce, such as that password, go into a visit's `before` list
+  (`webzash/sessions/dev/stored-states.json`).
 - **A forged form often proves nothing.** Without a valid form code both programs refuse it, and that counts as
   a match. Check that a test reaches the code it is meant for.
 - **The keeper should finish before the first builder starts.** Here the last batches were locked while building

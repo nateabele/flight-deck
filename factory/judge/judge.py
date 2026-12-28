@@ -395,7 +395,8 @@ class Bench:
 
     def session(self, s, explained):
         both = lambda f: list(self.pool.map(f, self.sides))
-        self.tick(epoch(s["start"])); both(lambda x: x.reset(self.seed))
+        self.tick(epoch(s["start"])); # "before": rows no page can produce (an empty stored password, say), put into both sides alike.
+        both(lambda x: x.reset(";\n".join([self.seed.rstrip().rstrip(";"), *s.get("before", [])])))
         cmp, now, out = Compare(self.cfg), epoch(s["start"]), []
         for i, step in enumerate(s["steps"]):
             now += step.get("dt", 5); self.tick(now)
