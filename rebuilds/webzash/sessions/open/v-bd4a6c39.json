@@ -1,0 +1,418 @@
+{
+ "id": "v-bd4a6c39",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-25 11:08:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/edit/4",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "brokenlink"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "nosuchdb"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     "public"
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "1"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 537,
+   "method": "POST",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/edit/4",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "garden19"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "books2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzaccounts/edit/4",
+   "referer": "/wzaccounts/edit/4",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "garden19"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "books2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzaccounts/edit/4"
+  },
+  {
+   "dt": 77,
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "tmp13"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Garden Sales"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Café supplies für März"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "3"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "R-"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/add"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/delete/7",
+   "referer": "/entrytypes/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    6
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 25,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 54,
+   "method": "POST",
+   "path": "/entrytypes/delete/1",
+   "referer": "/entrytypes/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entrytypes/index"
+  }
+ ]
+}

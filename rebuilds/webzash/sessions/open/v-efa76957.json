@@ -1,0 +1,543 @@
+{
+ "id": "v-efa76957",
+ "kind": "agent-played",
+ "user": "alan",
+ "start": "2026-03-27 21:46:00",
+ "steps": [
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 71,
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "referer": "/reports/balancesheet",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:1",
+   "referer": "/reports/balancesheet"
+  },
+  {
+   "dt": 170,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:1/downloadcsv:true",
+   "referer": "/reports/balancesheet/options:1/opening:1"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:1/print:true",
+   "referer": "/reports/balancesheet/options:1/opening:1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:1/downloadxls:true",
+   "referer": "/reports/balancesheet/options:1/opening:1"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/reports/balancesheet/options:1/opening:1",
+   "referer": "/reports/balancesheet/options:1/opening:1",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "05-Apr-2025"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "07-Jan-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:07-Jan-2026",
+   "referer": "/reports/balancesheet/options:1/opening:1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:07-Jan-2026/downloadcsv:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:07-Jan-2026"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:07-Jan-2026",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:07-Jan-2026",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     ""
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "24-Nov-2025"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:24-Nov-2025",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:05-Apr-2025/enddate:07-Jan-2026"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:24-Nov-2025/downloadcsv:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:/enddate:24-Nov-2025"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/addrow/5",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=6",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=17",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "referer": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "01-Sep-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "6"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "3548.66"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "17"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "3548.66"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][6078730339][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][6078730339][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "O'Brien & Sons, part payment"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "referer": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "01-Sep-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "6"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "17"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "O'Brien & Sons, part payment"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    27,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=6",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=17",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 19,
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "referer": "/reports/balancesheet",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "21-Aug-2025"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "23-Feb-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:21-Aug-2025/enddate:23-Feb-2026",
+   "referer": "/reports/balancesheet"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:21-Aug-2025/enddate:23-Feb-2026/downloadcsv:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:21-Aug-2025/enddate:23-Feb-2026"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:21-Aug-2025/enddate:23-Feb-2026/downloadxls:true",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:21-Aug-2025/enddate:23-Feb-2026"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:21-Aug-2025/enddate:23-Feb-2026"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/balancesheet/options:1/opening:0/startdate:21-Aug-2025/enddate:23-Feb-2026"
+  }
+ ]
+}

@@ -8,10 +8,10 @@ the seeds were not kept, so nobody can play a visit again from the code.
 
 | | sessions | requests |
 |---|---|---|
-| open (`open/*.json`) | 111 | 3387 |
-| hidden (`hidden.enc`) | 47 | 1442 |
+| open (`open/*.json`) | 148 | 4530 |
+| hidden (`hidden.enc`) | 63 | 1984 |
 
-SHA-256 of `hidden.enc`: `48eec32af0c3e37d78071fec55f51ef3178e64a64d02dbddf91b63b96e1b0106`
+SHA-256 of `hidden.enc`: `ed0fbd2956e0c69b607baeca7216545d8f109660479fb0cedb9eeb495204c678`
 
 Every session here was replayed old against old and gave 0 differences before the split.
 
@@ -21,23 +21,23 @@ A session counts for each controller it sent a request to. A request that was re
 
 | controller | open sessions | open requests | hidden sessions | hidden requests |
 |---|---|---|---|---|
-| accounts | 40 | 86 | 20 | 45 |
-| admin | 41 | 77 | 19 | 28 |
-| dashboard | 111 | 365 | 47 | 171 |
-| entries | 76 | 625 | 37 | 259 |
-| entrytypes | 21 | 87 | 8 | 30 |
-| groups | 14 | 43 | 11 | 39 |
-| help | 7 | 11 | 4 | 4 |
-| ledgers | 54 | 245 | 21 | 93 |
-| logs | 7 | 16 | 6 | 11 |
-| reports | 55 | 321 | 18 | 97 |
-| search | 20 | 96 | 5 | 29 |
-| settings | 39 | 187 | 18 | 79 |
-| tags | 15 | 59 | 10 | 45 |
-| wzaccounts | 12 | 58 | 8 | 42 |
-| wzsettings | 6 | 28 | 4 | 8 |
-| wzsetups | 2 | 2 | 3 | 4 |
-| wzusers | 111 | 1080 | 47 | 458 |
+| accounts | 56 | 147 | 28 | 79 |
+| admin | 60 | 103 | 27 | 44 |
+| dashboard | 148 | 502 | 63 | 249 |
+| entries | 98 | 793 | 46 | 308 |
+| entrytypes | 30 | 127 | 13 | 47 |
+| groups | 24 | 72 | 15 | 52 |
+| help | 7 | 11 | 5 | 5 |
+| ledgers | 73 | 328 | 30 | 137 |
+| logs | 12 | 24 | 12 | 21 |
+| reports | 69 | 395 | 20 | 105 |
+| search | 24 | 118 | 7 | 38 |
+| settings | 51 | 233 | 24 | 90 |
+| tags | 21 | 85 | 13 | 69 |
+| wzaccounts | 26 | 114 | 13 | 68 |
+| wzsettings | 9 | 31 | 7 | 20 |
+| wzsetups | 4 | 4 | 5 | 6 |
+| wzusers | 148 | 1442 | 63 | 646 |
 
 Not covered: a fresh install (`wzsetups` is only visited when already installed), Postgres, third-party
 login, and what happens inside a page's own scripts beyond the requests they send.

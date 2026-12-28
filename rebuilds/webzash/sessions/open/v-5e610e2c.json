@@ -1,0 +1,234 @@
+{
+ "id": "v-5e610e2c",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-24 19:40:00",
+ "steps": [
+  {
+   "dt": 1497,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/ledgers/edit/12",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/12",
+   "referer": "/ledgers/edit/12",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Van Loan"
+    ],
+    [
+     "data[Ledger][code]",
+     "2500"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "2"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "9000.00"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/12"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/12",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/12",
+   "referer": "/ledgers/edit/12",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Union Tools 67"
+    ],
+    [
+     "data[Ledger][code]",
+     "2500"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "7"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "142.5"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "<script>alert(1)</script>"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/12"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/12",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/12"
+  },
+  {
+   "dt": 30,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/accounts/show"
+  }
+ ]
+}

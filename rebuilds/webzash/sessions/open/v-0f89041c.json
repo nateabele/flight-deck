@@ -1,0 +1,646 @@
+{
+ "id": "v-0f89041c",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2025-11-05 13:43:00",
+ "steps": [
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234x"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    2,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    5,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Delta Supplies"
+    ],
+    [
+     "data[Setting][address]",
+     "😀 smile"
+    ],
+    [
+     "data[Setting][email]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "KD"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "none"
+    ],
+    [
+     "data[Setting][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "Jan-01-2026"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "Dec-31-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/settings/account"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Gulf Trading"
+    ],
+    [
+     "data[Setting][address]",
+     "Cheque no 004417"
+    ],
+    [
+     "data[Setting][email]",
+     "books@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "£"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "##,###.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "Jan-01-2026"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "Dec-31-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/groups/add",
+   "referer": "/groups/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Group][name]",
+     "River Fees"
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     "16"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/add"
+  },
+  {
+   "dt": 877,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/groups/delete/22",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    38
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 242,
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Silver Services"
+    ],
+    [
+     "data[Tag][color]",
+     "936da6"
+    ],
+    [
+     "data[Tag][background]",
+     "1ad3b5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    22,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/add"
+  },
+  {
+   "dt": 39,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 608,
+   "method": "POST",
+   "path": "/tags/delete/4",
+   "referer": "/tags/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    3
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/add"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/wzaccounts/add",
+   "referer": "/wzaccounts/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "oak33"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "books2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "1"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/add"
+  },
+  {
+   "dt": 127,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/wzaccounts/delete/5",
+   "referer": "/wzaccounts/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    32,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 41,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzaccounts/delete/3",
+   "referer": "/wzaccounts/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    35,
+    0
+   ]
+  },
+  {
+   "dt": 1418,
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Star Deposit"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "19"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "3822.14"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Paid \"in full\""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    37,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/add"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 64,
+   "method": "POST",
+   "path": "/ledgers/delete/22",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    40,
+    19
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 107,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/delete/1",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    44,
+    3
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/accounts/show"
+  }
+ ]
+}

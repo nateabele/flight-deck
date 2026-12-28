@@ -313,6 +313,20 @@ class Worker {
     const { p, d } = this; const [url, set] = d.pick([['/ledgers/add', { 'Ledger.name': 'Petty Cash', 'Ledger.group_id': '6' }], ['/ledgers/add', { 'Ledger.code': '1010' }], ['/groups/add', { 'Group.name': 'Suppliers' }], ['/groups/add', { 'Group.code': 'BANK' }], ['/tags/add', { 'Tag.title': 'Audited' }], ...(this.user === 'alan' ? [] : [['/entrytypes/add', { 'Entrytype.label': 'receipt' }]]), ...(this.user === 'admin' ? [['/wzusers/add', { 'Wzuser.username': 'mary' }], ['/wzusers/add', { 'Wzuser.email': 'alan@example.com' }], ['/wzaccounts/add', { 'Wzaccount.label': 'acme2026' }], ['/wzaccounts/create', { 'Wzaccount.label': 'gulf2026' }]] : [])]);
     await p.go(url); if (!await p.has('#content form')) return; await this.form({ set }); await p.submit(); if (d.chance(.6)) { await this.form({}); await p.submit(); }
   }
+  async fieldByField() { // one form, wrong in one place after another, the way a careful tester or a very unlucky clerk would
+    const { p, d } = this, L = [['/ledgers/add', 'amce'], ['/groups/add', 'amc'], ['/tags/add', 'amc'], ['/ledgers/edit/21', 'amce'], ['/groups/edit/21', 'amc'], ['/tags/edit/2', 'amc'], ['/entrytypes/add', 'am'], ['/entrytypes/edit/6', 'am'], ['/settings/account', 'am'], ['/settings/email', 'am'], ['/settings/printer', 'am'], ['/settings/cf', 'am'], ['/wzusers/profile', 'amceg'], ['/wzusers/changepass', 'amceg'], ['/wzusers/add', 'a'], ['/wzusers/edit/3', 'a'], ['/wzaccounts/add', 'a'], ['/wzaccounts/create', 'a'], ['/wzaccounts/edit/2', 'a'], ['/wzsettings/edit', 'a'], ['/entries/add/' + d.pick(['receipt', 'payment', 'contra', 'journal']), 'amce'], ['/wzusers/register', '-']];
+    const who = { admin: 'a', mary: 'm', alan: 'c', dora: 'e', gus: 'g' }[this.user] || '-', url = d.pick(L.filter(x => x[1].includes(who)))[0];
+    const TAKEN = { name: d.pick(['Petty Cash', 'Assets', 'Receipt', 'Suppliers', 'Bank Accounts']), code: d.pick(['1010', 'BANK', 'S001']), title: 'Audited', username: 'mary', email: 'alan@example.com', label: url.includes('wzacc') ? 'gulf2026' : 'receipt', db_database: 'books1' };
+    await p.go(url); if (!await p.has('#content form')) return;
+    const names = d.some((await p.fields()).map(f => f.name), d.int(5, 10));
+    for (const name of names) {
+      if (p.full()) return; if (!p.path().startsWith(url) || !await p.has('#content form')) await p.go(url);
+      const f = (await p.fields()).find(x => x.name === name); if (!f) continue; const n = name.split('.').pop();
+      const v = TAKEN[n] && d.chance(.4) ? TAKEN[n] : f.type.startsWith('select') || f.type === 'radio' ? d.pick(['', '99', 'abc', '-1', '1'.repeat(19), '1']) : f.type === 'checkbox' ? d.chance(.5) : d.chance(.35) ? '' : d.chance(.3) ? d.pick(['x'.repeat(300), '9'.repeat(30), '70000', '-5', '1.5']) : this.value(f, true);
+      if (url.startsWith('/entries')) await this.fillEntry(url.split('/').pop()); else await this.form({ all: d.chance(.8) });
+      await p.fill({ [name]: v }, { forge: true }); await p.submit();
+    }
+  }
   async trespass() { // pages this person may not open, or may
     const { d, p } = this; if (d.chance(.6)) await p.go(d.pick(['/dashboard', '/entries/index', '/accounts/show']));
     for (const u of d.some(['/entrytypes/index', '/tags/index', '/settings/index', '/settings/account', '/settings/cf', '/settings/email', '/settings/printer', '/settings/lock', '/settings/backup', '/logs/index', '/logs/clear', '/reports/index', '/reports/balancesheet', '/reports/reconciliation', '/admin/index', '/wzusers/index', '/wzusers/add', '/wzaccounts/index', '/wzaccounts/create', '/wzsettings/edit', '/search', '/entries/add/receipt', '/ledgers/add', '/groups/add', '/entrytypes/add', '/tags/add', '/wzusers/edit/1', '/groups/edit/17', '/ledgers/edit/3'], d.int(2, 5))) await p.go(u);
@@ -357,7 +371,7 @@ const JOBS = {
   addEntry: ['amce', 14], editEntry: ['amce', 9], deleteEntry: ['amc', 7], viewEntries: ['amceg', 7], rowTools: ['amceg', 4], listEntries: ['amceg', 4], twoTabs: ['amc', 2], chart: ['amceg', 3], ledger: ['amce', 9], group: ['amc', 6], tags: ['amc', 6], entrytypes: ['am', 5], useNewType: ['am', 2],
   statement: ['amc', 7], trial: ['amc', 4], ledgerReport: ['amc', 6], reconcile: ['amc', 7], search: ['amce', 7], accountSettings: ['am', 6], mailSettings: ['am', 4], printer: ['am', 3], lock: ['am', 4], backup: ['am', 1], newYear: ['am', 6], logs: ['am', 4],
   users: ['a', 14], books: ['a', 15], site: ['a', 7], sysinfo: ['a', 2], setupAgain: ['amceg-', 1.6], profile: ['amceg', 3], changePassword: ['amceg', 2], register: ['-', 5], resend: ['-', 3], forgot: ['-', 4], wrongLogins: ['-', 4],
-  trespass: ['amceg', 4], stale: ['amceg', 4], wander: ['amceg', 4], dashboard: ['amceg', 2], nameTaken: ['amc', 5], refusals: ['mceg', 9], removals: ['amc', 8], lunch: ['amceg', 1.5], switchBooks: ['amcg', 2],
+  trespass: ['amceg', 4], stale: ['amceg', 4], wander: ['amceg', 4], dashboard: ['amceg', 2], nameTaken: ['amc', 5], fieldByField: ['amceg-', 12], refusals: ['mceg', 9], removals: ['amc', 8], lunch: ['amceg', 1.5], switchBooks: ['amcg', 2],
 };
 const WHO = { admin: ['a', 40, [1, 1, 2, 2, 3]], mary: ['m', 26, [1, 1, 1, 2, 3]], alan: ['c', 20, [1, 1, 2]], dora: ['e', 12, [1]], gus: ['g', 9, [1, 1, 3]], '': ['-', 9, []] };
 
@@ -367,7 +381,7 @@ async function visit(p, dice, used = {}) {
   w.tags = () => w.listed('tags'); w.entrytypes = () => w.listed('entrytypes');
   await p.type(dice.pick(['/', '/wzusers/login', '/dashboard']));
   if (user) { await w.login(user); if (dice.chance(.93)) await w.choose(dice.pick(books)); }
-  const mine = Object.keys(JOBS).filter(j => JOBS[j][0].includes(who)), themes = dice.some(mine, dice.int(4, 9)); if (who === 'a') themes.push(dice.pick(['users', 'users', 'books', 'site'])); if (who !== '-') themes.push(dice.pick(mine.filter(j => /ledger$|group|tags|entrytypes|Entr/.test(j)))); if (dice.chance(.6)) themes.push(...['refusals', 'removals', 'setupAgain'].filter(j => mine.includes(j) && dice.chance(.7))); // people do a few kinds of thing in one sitting
+  const mine = Object.keys(JOBS).filter(j => JOBS[j][0].includes(who)), themes = dice.some(mine, dice.int(4, 9)); if (who === 'a') themes.push(dice.pick(['users', 'users', 'books', 'site'])); if (who !== '-') themes.push(dice.pick(mine.filter(j => /ledger$|group|tags|entrytypes|Entr/.test(j)))); if (dice.chance(.6)) themes.push(...['refusals', 'removals', 'setupAgain', 'fieldByField'].filter(j => mine.includes(j) && dice.chance(.7))); // people do a few kinds of thing in one sitting
   while (!p.full()) {
     const job = dice.weighted((dice.chance(.85) ? themes : mine).map(j => [j, JOBS[j][1] / (1 + (done.filter(x => x === j).length)) / Math.sqrt(1 + (used[j] || 0))]));
     const n = p.requests; done.push(job); try { await w[job](); } catch (e) { if (process.env.LOUD) console.error(job, e.message.split('\n')[0]); }

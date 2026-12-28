@@ -1,0 +1,219 @@
+{
+ "id": "v-d3985a13",
+ "kind": "agent-played",
+ "user": "dora",
+ "start": "2026-04-02 18:51:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1901,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Unused Expense"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "14"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     ""
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/reports/ledgerentries",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/ledgers/edit/21"
+  }
+ ]
+}

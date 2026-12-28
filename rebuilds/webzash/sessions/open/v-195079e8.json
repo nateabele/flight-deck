@@ -1,0 +1,766 @@
+{
+ "id": "v-195079e8",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-29 14:34:00",
+ "steps": [
+  {
+   "dt": 168,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 735,
+   "method": "GET",
+   "path": "/wzaccounts/create",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzaccounts/create",
+   "referer": "/wzaccounts/create",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "new45"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Harbour Rent"
+    ],
+    [
+     "data[Wzaccount][address]",
+     "Correction of wrong posting"
+    ],
+    [
+     "data[Wzaccount][email]",
+     "oak49@example.com"
+    ],
+    [
+     "data[Wzaccount][currency_symbol]",
+     "£"
+    ],
+    [
+     "data[Wzaccount][currency_format]",
+     "##,###.##"
+    ],
+    [
+     "data[Wzaccount][decimal_places]",
+     "2"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Jan-2027"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Dec-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "y27_"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/create"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/logs"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/logs"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 138,
+   "method": "GET",
+   "path": "/wzaccounts/create",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 23,
+   "method": "POST",
+   "path": "/wzaccounts/create",
+   "referer": "/wzaccounts/create",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     ""
+    ],
+    [
+     "data[Wzaccount][name]",
+     ""
+    ],
+    [
+     "data[Wzaccount][address]",
+     ""
+    ],
+    [
+     "data[Wzaccount][email]",
+     ""
+    ],
+    [
+     "data[Wzaccount][currency_symbol]",
+     ""
+    ],
+    [
+     "data[Wzaccount][currency_format]",
+     "none"
+    ],
+    [
+     "data[Wzaccount][decimal_places]",
+     "2"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     ""
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/wzaccounts/create",
+   "referer": "/wzaccounts/create",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "new27"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Prime Repairs 29"
+    ],
+    [
+     "data[Wzaccount][address]",
+     "a_b%c"
+    ],
+    [
+     "data[Wzaccount][email]",
+     "coral75@example.com"
+    ],
+    [
+     "data[Wzaccount][currency_symbol]",
+     ""
+    ],
+    [
+     "data[Wzaccount][currency_format]",
+     "###,###.##"
+    ],
+    [
+     "data[Wzaccount][decimal_places]",
+     "3"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Jan-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Dec-2026"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/create"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "6"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/reports/balancesheet"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    30,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/edit/8",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/edit/8",
+   "referer": "/wzusers/edit/8",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "Robert'); DROP TABLE x;--"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Gone Person"
+    ],
+    [
+     "data[Wzuser][email]",
+     "gone@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "manager"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    34,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/edit/8"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/edit/8",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Garden Supplies"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "13"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "4419.34"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Correction of wrong posting"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    38,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/ledgers/delete/22",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    41,
+    24
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 40,
+   "method": "GET",
+   "path": "/logs/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/logs/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/logs/index"
+  }
+ ]
+}

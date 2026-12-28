@@ -1,0 +1,528 @@
+{
+ "id": "v-819b472d",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-21 12:37:00",
+ "steps": [
+  {
+   "dt": 761,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 98,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 47,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/entries/edit/salesinv/45",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=6",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/salesinv/45"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/salesinv/45"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/entries/edit/salesinv/45",
+   "referer": "/entries/edit/salesinv/45",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entry][number]",
+     "12"
+    ],
+    [
+     "data[Entry][date]",
+     "Mar-11-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "6"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     ""
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "202201.120"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "O'Brien \"rush\" order"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=6",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/salesinv/45"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/salesinv/45"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/edit/salesinv/45",
+   "referer": "/entries/edit/salesinv/45",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "12"
+    ],
+    [
+     "data[Entry][date]",
+     "Mar-11-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "6"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     ""
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "202201.120"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "O'Brien \"rush\" order"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=6",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/salesinv/45"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/salesinv/45"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/edit/salesinv/45"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/entries/index/tag:3",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/download/29",
+   "referer": "/entries/index/tag:3"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/create",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 45,
+   "method": "POST",
+   "path": "/wzaccounts/create",
+   "referer": "/wzaccounts/create",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "new57"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Delta Tools"
+    ],
+    [
+     "data[Wzaccount][address]",
+     "line one\r\nline two\r\nline three"
+    ],
+    [
+     "data[Wzaccount][email]",
+     "summit93@example.com"
+    ],
+    [
+     "data[Wzaccount][currency_symbol]",
+     "Rs."
+    ],
+    [
+     "data[Wzaccount][currency_format]",
+     "none"
+    ],
+    [
+     "data[Wzaccount][decimal_places]",
+     "2"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Jan-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Dec-2026"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/create"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/reports/balancesheet"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    28,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/sort:number/direction:asc",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index/sort:number/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index/sort:number/direction:asc"
+  }
+ ]
+}

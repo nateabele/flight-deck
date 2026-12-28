@@ -1,0 +1,443 @@
+{
+ "id": "v-d78d5caa",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-15 07:51:00",
+ "steps": [
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     "13-Sep-2024"
+    ],
+    [
+     "data[Report][enddate]",
+     "05-May-2027"
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027",
+   "referer": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "360"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "356"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     "24-Feb-2026"
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "325"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     "23-Mar-2026"
+    ],
+    [
+     "data[ReportRec][3][id]",
+     "310"
+    ],
+    [
+     "data[ReportRec][3][recdate]",
+     "yesterday"
+    ],
+    [
+     "data[ReportRec][4][id]",
+     "307"
+    ],
+    [
+     "data[ReportRec][4][recdate]",
+     "31-Jan-2026"
+    ],
+    [
+     "data[ReportRec][5][id]",
+     "300"
+    ],
+    [
+     "data[ReportRec][5][recdate]",
+     "29-Sep-2025"
+    ],
+    [
+     "data[ReportRec][6][id]",
+     "268"
+    ],
+    [
+     "data[ReportRec][6][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][7][id]",
+     "264"
+    ],
+    [
+     "data[ReportRec][7][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][8][id]",
+     "255"
+    ],
+    [
+     "data[ReportRec][8][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][9][id]",
+     "216"
+    ],
+    [
+     "data[ReportRec][9][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    1
+   ]
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027/page:3",
+   "referer": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027/page:3",
+   "referer": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027/page:3",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "40"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     "12-Mar-2026"
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "21"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "11"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    1
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/page:2/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027",
+   "referer": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027/page:3"
+  },
+  {
+   "dt": 100,
+   "method": "POST",
+   "path": "/reports/reconciliation/page:2/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027",
+   "referer": "/reports/reconciliation/page:2/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "184"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "179"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "143"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][3][id]",
+     "110"
+    ],
+    [
+     "data[ReportRec][3][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][4][id]",
+     "102"
+    ],
+    [
+     "data[ReportRec][4][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][5][id]",
+     "86"
+    ],
+    [
+     "data[ReportRec][5][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][6][id]",
+     "75"
+    ],
+    [
+     "data[ReportRec][6][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][7][id]",
+     "74"
+    ],
+    [
+     "data[ReportRec][7][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][8][id]",
+     "56"
+    ],
+    [
+     "data[ReportRec][8][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][9][id]",
+     "50"
+    ],
+    [
+     "data[ReportRec][9][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    1
+   ]
+  },
+  {
+   "dt": 1313,
+   "method": "GET",
+   "path": "/reports/reconciliation/page:3/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027",
+   "referer": "/reports/reconciliation/page:2/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027/print:true",
+   "referer": "/reports/reconciliation/page:3/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027"
+  },
+  {
+   "dt": 178,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027/downloadxls:true",
+   "referer": "/reports/reconciliation/page:3/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027"
+  },
+  {
+   "dt": 157,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/reports/reconciliation/page:3/ledgerid:1/options:1/showall:0/startdate:13-Sep-2024/enddate:05-May-2027"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 51,
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/trialbalance"
+  }
+ ]
+}

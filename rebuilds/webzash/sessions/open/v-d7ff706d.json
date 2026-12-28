@@ -1,0 +1,367 @@
+{
+ "id": "v-d7ff706d",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-12 12:23:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 54,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 75,
+   "method": "POST",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "star17"
+    ],
+    [
+     "data[Wzuser][password]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Prime Repairs"
+    ],
+    [
+     "data[Wzuser][email]",
+     "prime45@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/add"
+  },
+  {
+   "dt": 125,
+   "method": "GET",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     ""
+    ],
+    [
+     "data[Wzuser][password]",
+     ""
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<script>alert(1)</script>"
+    ],
+    [
+     "data[Wzuser][email]",
+     ""
+    ],
+    [
+     "data[Wzuser][status]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/wzusers/add",
+   "referer": "/wzusers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "oak28"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-River2"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Prime Sales"
+    ],
+    [
+     "data[Wzuser][email]",
+     "garden51@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "dataentry"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin"
+  },
+  {
+   "dt": 27,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  }
+ ]
+}

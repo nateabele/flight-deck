@@ -1,0 +1,489 @@
+{
+ "id": "v-4170402a",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-09 20:57:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 163,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 178,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Acme & Co"
+    ],
+    [
+     "data[Setting][address]",
+     "12 Harbour St, Springfield"
+    ],
+    [
+     "data[Setting][email]",
+     "ü@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "£"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "###,###.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "01-Apr-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "31-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 93,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     ""
+    ],
+    [
+     "data[Setting][address]",
+     "<script>alert(1)</script>"
+    ],
+    [
+     "data[Setting][email]",
+     "coral3@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "£"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "###,###.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "01-Apr-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "31-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Setting][name]",
+     ""
+    ],
+    [
+     "data[Setting][address]",
+     "<script>alert(1)</script>"
+    ],
+    [
+     "data[Setting][email]",
+     "coral3@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "£"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "###,###.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "01-Apr-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "31-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=15",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=18",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/entries/add/salesinv",
+   "referer": "/entries/add/salesinv",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "32154"
+    ],
+    [
+     "data[Entry][date]",
+     "24-Apr-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "8492.36"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "15"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "954.36"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "3626"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][3][cr_amount]",
+     "3912"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "  spaces around  "
+    ],
+    [
+     "data[Entry][tag_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "dt": 1374,
+   "method": "POST",
+   "path": "/groups/add",
+   "referer": "/groups/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Group][name]",
+     "Silver Services"
+    ],
+    [
+     "data[Group][code]",
+     "4897"
+    ],
+    [
+     "data[Group][parent_id]",
+     "2"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    22,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/add"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 73,
+   "method": "POST",
+   "path": "/groups/delete/22",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    21
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 119,
+   "method": "GET",
+   "path": "/logs/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/logs/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/logs/index"
+  }
+ ]
+}

@@ -1,0 +1,357 @@
+{
+ "id": "v-fd22c766",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-02 14:00:00",
+ "steps": [
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 26,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1247,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/edit/8",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzusers/edit/8",
+   "referer": "/wzusers/edit/8",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gone"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Silver Travel"
+    ],
+    [
+     "data[Wzuser][email]",
+     "gone@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "0"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "1"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "4"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/edit/8"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/wzusers/edit/8",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 51,
+   "method": "POST",
+   "path": "/wzusers/edit/8",
+   "referer": "/wzusers/edit/8",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gone"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Silver Travel"
+    ],
+    [
+     "data[Wzuser][email]",
+     "gone@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "0"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "4"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/edit/8"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 103,
+   "method": "POST",
+   "path": "/entries/add/contra",
+   "referer": "/entries/add/contra",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "Mar-02-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][0][cr_amount]",
+     "142.500"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "142.5"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Café supplies für März"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/contra"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}

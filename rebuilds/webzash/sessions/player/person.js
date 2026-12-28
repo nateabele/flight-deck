@@ -72,8 +72,8 @@ class Person {
   }
 
   // {"Tag.title": "x"} fills data[Tag][title]; true/false ticks a box; a list chooses several.
-  async fill(values) {
-    await this.page.evaluate(values => {
+  async fill(values, { forge = false } = {}) {
+    await this.page.evaluate(([values, forge]) => {
       for (const [k, v] of Object.entries(values)) {
         const name = 'data' + k.split('.').map(x => `[${x}]`).join('');
         const all = [...document.getElementsByName(name), ...document.getElementsByName(name + '[]')].filter(e => e.type !== 'hidden');
@@ -81,11 +81,12 @@ class Person {
         for (const e of all) {
           if (e.type === 'checkbox') { const on = Array.isArray(v) ? v.map(String).includes(e.value) : !!v; if (e.checked !== on) { e.checked = on; fire(e); } }
           else if (e.type === 'radio') { if (e.value === String(v)) { e.checked = true; fire(e); } }
-          else if (e.tagName === 'SELECT') { const want = (Array.isArray(v) ? v : [v]).map(String); for (const o of e.options) o.selected = want.includes(o.value); fire(e); }
+          else if (e.tagName === 'SELECT') { const want = (Array.isArray(v) ? v : [v]).map(String); if (forge && v !== '' && ![...e.options].some(o => want.includes(o.value))) e.add(new Option('?', want[0])); // as someone would with the browser's own tools
+            for (const o of e.options) o.selected = want.includes(o.value); fire(e); }
           else { e.value = v; fire(e); }
         }
       }
-    }, values).catch(() => {});
+    }, [values, forge]).catch(() => {});
     await this.idle();
   }
   fields() { // what the main form offers

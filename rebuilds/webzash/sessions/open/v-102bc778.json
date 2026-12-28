@@ -1,0 +1,567 @@
+{
+ "id": "v-102bc778",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2025-12-07 08:03:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 168,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 148,
+   "method": "GET",
+   "path": "/groups/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/groups/edit/21",
+   "referer": "/groups/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Empty Group"
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     "20"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/groups/edit/21",
+   "referer": "/groups/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Empty Group"
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     "20"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/edit/21"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/wzaccounts/delete/4",
+   "referer": "/wzaccounts/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    2
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 176,
+   "method": "POST",
+   "path": "/wzusers/delete/3",
+   "referer": "/wzusers/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    1
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Setting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Setting][email_port]",
+     "25"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Setting][email_username]",
+     "prime24@example.com"
+    ],
+    [
+     "data[Setting][email_password]",
+     "pw-Quick8"
+    ],
+    [
+     "data[Setting][email_from]",
+     "Garden Rent"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 35,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Setting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Setting][email_port]",
+     "25"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Setting][email_username]",
+     "prime24@example.com"
+    ],
+    [
+     "data[Setting][email_password]",
+     "pw-Quick8"
+    ],
+    [
+     "data[Setting][email_from]",
+     "Garden Rent"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    23,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Setting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Setting][email_port]",
+     "25"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Setting][email_username]",
+     "union71@example.com"
+    ],
+    [
+     "data[Setting][email_password]",
+     "pw-River6"
+    ],
+    [
+     "data[Setting][email_from]",
+     "Union Services 33"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    26,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/delete/3",
+   "referer": "/wzusers/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    1
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/wzusers/delete/3"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "journal"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    31,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:journal",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:journal/sort:tag_id/direction:asc",
+   "referer": "/entries/index/show:journal"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/delete/journal/25",
+   "referer": "/entries/index/show:journal/sort:tag_id/direction:asc",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    34,
+    3
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:journal/sort:tag_id/direction:asc",
+   "referer": "/entries/index/show:journal/sort:tag_id/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Metro Insurance"
+    ],
+    [
+     "data[Tag][color]",
+     "7b7776"
+    ],
+    [
+     "data[Tag][background]",
+     "7f1774"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    37,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/tags/delete/4",
+   "referer": "/tags/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    40,
+    1
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/index"
+  }
+ ]
+}
