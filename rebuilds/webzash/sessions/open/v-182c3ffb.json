@@ -1,0 +1,362 @@
+{
+ "id": "v-182c3ffb",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-21 15:53:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/settings/printer"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/printer"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "0"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     "0.25"
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "8.27"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "11.69"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     "1.5"
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "T"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/printer"
+  },
+  {
+   "dt": 72,
+   "method": "GET",
+   "path": "/wzaccounts/create"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/edit/1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/wzaccounts/update"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/wzusers/edit/3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 161,
+   "method": "GET",
+   "path": "/wzusers/resetpass/userid:2"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/sysinfo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    37,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/settings/printer"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/search"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/search"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/settings/index"
+  }
+ ]
+}

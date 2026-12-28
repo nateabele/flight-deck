@@ -1,0 +1,694 @@
+{
+ "id": "v-ae50b4ad",
+ "kind": "agent-played",
+ "user": "visitor",
+ "start": "2025-11-08 08:59:00",
+ "steps": [
+  {
+   "dt": 1275,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 67,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-Union2"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Garden Loan 17"
+    ],
+    [
+     "data[Wzuser][email]",
+     "prime15@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    2,
+    0
+   ]
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "coral43"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw97751"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Summit Tools"
+    ],
+    [
+     "data[Wzuser][email]",
+     "coral43@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/wzusers/resend"
+  },
+  {
+   "dt": 59,
+   "method": "POST",
+   "path": "/wzusers/resend",
+   "referer": "/wzusers/resend",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "coral43"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 733,
+   "method": "GET",
+   "path": "/wzusers/verify?u=coral43&k={{mail:0:0}}"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/verify?u=coral43&k={{mail:0:0}}"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "coral43"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw97751x"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 29,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "coral43"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw97751"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/wzusers/register"
+  },
+  {
+   "dt": 165,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-Delta8"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "North Tools 88"
+    ],
+    [
+     "data[Wzuser][email]",
+     "coral42@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     ""
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Harbour Repairs"
+    ],
+    [
+     "data[Wzuser][email]",
+     "coral42@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "blue67"
+    ],
+    [
+     "data[Wzuser][password]",
+     ""
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Harbour Repairs"
+    ],
+    [
+     "data[Wzuser][email]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "silver73"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-Metro2"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "&amp; &lt;"
+    ],
+    [
+     "data[Wzuser][email]",
+     "union9@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 839,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     ""
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-Delta3"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Garden Rent"
+    ],
+    [
+     "data[Wzuser][email]",
+     "metro21@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    23,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "silver94"
+    ],
+    [
+     "data[Wzuser][password]",
+     " "
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Coral Services"
+    ],
+    [
+     "data[Wzuser][email]",
+     "coral33@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "coral82"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-River4"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "-1"
+    ],
+    [
+     "data[Wzuser][email]",
+     "metro91@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "north76"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-Blue85"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Prime Insurance"
+    ],
+    [
+     "data[Wzuser][email]",
+     "<b>@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    28,
+    0
+   ]
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "waiting"
+    ],
+    [
+     "data[Wzuser][password]",
+     "Demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    30,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "waiting"
+    ],
+    [
+     "data[Wzuser][password]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    31,
+    0
+   ]
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "waiting"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    32,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 91,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/forgot",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/forgot",
+   "referer": "/wzusers/forgot",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    37,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/forgot",
+   "referer": "/wzusers/forgot",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "gus@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    38,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/forgot"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "{{mail:5:0}}"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    40,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  }
+ ]
+}

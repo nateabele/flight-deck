@@ -1,0 +1,495 @@
+{
+ "id": "v-416538e9",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-11 17:30:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/settings/cf",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "next74"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Robert'); DROP TABLE x;--"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/settings/cf"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "next74"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Garden Tools 63"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 355,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/settings/cf"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 147,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/wzusers/delete/2",
+   "referer": "/wzusers/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    5
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 119,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/settings/cf",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "next71"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Oak Services 63"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "Y-M-d|yy-M-dd"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/wzusers/resetpass/userid:3",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/wzusers/resetpass/userid:3",
+   "referer": "/wzusers/resetpass/userid:3",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "pw-North4"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    27,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/resetpass/userid:3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/index"
+  }
+ ]
+}

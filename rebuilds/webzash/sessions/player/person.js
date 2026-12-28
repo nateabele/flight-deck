@@ -79,7 +79,7 @@ class Person {
         const all = [...document.getElementsByName(name), ...document.getElementsByName(name + '[]')].filter(e => e.type !== 'hidden');
         const fire = e => window.jQuery ? jQuery(e).trigger('change') : e.dispatchEvent(new Event('change', { bubbles: true }));
         for (const e of all) {
-          if (e.type === 'checkbox') { const on = Array.isArray(v) ? v.map(String).includes(e.value) : !!v; if (e.checked !== on) { e.checked = on; fire(e); } }
+          if (e.type === 'checkbox') { if (forge && v === '7') e.value = v; const on = Array.isArray(v) ? v.map(String).includes(e.value) : !!v; if (e.checked !== on) { e.checked = on; fire(e); } }
           else if (e.type === 'radio') { if (e.value === String(v)) { e.checked = true; fire(e); } }
           else if (e.tagName === 'SELECT') { const want = (Array.isArray(v) ? v : [v]).map(String); if (forge && v !== '' && ![...e.options].some(o => want.includes(o.value))) e.add(new Option('?', want[0])); // as someone would with the browser's own tools
             for (const o of e.options) o.selected = want.includes(o.value); fire(e); }

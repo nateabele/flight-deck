@@ -1,0 +1,553 @@
+{
+ "id": "v-2a913c61",
+ "kind": "agent-played",
+ "user": "visitor",
+ "start": "2026-05-04 16:27:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 96,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    2,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "Demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo12345"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    5,
+    0
+   ]
+  },
+  {
+   "dt": 98,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo12345"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 103,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 817,
+   "method": "GET",
+   "path": "/wzusers/forgot",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 415,
+   "method": "POST",
+   "path": "/wzusers/forgot",
+   "referer": "/wzusers/forgot",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "nobody"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/forgot",
+   "referer": "/wzusers/forgot",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "gus@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/forgot"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "{{mail:0:0}}"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     ""
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "longenough"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/changepass"
+  },
+  {
+   "dt": 1445,
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "{{mail:0:0}}"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "<b>x</b>"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/changepass"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/changepass"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "{{mail:0:0}}"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "<b>x</b>"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "star47"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw52549"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Quick Sales 60"
+    ],
+    [
+     "data[Wzuser][email]",
+     "star47@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "star47"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw52549"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 3766,
+   "method": "GET",
+   "path": "/wzusers/verify?u=star47&k={{mail:2:0}}"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/verify?u=star47&k={{mail:2:0}}"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "star47"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw52549"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    36,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  }
+ ]
+}

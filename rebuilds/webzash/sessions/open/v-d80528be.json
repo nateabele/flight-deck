@@ -1,0 +1,707 @@
+{
+ "id": "v-d80528be",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-21 18:16:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1421,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 83,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     "23-Oct-2025"
+    ],
+    [
+     "data[Report][enddate]",
+     "13-Jun-2025"
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:23-Oct-2025/enddate:13-Jun-2025",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:23-Oct-2025/enddate:13-Jun-2025/downloadcsv:true",
+   "referer": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:23-Oct-2025/enddate:13-Jun-2025"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:23-Oct-2025/enddate:13-Jun-2025/print:true",
+   "referer": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:23-Oct-2025/enddate:13-Jun-2025"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:23-Oct-2025/enddate:13-Jun-2025/downloadxls:true",
+   "referer": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:23-Oct-2025/enddate:13-Jun-2025"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/ledgers/edit/21"
+  },
+  {
+   "dt": 499,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Star Insurance"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "8"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "5053.04"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Cheque no 004417"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Harbour Tools"
+    ],
+    [
+     "data[Ledger][code]",
+     "X9921"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "13"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "93.93"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "tab\there"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 22,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Star Deposit 70"
+    ],
+    [
+     "data[Ledger][code]",
+     "C6357"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "abc"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "37996.13"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "O'Brien & Sons, part payment"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Metro Rent"
+    ],
+    [
+     "data[Ledger][code]",
+     "C3051"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "2"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "7266.62"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Fuel and tolls"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Quick Travel 38"
+    ],
+    [
+     "data[Ledger][code]",
+     "S001"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "8"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "383.5"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Café supplies für März"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    23,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Petty Cash"
+    ],
+    [
+     "data[Ledger][code]",
+     "A9486"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "5"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "4635"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Rent for March"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Coral Services"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "7"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     ""
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Cheque no 004417"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/entrytypes/add"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 301,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/edit/17"
+  },
+  {
+   "dt": 72,
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "dt": 47,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Union Sales 61"
+    ],
+    [
+     "data[Tag][color]",
+     "5c3ff1"
+    ],
+    [
+     "data[Tag][background]",
+     "bca5e3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/tags/delete/4",
+   "referer": "/tags/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    36,
+    3
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 116,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/tags/delete/1",
+   "referer": "/tags/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    39,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/logs/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/logs/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/logs/index"
+  }
+ ]
+}

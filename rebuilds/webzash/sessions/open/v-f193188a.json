@@ -1,0 +1,319 @@
+{
+ "id": "v-f193188a",
+ "kind": "agent-played",
+ "user": "dora",
+ "start": "2025-10-02 14:19:00",
+ "steps": [
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:1e3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/entries/view/receipt/1e3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/resetpass/userid:1e3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/verify"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/verify"
+  },
+  {
+   "dt": 138,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/12",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/ledgers/edit/12",
+   "referer": "/ledgers/edit/12",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Van Loan"
+    ],
+    [
+     "data[Ledger][code]",
+     " "
+    ],
+    [
+     "data[Ledger][group_id]",
+     "10"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "9000.00"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "<b>bold</b>"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/12"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/12",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 73,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/ledgers/edit/12"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     ""
+    ],
+    [
+     "data[Wzuser][email]",
+     "dora@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     ""
+    ],
+    [
+     "data[Wzuser][email]",
+     "dora@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  }
+ ]
+}

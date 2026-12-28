@@ -1,0 +1,1014 @@
+{
+ "id": "v-1b19dcdf",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2025-10-07 08:48:00",
+ "steps": [
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 87,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/search"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/search",
+   "referer": "/search",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "0"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     ""
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     "Jan-06-2026"
+    ],
+    [
+     "data[Search][todate]",
+     "Mar-13-2026"
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][narration]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Jan-06-2026/todate:Mar-13-2026/tag_ids:0/narration:",
+   "referer": "/search"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/entries/view/journal/5",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Jan-06-2026/todate:Mar-13-2026/tag_ids:0/narration:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Jan-06-2026/todate:Mar-13-2026/tag_ids:0/narration:",
+   "referer": "/search"
+  },
+  {
+   "dt": 13,
+   "method": "POST",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Jan-06-2026/todate:Mar-13-2026/tag_ids:0/narration:",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Jan-06-2026/todate:Mar-13-2026/tag_ids:0/narration:",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "18"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "0"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     ""
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     "Mar-13-2026"
+    ],
+    [
+     "data[Search][todate]",
+     "Mar-14-2026"
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][narration]",
+     "Façade"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:18/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Mar-13-2026/todate:Mar-14-2026/tag_ids:0/narration:Fa%C3%A7ade",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Jan-06-2026/todate:Mar-13-2026/tag_ids:0/narration:"
+  },
+  {
+   "dt": 145,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:18/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Mar-13-2026/todate:Mar-14-2026/tag_ids:0/narration:Fa%C3%A7ade/sort:entrytype_id/direction:asc",
+   "referer": "/search/index/search:1/ledger_ids:18/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:Mar-13-2026/todate:Mar-14-2026/tag_ids:0/narration:Fa%C3%A7ade"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Star Sales"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "drcr"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "100"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Mail"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "river74@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-North2"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Harbour Fees"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "100"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Mail"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "blue96@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "ab"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Harbour Services"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Quick Fees 70"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "toby"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "union57@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Coral2"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Summit Supplies"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzsettings/edit"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/wzsettings/edit",
+   "referer": "/admin/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "Quick Loan"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "drcr"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "50"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "abc"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "quick96@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Quick2"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "River Travel"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    23,
+    0
+   ]
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/wzsettings/edit",
+   "referer": "/wzsettings/edit",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzsetting][sitename]",
+     "River Insurance 95"
+    ],
+    [
+     "data[Wzsetting][drcr_toby]",
+     "-1"
+    ],
+    [
+     "data[Wzsetting][enable_logging]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][row_count]",
+     "10"
+    ],
+    [
+     "data[Wzsetting][user_registration]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][admin_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_verification]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_protocol]",
+     "Mail"
+    ],
+    [
+     "data[Wzsetting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Wzsetting][email_port]",
+     "25"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Wzsetting][email_tls]",
+     "1"
+    ],
+    [
+     "data[Wzsetting][email_username]",
+     "blue70@example.com"
+    ],
+    [
+     "data[Wzsetting][email_password]",
+     "pw-Summit"
+    ],
+    [
+     "data[Wzsetting][email_from]",
+     "Coral Travel"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "dt": 76,
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 153,
+   "method": "GET",
+   "path": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=21",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/entries/add/memo",
+   "referer": "/entries/add/memo",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "Feb-23-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1.000"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "21"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1,250.00"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "a_b%c"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=21",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=20",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=19",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/memo",
+   "referer": "/entries/add/memo",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "Mar-03-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "8174.802"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "20"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "245.022"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "19"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "7929.78"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "नमस्ते payment"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}

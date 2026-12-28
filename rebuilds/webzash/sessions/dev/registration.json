@@ -1,0 +1,808 @@
+{
+ "id": "dev-registration",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzusers/profile"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/first"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/register"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     ""
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw12"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     ""
+    ],
+    [
+     "data[Wzuser][email]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "MARY"
+    ],
+    [
+     "data[Wzuser][password]",
+     "éé"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<b>N</b> & \"q\""
+    ],
+    [
+     "data[Wzuser][email]",
+     "mary@example.com"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "new one&co"
+    ],
+    [
+     "data[Wzuser][password]",
+     "abc"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "New One"
+    ],
+    [
+     "data[Wzuser][email]",
+     "n1@example.com"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw12"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    ],
+    [
+     "data[Wzuser][email]",
+     "zoë@example.com"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "  "
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw12"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email]",
+     "a@b"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "new one&co"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw12"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<i>Zoë</i> O'Neil"
+    ],
+    [
+     "data[Wzuser][email]",
+     "n1@example.com"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/verify?u=new+one%26co&k={{mail:0:0}}"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/register"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "0"
+    ],
+    [
+     "data[Wzuser][password]",
+     "  12"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email]",
+     "n2@example.com"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/register"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "late"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw12"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Late"
+    ],
+    [
+     "data[Wzuser][email]",
+     "n3@example.com"
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/register"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "late"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw12"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Late"
+    ],
+    [
+     "data[Wzuser][email]",
+     "n3@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/resend"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/resend",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/resend",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "<b>nobody</b>"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/resend",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "newbie@example.com"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/resend",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "gone"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/resend",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "newbie"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/verify"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/verify?u=newbie"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/verify?u=0&k=0"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/verify?u=newbie&k=wrong"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/verify?u[]=newbie&u[]=waiting&k[]=8332978fd314bd2512bc035b51109e9972cd9e1d"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "newbie"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/first",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     ""
+    ],
+    [
+     "data[Wzuser][email]",
+     ""
+    ],
+    [
+     "data[Wzuser][default_account]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Né <u>w</u>"
+    ],
+    [
+     "data[Wzuser][email]",
+     "MARY@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Né <u>w</u>"
+    ],
+    [
+     "data[Wzuser][email]",
+     "newbie@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "77"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Newbie"
+    ],
+    [
+     "data[Wzuser][email]",
+     "newbie@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "-1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Newbie"
+    ],
+    [
+     "data[Wzuser][email]",
+     "Newbie@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/verify?u=newbie&k=8332978fd314bd2512bc035b51109e9972cd9e1d"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Alan"
+    ],
+    [
+     "data[Wzuser][email]",
+     "alan@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     ""
+    ],
+    [
+     "data[Wzuser][new_password]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "demo1234"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "éé"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/changepass"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "demo1234"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "éé"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/changepass"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "demo1234"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "longer"
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/register"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/profile"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Admin"
+    ],
+    [
+     "data[Wzuser][email]",
+     "admin@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/changepass"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "no"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "12345"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "demo1234"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "p wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/first"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/first"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/resend"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/profile"
+  }
+ ]
+}

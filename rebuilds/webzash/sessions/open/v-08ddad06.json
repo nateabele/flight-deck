@@ -1,0 +1,1114 @@
+{
+ "id": "v-08ddad06",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-25 12:14:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 44,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 159,
+   "method": "GET",
+   "path": "/settings/cf"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     ""
+    ],
+    [
+     "data[Wzaccount][name]",
+     ""
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     ""
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "Jan-13-2026"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "metro31"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "River Services"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "Mar-02-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "Jan-17-2026"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 84,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "metro31"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "日本語"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     ""
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "star46"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "日本語"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     ""
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 135,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "silver9"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "North Travel"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "Y-M-d|yy-M-dd"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "Mar-14-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "Feb-09-2026"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "1"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 13,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "silver9"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "River Rent 42"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "Y-M-d|yy-M-dd"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "Mar-14-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "16/03/2026"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "1"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "harbour38"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Oak Deposit 46"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     ""
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "Feb-01-2026"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "1"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "blue64"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Coral Rent"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "Jan-01-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "Mar-07-2026"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "2.5"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     "n"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "1"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/addrow/2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=17",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=8",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=21",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/receipt",
+   "referer": "/entries/add/receipt",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "Jan-06-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "20637.203"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "17"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "9414.289"
+    ],
+    [
+     "data[Entryitem][4988189322][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][4988189322][ledger_id]",
+     "8"
+    ],
+    [
+     "data[Entryitem][4988189322][cr_amount]",
+     "6649.914"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "21"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "4572"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "line one\r\nline two\r\nline three"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=17",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=8",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=21",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=11",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/entries/add/receipt",
+   "referer": "/entries/add/receipt",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "Feb-24-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "175.500"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "11"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "175.5"
+    ],
+    [
+     "data[Entryitem][4988189322][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][4988189322][ledger_id]",
+     "8"
+    ],
+    [
+     "data[Entryitem][4988189322][cr_amount]",
+     "6649.914"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "21"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "4572"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Correction of wrong posting"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    22,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=8",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=21",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=11",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "star75"
+    ],
+    [
+     "data[Entrytype][name]",
+     "River Deposit"
+    ],
+    [
+     "data[Entrytype][description]",
+     "50% advance"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "2"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "5"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    35,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/add"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entrytypes/index"
+  }
+ ]
+}

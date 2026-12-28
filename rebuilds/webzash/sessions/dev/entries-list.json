@@ -1,0 +1,469 @@
+{
+ "id": "dev-entries-list",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/payment/1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/page:16"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/page:17"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/page:0/limit:25"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:payment/tag:1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:payment/page:3/sort:number/direction:desc"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:SalesInv/sort:dr_total/direction:asc"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:nosuch"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/tag:2/sort:Entry.cr_total/direction:sideways"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/tag:999"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/tag:abc"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/sort:nosuch/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/sort:tag_id/direction:desc/page:4"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:memo/tag:3?x=1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/nosuch"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/show"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/index",
+   "form": [
+    [
+     "data[Entry][show]",
+     "receipt"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:receipt"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/index",
+   "form": [
+    [
+     "data[Entry][show]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/index",
+   "form": [
+    [
+     "data[Entry][show]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/index",
+   "form": [
+    [
+     "data[Entry][show]",
+     "no/such & <b>é"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/index",
+   "form": [
+    [
+     "data[Entry][show]",
+     "payment"
+    ]
+   ],
+   "token": "none"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/index",
+   "form": [
+    [
+     "data[Entry][show]",
+     "payment"
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/tag:1"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/index/tag:1",
+   "form": [
+    [
+     "data[Entry][show]",
+     "contra"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/index",
+   "form": [],
+   "token": "none"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/nosuch/3"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/payment"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/payment/0"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/payment/99999"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/payment/-1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/payment/abc"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/payment/160"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/RECEIPT/160"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/salesinv/45/extra"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/payment/160abc"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:journal"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/memo/22"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:journal"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/memo/22"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/salesinv/12"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/page:3"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/sort:date/direction:asc"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/salesinv/30"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:payment/page:2"
+  }
+ ]
+}

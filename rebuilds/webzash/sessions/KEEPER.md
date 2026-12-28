@@ -8,10 +8,10 @@ the seeds were not kept, so nobody can play a visit again from the code.
 
 | | sessions | requests |
 |---|---|---|
-| open (`open/*.json`) | 148 | 4530 |
-| hidden (`hidden.enc`) | 63 | 1984 |
+| open (`open/*.json`) | 175 | 5470 |
+| hidden (`hidden.enc`) | 75 | 2381 |
 
-SHA-256 of `hidden.enc`: `ed0fbd2956e0c69b607baeca7216545d8f109660479fb0cedb9eeb495204c678`
+SHA-256 of `hidden.enc`: `5f982181be465c56417cf766892a4f83d4bddaff0f3c5b81ee4422086ebed90c`
 
 Every session here was replayed old against old and gave 0 differences before the split.
 
@@ -21,23 +21,23 @@ A session counts for each controller it sent a request to. A request that was re
 
 | controller | open sessions | open requests | hidden sessions | hidden requests |
 |---|---|---|---|---|
-| accounts | 56 | 147 | 28 | 79 |
-| admin | 60 | 103 | 27 | 44 |
-| dashboard | 148 | 502 | 63 | 249 |
-| entries | 98 | 793 | 46 | 308 |
-| entrytypes | 30 | 127 | 13 | 47 |
-| groups | 24 | 72 | 15 | 52 |
+| accounts | 65 | 174 | 30 | 84 |
+| admin | 72 | 125 | 32 | 55 |
+| dashboard | 175 | 632 | 75 | 294 |
+| entries | 116 | 927 | 54 | 376 |
+| entrytypes | 36 | 151 | 17 | 78 |
+| groups | 28 | 84 | 16 | 53 |
 | help | 7 | 11 | 5 | 5 |
-| ledgers | 73 | 328 | 30 | 137 |
-| logs | 12 | 24 | 12 | 21 |
-| reports | 69 | 395 | 20 | 105 |
-| search | 24 | 118 | 7 | 38 |
-| settings | 51 | 233 | 24 | 90 |
-| tags | 21 | 85 | 13 | 69 |
-| wzaccounts | 26 | 114 | 13 | 68 |
-| wzsettings | 9 | 31 | 7 | 20 |
-| wzsetups | 4 | 4 | 5 | 6 |
-| wzusers | 148 | 1442 | 63 | 646 |
+| ledgers | 89 | 416 | 36 | 165 |
+| logs | 14 | 26 | 14 | 26 |
+| reports | 78 | 430 | 23 | 138 |
+| search | 28 | 135 | 8 | 39 |
+| settings | 61 | 277 | 27 | 108 |
+| tags | 26 | 113 | 15 | 79 |
+| wzaccounts | 33 | 131 | 15 | 81 |
+| wzsettings | 13 | 44 | 9 | 24 |
+| wzsetups | 5 | 5 | 6 | 7 |
+| wzusers | 175 | 1788 | 75 | 768 |
 
 Not covered: a fresh install (`wzsetups` is only visited when already installed), Postgres, third-party
 login, and what happens inside a page's own scripts beyond the requests they send.

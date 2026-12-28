@@ -1,0 +1,547 @@
+{
+ "id": "v-9be21fbc",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2025-10-03 13:44:00",
+ "steps": [
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 44,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 166,
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/groups/add",
+   "referer": "/groups/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Group][name]",
+     "River Fees 79"
+    ],
+    [
+     "data[Group][code]",
+     "S5389"
+    ],
+    [
+     "data[Group][parent_id]",
+     "10"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/add"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 162,
+   "method": "POST",
+   "path": "/groups/delete/22",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    21
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/groups/delete/14",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    29
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/tags/add",
+   "referer": "/tags/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Tag][title]",
+     "Coral Services"
+    ],
+    [
+     "data[Tag][color]",
+     "daa0c1"
+    ],
+    [
+     "data[Tag][background]",
+     "0c239b"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/tags/delete/4",
+   "referer": "/tags/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    1
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/logs/index"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/logs/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "receipt"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    23,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:receipt",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 13,
+   "method": "POST",
+   "path": "/entries/email/9",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index/show:receipt",
+   "form": [
+    [
+     "data[email]",
+     "Accounts+March@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/index/show:receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/entrytypes/edit/6"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "union97"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Assets"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Correction of wrong posting"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "3"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "7"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/edit/6"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "1.5"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Star Supplies"
+    ],
+    [
+     "data[Entrytype][description]",
+     "a_b%c"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "7"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "4"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    32,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "star13"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Silver Tools"
+    ],
+    [
+     "data[Entrytype][description]",
+     "line one\r\nline two\r\nline three"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "3"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "4"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/edit/6"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "blue55"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Star Rent"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "3"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "4"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    36,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/edit/6"
+  }
+ ]
+}
