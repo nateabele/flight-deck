@@ -1,0 +1,2357 @@
+[
+ {
+  "id": "dev-settings-account",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/settings"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/backup"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/index",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/index"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      ""
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "no mail"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "nonsense"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][name]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Setting][address]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "x|y"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "nonsense"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "31-Mar-2027"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "01-Apr-2025"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Jul-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Jan-1970"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][name]",
+      "  <b>Ünï</b> \"q\" 😀 "
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "€€€"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "##,##.##"
+     ],
+     [
+      "data[Setting][date_format]",
+      "Y-M-d|yy-M-dd"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "2025-03-01"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "2027-02-31"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/index"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "0"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ],
+    "token": "bad"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      ""
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "odd"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "1901-01-01"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "2200-01-01"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/none"
+   }
+  ]
+ },
+ {
+  "id": "dev-settings-others",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/email"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/email"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Pigeon"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      ""
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "70000"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "-1"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "2.5"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Setting][email_port]",
+      "abc"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "2"
+     ],
+     [
+      "data[Setting][email_username]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Setting][email_password]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Setting][email_from]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_use_default]",
+      "1"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "x"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/email"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_use_default]",
+      "yes"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "<h>"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ],
+     [
+      "data[Setting][id]",
+      "7"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "x"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ],
+     [
+      "data[Setting][id]",
+      "7"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": []
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "other",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_use_default]",
+      "01"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ],
+     [
+      "data[Setting][email_host][]",
+      "x"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ],
+     [
+      "data[Setting][email_use_default][]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ],
+     [
+      "data[Setting][email_port][]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "data[Setting]",
+      "x"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/printer"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/printer",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][print_paper_height]",
+      "11.69"
+     ],
+     [
+      "data[Setting][print_paper_width]",
+      "8.27"
+     ],
+     [
+      "data[Setting][print_margin_top]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_bottom]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_left]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_right]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_orientation]",
+      "P"
+     ],
+     [
+      "data[Setting][print_page_format]",
+      "H"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/printer"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/printer",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][print_paper_height]",
+      "abc"
+     ],
+     [
+      "data[Setting][print_paper_width]",
+      ""
+     ],
+     [
+      "data[Setting][print_margin_top]",
+      "-1"
+     ],
+     [
+      "data[Setting][print_margin_bottom]",
+      "1001"
+     ],
+     [
+      "data[Setting][print_margin_left]",
+      "1000"
+     ],
+     [
+      "data[Setting][print_margin_right]",
+      "0"
+     ],
+     [
+      "data[Setting][print_orientation]",
+      "P"
+     ],
+     [
+      "data[Setting][print_page_format]",
+      "H"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/printer",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][print_paper_height]",
+      "11.69"
+     ],
+     [
+      "data[Setting][print_paper_width]",
+      "8.27"
+     ],
+     [
+      "data[Setting][print_margin_top]",
+      "1e2"
+     ],
+     [
+      "data[Setting][print_margin_bottom]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_left]",
+      " 5"
+     ],
+     [
+      "data[Setting][print_margin_right]",
+      "5 "
+     ],
+     [
+      "data[Setting][print_orientation]",
+      "X"
+     ],
+     [
+      "data[Setting][print_page_format]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/printer",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][print_paper_height]",
+      "0.0004"
+     ],
+     [
+      "data[Setting][print_paper_width]",
+      "8.27"
+     ],
+     [
+      "data[Setting][print_margin_top]",
+      "1e2"
+     ],
+     [
+      "data[Setting][print_margin_bottom]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_left]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_right]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_orientation]",
+      "L"
+     ],
+     [
+      "data[Setting][print_page_format]",
+      "T"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/index"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/printer"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/printer",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][print_paper_height]",
+      "11.69"
+     ],
+     [
+      "data[Setting][print_paper_width]",
+      "8.27"
+     ],
+     [
+      "data[Setting][print_margin_top]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_bottom]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_left]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_right]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_page_format]",
+      "H"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/lock"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][account_locked]",
+      "x"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][account_locked]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/index"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/lock"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][account_locked]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/email"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/printer"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/printer",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][print_paper_height]",
+      "11.69"
+     ],
+     [
+      "data[Setting][print_paper_width]",
+      "8.27"
+     ],
+     [
+      "data[Setting][print_margin_top]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_bottom]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_left]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_margin_right]",
+      "0.25"
+     ],
+     [
+      "data[Setting][print_orientation]",
+      "P"
+     ],
+     [
+      "data[Setting][print_page_format]",
+      "H"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/lock"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][account_locked]",
+      "yes"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Setting][account_locked]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/lock"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][account_locked]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "dev-settings-roles",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/lock"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/backup"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/logout"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "gus"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/email"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/printer"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/logout"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[Setting][decimal_places]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      ""
+     ],
+     [
+      "data[Setting][fy_end]",
+      "tomorrow"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/index"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/lock"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][account_locked]",
+      "0"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "Acme & Co"
+     ],
+     [
+      "data[Setting][address]",
+      "12 Harbour St"
+     ],
+     [
+      "data[Setting][email]",
+      "books@example.com"
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "$"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "none"
+     ],
+     [
+      "data[Setting][date_format]",
+      "d-M-Y|dd-M-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "4"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/lock"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/settings/email"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/email",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][email_use_default]",
+      "0"
+     ],
+     [
+      "data[Setting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Setting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Setting][email_port]",
+      "25"
+     ],
+     [
+      "data[Setting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Setting][email_username]",
+      "u"
+     ],
+     [
+      "data[Setting][email_password]",
+      "p"
+     ],
+     [
+      "data[Setting][email_from]",
+      "a@b.com"
+     ]
+    ]
+   }
+  ]
+ }
+]
