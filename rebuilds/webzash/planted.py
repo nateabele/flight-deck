@@ -41,11 +41,11 @@ def main():
                 subprocess.run(["docker", "cp", "-q", t.name, dest], check=True)
             r = subprocess.run([sys.executable, HERE / "../../factory/judge/judge.py", "run", "--app", HERE, "--sessions", a.sessions, "--benches", b, "--quiet", "--first"], capture_output=True, text=True)
             subprocess.run(["docker", "cp", "-q", SRC / file, dest], check=True)
-            s = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {"error": r.stderr[-300:]}
-            return {"fault": what, "result": "caught" if s.get("unexplained_differences") else "MISSED", "differences": s.get("unexplained_differences"), "error": s.get("error")}
+            s = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {"error": r.stderr[-300:] or "no answer"}
+            return {"fault": what, "result": "caught" if s.get("unexplained_differences") else "JUDGE BROKE" if s.get("error") else "MISSED", "differences": s.get("unexplained_differences"), "error": s.get("error")}
         finally: free.put(b)
     with cf.ThreadPoolExecutor(free.qsize()) as ex: res = list(ex.map(one, FAULTS))
-    for r in res: print(f"{r['result']:8} {r.get('differences') or '':>6}  {r['fault']}")
+    for r in res: print(f"{r['result']:11} {r.get('differences') or '':>6}  {r['fault']}")
     if a.out: json.dump(res, open(a.out, "w"), indent=1)
     sys.exit(any(r["result"] != "caught" for r in res))
 main()
