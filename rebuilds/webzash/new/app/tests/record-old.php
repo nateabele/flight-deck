@@ -16,6 +16,8 @@ foreach (array(2, 3) as $places) {
     foreach (array('none', '##,###.##', '##,##.##', '###,###.##') as $format) {
         Configure::write('Account.currency_format', $format);
         foreach (array('D', 'C', 'X', '') as $side) foreach ($amounts as $a) $out['show'][] = array($places, $format, $side, $a, toCurrency($side, $a));
+        // Totals that the old program added as floating numbers.
+        foreach (array('D', 'C') as $side) foreach (array(0.0, 0.1 + 0.2, 1500000034667.24, 2450123491457.03, 99999999999999.4, 99999999999999.9, 100000000000000.0, 200000000000000.55) as $a) $out['show'][] = array($places, $format, $side, $a, toCurrency($side, $a));
     }
     foreach ($amounts as $a) foreach ($amounts as $b) {
         $out['sums'][] = array($places, $a, $b, calculate($a, $b, '+'), calculate($a, $b, '-'), calculate($a, $b, '>') ? 1 : (calculate($a, $b, '==') ? 0 : -1), calculate($a, 0, 'n'));
@@ -28,4 +30,4 @@ foreach (array('d-M-Y', 'M-d-Y', 'Y-M-d') as $format) {
     foreach ($dates as $d) $out['dates'][] = array($format, $d, $d === '' || $d === null || $d === 'tomorrow' ? null : dateToSql($d), $d === '' || $d === null || $d === 'tomorrow' ? null : dateFromSql($d), $d === 'tomorrow' ? null : datetimeFromSqlDateTime($d));
 }
 foreach (array('1', '1.', '1.2', '1.234', '', 'a.b.c', '-5.10') as $a) $out['places'][] = array($a, countDecimal($a));
-echo json_encode($out);
+echo json_encode($out, JSON_PRESERVE_ZERO_FRACTION);

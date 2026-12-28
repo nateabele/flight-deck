@@ -62,7 +62,7 @@ final class ProfileController extends AppController
         $existing = $this->sent('Wzuser.existing_password');
         $problem = match (true) {
             Password::isTooShort($new) => Password::TOO_SHORT,
-            !is_string($existing) || $user['password'] !== Password::hash($existing) => 'Your existing password does not match. Please, try again.',
+            $user['password'] !== Password::hash($existing) => 'Your existing password does not match. Please, try again.',
             default => null,
         };
         if ($problem !== null) {
@@ -92,8 +92,7 @@ final class ProfileController extends AppController
         }
         // Old behaviour kept: any password will do here, also none (bugs-found.json: first-password-empty).
         $given = (array)$this->sent('Wzuser');
-        $password = $given['password'] ?? '';
-        $user = ['password' => Password::hash(is_string($password) ? $password : '')] + $given;
+        $user = ['password' => Password::hash($given['password'] ?? null)] + $given;
         if (!$this->table(UsersTable::class)->change('1', $user, ['password', 'fullname', 'email'])) {
             $this->say('Failed to update profile. Please, try again.', 'danger');
 

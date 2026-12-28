@@ -55,7 +55,7 @@ pre{background:var(--soft);padding:14px;border-radius:10px;overflow-x:auto;font-
 </header>
 <section class="soft"><h2 id="scorehead"></h2><p id="scorelead"></p><div class="nums" id="nums"></div><div id="areas"></div><p class="mute" id="stamp"></p></section>
 <section><h2>What I need from you</h2><p>Type here and it is saved on this page, where I can read it. I keep working on the assumption shown until you say otherwise.</p><div id="asks"></div></section>
-<section class="soft"><h2 id="bughead"></h2><p>None is changed without you: the new program keeps each old behaviour so the answers still match. Choose which ones it should fix.</p><div id="bugs"></div></section>
+<section class="soft"><h2 id="bughead"></h2><p>The rebuild repeats almost all of them for now, so that its answers still match. Each one says what the rebuild does today. Choose which ones it should fix.</p><div id="bugs"></div><details><summary id="moresum"></summary><div id="morebugs"></div></details><h3 style="margin-top:28px">What else is different in the rebuild</h3><dl id="changes"></dl></section>
 <section><h2>How far to trust this</h2><dl id="trust"></dl></section>
 <section class="soft"><h2>The factory runs on Linux</h2><p id="factory"></p><div id="steps"></div><details><summary>Run it yourself</summary><pre id="cmd"></pre></details></section>
 <script type="module">
@@ -76,7 +76,9 @@ function item(host,id,title,text,tag,choices){const r=el('div','item'),b=el('div
  if(host===$('asks')){ta=el('textarea');ta.id='a-'+id;ta.setAttribute('aria-label','Your answer: '+title);ta.disabled=true;ta.placeholder='Loading saved answers';r.append(ta)}
  host.append(r);boxes[id]={btn,ta,choice:null}}
 for(const a of s.asks)item($('asks'),a.id,a.title,a.text,'',a.choices||[]);
-for(const b of s.bugs)item($('bugs'),'bug-'+b.id,b.title,b.what,b.severity,['Keep as is','Fix it']);
+for(const b of s.bugs)item($(b.severity==='high'?'bugs':'morebugs'),'bug-'+b.id,b.title,b.what+(b.fixed?' In the rebuild today: '+b.now:' The rebuild does the same.'),b.severity,b.fixed?['Leave it fixed','Put the old way back']:['Keep as is','Fix it']);
+$('moresum').textContent='Show the '+$('morebugs').children.length+' smaller ones';
+for(const [t,d] of s.changes)$('changes').append(el('dt','',t),el('dd','',d));
 (async()=>{const db=window.claude?.use?await window.claude.use('db').catch(()=>null):null;
  if(!db){for(const b of Object.values(boxes))if(b.ta)b.ta.placeholder='Answers cannot be saved in this view. Reply in the chat instead.';return}
  const col=db.collection('answers');

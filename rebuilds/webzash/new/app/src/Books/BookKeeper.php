@@ -12,6 +12,7 @@ use Cake\Database\Driver\Postgres;
 use Cake\Datasource\ConnectionManager;
 use Cake\Http\Session;
 use Cake\ORM\TableRegistry;
+use InvalidArgumentException;
 use PDO;
 use Throwable;
 
@@ -23,6 +24,7 @@ use Throwable;
 final class BookKeeper
 {
     private const int VERSION = 6;
+    private const array DRIVERS = ['Database/Mysql' => Mysql::class, 'Database/Postgres' => Postgres::class];
 
     public function __construct(private readonly Session $session)
     {
@@ -45,8 +47,8 @@ final class BookKeeper
 
             return null;
         }
-        self::connect(self::connectionConfig($account));
         try {
+            self::connect(self::connectionConfig($account));
             ConnectionManager::get('books')->getDriver()->connect();
         } catch (Throwable) {
             $this->close();
@@ -119,11 +121,14 @@ final class BookKeeper
      */
     public static function connectionConfig(array $account): array
     {
-        $postgres = $account['db_datasource'] === 'Database/Postgres';
+        $driver = self::DRIVERS[(string)$account['db_datasource']] ?? throw new InvalidArgumentException('No such kind of database here.');
+        $postgres = $driver === Postgres::class;
 
+        // Old behaviour kept: a stored unix socket is never used, the books are reached by host and
+        // port (bugs-found.json: unix-socket-ignored).
         return [
             'className' => Connection::class,
-            'driver' => $postgres ? Postgres::class : Mysql::class,
+            'driver' => $driver,
             'host' => $account['db_host'],
             'port' => $account['db_port'],
             'username' => $account['db_login'],
@@ -132,7 +137,6 @@ final class BookKeeper
             'prefix' => (string)$account['db_prefix'],
             'encoding' => $postgres ? 'utf8' : 'utf8mb4',
             'persistent' => (int)$account['db_persistent'] === 1,
-            'unix_socket' => (string)($account['db_unixsocket'] ?? '') ?: null,
             'schema' => ($account['db_schema'] ?? '') ?: 'public',
             'quoteIdentifiers' => true,
             // Every value as text, as in the master database (config/app.php).

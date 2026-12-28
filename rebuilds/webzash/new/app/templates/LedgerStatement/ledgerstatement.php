@@ -26,8 +26,8 @@ if (!$printing) {
 echo $this->element('report_title'), $this->element('ledger_facts', ['onlyBalances' => $printing]);
 
 $actions = $printing ? '' : '<td class="row-actions"></td>';
-// Old behaviour kept: added as floating numbers, which are written with 14 digits; from a hundred
-// trillion on the total shows as nothing (bugs-found.json: statement-totals-of-large-amounts).
+// Old behaviour kept: added as floating numbers; from a hundred trillion on the total has more
+// digits than such a number is written with, and shows as nothing (bugs-found.json: statement-totals-of-large-amounts).
 $total = fn(string $side): string => $money->show($side, array_sum(array_map(
     fn(array $row): float => $row['entry']['dc'] === $side ? (float)$row['entry']['amount'] : 0.0,
     $rows,

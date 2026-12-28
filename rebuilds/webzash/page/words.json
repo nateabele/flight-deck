@@ -1,8 +1,8 @@
 {
  "headline": "An old accounting program and its rebuild, side by side",
  "lead": "Webzash is a real open-source program from the CakePHP 2 days: 26,700 lines, double-entry books, no release since 2021. Both versions run in this page. Click in one and the other follows.",
- "score_title": "{pct}% of the recorded requests give the same answer",
- "score_text": "A judge sends the same recorded requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. All 18 areas are built. These are the recordings the builders could see, so this is not the exam: the locked recordings have not been played yet. Builders are now comparing old and new code line by line for cases no recording reaches.",
+ "score_title": "No difference left on the requests the builders could see",
+ "score_text": "A judge sends the same requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. This run holds the 222 open visits (6,963 requests) and the builders' own test visits. The builders could see all of these, so this is not the exam: the locked visits have not been played yet, and five odd hand-made requests are still being fixed first.",
  "jumps": [
   [
    "Dashboard",
@@ -82,6 +82,10 @@
    "A separate keeper agent took 95 of 317 visits (3,028 requests) at random and encrypted them. Neither the builders nor I have seen them. The keeper began first, but recorded the later batches while building had already started. They are played once, at the end."
   ],
   [
+   "What matching cannot show",
+   "13,457 requests matched while the rebuild still let anybody in when the administrator's password was empty. A separate check of every old bug found it, and it is fixed. A security review then found no place where the rebuild is less safe than the old program. Matching recordings alone is not enough."
+  ],
+  [
    "A known program",
    "Webzash is public, so the model may have seen its source before. A good result here says less than one on private code."
   ],
@@ -96,20 +100,42 @@
   "steps": [
    [
     "Swarm and landing: working, with crashes",
-    "Five builders worked side by side and every piece was tested before it joined the rest. The program crashed twice on this job, once with 18 idle minutes. The cause is known: it left pipes open until it ran out of room. It is restarted in time until the fix is in."
+    "Five builders worked side by side, and every piece was tested before it joined the rest: 23 of 23 jobs so far. The program crashed twice on this job and once overlooked new work. All three faults are fixed and the repaired version did the last jobs."
    ],
    [
     "Planning: runs, not used on this job",
     "It turns an intent into plans and then into tasks, tried with scripted planners only. The task list for Webzash was written by an agent."
    ],
    [
-    "Known fault: two builders in one folder",
-    "After work was sent back, two builders shared a folder and one saved the other's unfinished files. The fix is being written."
+    "Two builders in one folder: fixed",
+    "After work was sent back, two builders shared a folder and one saved the other's unfinished files. A lane now waits until its earlier work is in. If the Mac app can do the same is being checked."
    ],
    [
     "Mac app: not rebuilt here",
     "There is no Mac in this session, so the changes to shared code still need one Mac build before you merge."
    ]
   ]
- }
+ },
+ "changes": [
+  [
+   "Two things are left out",
+   "Sign-in through a Joomla site, and books kept in Microsoft SQL Server. The test setup has neither, so nothing could be compared. PostgreSQL is built but was never run against the old program."
+  ],
+  [
+   "Installation must be opened by hand",
+   "A site without settings showed its installation pages to whoever came first. The rebuild shows them only after the owner of the server switches installation on."
+  ],
+  [
+   "Error pages",
+   "The old pages name the fault in framework words. The new ones are plain and have no menu."
+  ],
+  [
+   "Sign-in cookie and page headers",
+   "The cookie has another name and is not sent along from other sites. Browsers are told not to keep pages with figures in them."
+  ],
+  [
+   "Look",
+   "New layout, colours and small screens. Words, order, links, form fields and tables are compared; colours and spacing are not."
+  ]
+ ]
 }

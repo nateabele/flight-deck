@@ -54,15 +54,6 @@
     "severity": "medium"
   },
   {
-    "id": "negative-entry-number",
-    "title": "Entry numbers may be negative, and decimals are cut",
-    "where": "Model/Entry.php, number",
-    "steps": "Add a journal entry with number -4, another with 2.5.",
-    "what_happens": "Entry '-4' is created. 2.5 is rounded by the database and stored as 3.",
-    "what_you_would_expect": "Only whole positive numbers are accepted.",
-    "severity": "low"
-  },
-  {
     "id": "long-narration-500",
     "title": "A narration over 500 characters loses the whole entry",
     "where": "Model/Entry.php has no rule for narration; the column holds 500",
@@ -279,15 +270,6 @@
     "severity": "high"
   },
   {
-    "id": "first-password-empty",
-    "title": "The administrator's first password may be empty",
-    "where": "WzusersController::first hashes the password before checking it",
-    "steps": "Right after installation sign in as admin / admin and leave New Password empty on the first page.",
-    "what_happens": "'Profile updated.' The administrator now has an empty password.",
-    "what_you_would_expect": "At least the four characters every other page asks for.",
-    "severity": "high"
-  },
-  {
     "id": "profile-cancel-denied",
     "title": "Cancel on the profile and password pages ends in 'Access denied'",
     "where": "View/Wzusers/profile.ctp, changepass.ctp",
@@ -304,15 +286,6 @@
     "what_happens": "It is stored, though there are no such books or they are not shared with this person. They still cannot be opened.",
     "what_you_would_expect": "Only the books on the list.",
     "severity": "low"
-  },
-  {
-    "id": "currency-symbol-as-html",
-    "title": "The currency symbol is written into pages, files and mails as HTML",
-    "where": "Account settings, and every page, download and mail with \"(symbol)\" in a heading",
-    "steps": "Set the currency symbol to <b>EUR</b><script>...</script> and open the chart of accounts, a report, or print an entry",
-    "what_happens": "The symbol is not escaped: markup and scripts in it run for everybody who uses these books. The dashboard does escape it.",
-    "what_you_would_expect": "The symbol shown as typed",
-    "severity": "high"
   },
   {
     "id": "entry-mail-escaped",
@@ -333,15 +306,6 @@
     "severity": "low"
   },
   {
-    "id": "entry-mail-line-end",
-    "title": "A line end after the mail address breaks the mail",
-    "where": "POST /entries/email/1",
-    "steps": "Send the address \"a@example.com\" followed by a line feed (no browser does)",
-    "what_happens": "The mail headers end after \"To:\"; date, subject and the rest arrive as text. The new program sends a whole mail.",
-    "what_you_would_expect": "A whole mail",
-    "severity": "low"
-  },
-  {
     "id": "entry-mail-any-address",
     "title": "Everybody who may look at entries can mail them anywhere, unrecorded",
     "where": "POST /entries/email/1",
@@ -357,15 +321,6 @@
     "steps": "Stop the main database of an installed site and open /wzsetups/install without signing in.",
     "what_happens": "The installation form is shown to anybody. Whoever fills it in points the site to a database of their own and becomes its administrator.",
     "what_you_would_expect": "Once installed, the setup pages stay closed.",
-    "severity": "high"
-  },
-  {
-    "id": "setup-password-quote",
-    "title": "A quote in the database password breaks the site, or runs as code",
-    "where": "/wzsetups/install, /wzsetups/upgrade",
-    "steps": "Install with a database password that has a ' in it.",
-    "what_happens": "The old program wrote the password unescaped into a PHP file, so the site answered with errors only, and a crafted value ran as code. The new program writes it safely; the answer of the form itself is the same.",
-    "what_you_would_expect": "The password is stored as it is.",
     "severity": "high"
   },
   {
@@ -585,24 +540,6 @@
     "severity": "high"
   },
   {
-    "id": "setup-open-with-capital",
-    "title": "Anybody can install the site again through /Wzsetups",
-    "where": "/Wzsetups/index, /Wzsetups/install, /Wzsetups/upgrade",
-    "steps": "Without signing in, open /Wzsetups/install on an installed site.",
-    "what_happens": "With the capital letter the check for an installed site fails, so the installation form opens to everybody. The rebuild does not repeat this: it says that the application is already installed, as /wzsetups does.",
-    "what_you_would_expect": "The same refusal as at /wzsetups/install.",
-    "severity": "high"
-  },
-  {
-    "id": "letter-case-of-addresses",
-    "title": "Addresses with other capitals half work",
-    "where": "Every page",
-    "steps": "Open /tags/INDEX, /wzusers/LOGIN and /Wzusers/register.",
-    "what_happens": "The first lets only administrators in and sends them on, the second answers error 500, the third works. The rebuild does the same for now.",
-    "what_you_would_expect": "One rule for all: either the page or 'not found'.",
-    "severity": "low"
-  },
-  {
     "id": "search-wrong-date",
     "title": "A search with a wrong date is not refused",
     "where": "SearchController::index",
@@ -637,15 +574,6 @@
     "what_happens": "'Failed to update account setting since there are N entries beyond the selected financial year', N being all entries.",
     "what_you_would_expect": "A message that the date is wrong.",
     "severity": "low"
-  },
-  {
-    "id": "mail-password-in-page",
-    "title": "The mail password can be read in the page",
-    "where": "View/Settings/email.ctp",
-    "steps": "Open Settings, Email settings and look at the page's source.",
-    "what_happens": "The stored password is the value of the password field.",
-    "what_you_would_expect": "An empty field, with a new password only stored when one is typed.",
-    "severity": "medium"
   },
   {
     "id": "currency-symbol-too-long",
@@ -684,15 +612,6 @@
     "severity": "low"
   },
   {
-    "id": "statement-totals-of-large-amounts",
-    "title": "Totals of very large amounts show as 0.00 in the ledger statement",
-    "where": "View/Reports/ledgerstatement.ctp, dr_total and cr_total",
-    "steps": "Post an entry of 200000000000000.00 and open the statement of its ledger.",
-    "what_happens": "The totals in the last row are 0.00: they are added as floating numbers and written with 14 digits. From a trillion on, cents are rounded.",
-    "what_you_would_expect": "The exact total.",
-    "severity": "medium"
-  },
-  {
     "id": "reconile",
     "title": "The reconciliation button says \"Reconile\"",
     "where": "View/Reports/reconciliation.ctp",
@@ -715,8 +634,125 @@
     "title": "The web server's folders show that they exist",
     "where": "Addresses such as /app, /files/, /js/",
     "steps": "Open /app, /files/ or /css/ without a file name.",
-    "what_happens": "The old server forwards /app and answers 'forbidden' for the others, which tells a stranger that the folders are there. The rebuild answers 'not found', also for the little browser icon /favicon.ico, which it does not have.",
-    "what_you_would_expect": "'Not found' for folders, and an icon.",
+    "what_happens": "The old server forwards /app and answers 'forbidden' for the others, which tells a stranger that the folders are there.",
+    "what_you_would_expect": "'Not found' for folders.",
     "severity": "low"
+  },
+  {
+    "id": "first-password-empty",
+    "title": "The administrator's first password may be empty",
+    "where": "WzusersController::first hashes the password before checking it",
+    "steps": "Right after installation sign in as admin / admin and leave New Password empty on the first page.",
+    "what_happens": "'Profile updated.' The administrator now has an empty password, and because the sign-in page refuses every empty password, nobody can sign in as administrator any more.",
+    "what_you_would_expect": "At least the four characters every other page asks for.",
+    "severity": "high"
+  },
+  {
+    "id": "statement-totals-of-large-amounts",
+    "title": "Totals of very large amounts show as 0.00 in the ledger statement",
+    "where": "View/Reports/ledgerstatement.ctp, dr_total and cr_total",
+    "steps": "Post an entry of 200000000000000.00 and open the statement of its ledger.",
+    "what_happens": "From a hundred trillion on, the totals in the last row are 0.00: they are added as floating numbers and written with 14 digits.",
+    "what_you_would_expect": "The exact total.",
+    "severity": "medium"
+  },
+  {
+    "id": "entry-mail-line-end",
+    "title": "A line end after the mail address breaks the mail",
+    "where": "POST /entries/email/1",
+    "steps": "Send the address \"a@example.com\" followed by a line feed (no browser does)",
+    "what_happens": "When the mail goes out over Smtp, no mail, an empty one or a broken one arrives, and the page often says that sending failed. With the protocol Mail it arrives whole.",
+    "what_you_would_expect": "A whole mail",
+    "severity": "low"
+  },
+  {
+    "id": "negative-entry-number",
+    "title": "Entry numbers may be negative, and decimals are rounded",
+    "where": "Model/Entry.php, number",
+    "steps": "Add a journal entry with number -4, another with 2.5.",
+    "what_happens": "Entry '-4' is created. 2.5 is rounded by the database and stored as 3.",
+    "what_you_would_expect": "Only whole positive numbers are accepted.",
+    "severity": "low"
+  },
+  {
+    "id": "letter-case-of-addresses",
+    "title": "Addresses with other capitals half work",
+    "where": "Every page",
+    "steps": "Open /tags/INDEX, /wzusers/LOGIN and /Wzusers/register.",
+    "what_happens": "The first answers error 500 to an administrator and sends others to the dashboard, the second answers error 500, the third works.",
+    "what_you_would_expect": "One rule for all: either the page or 'not found'.",
+    "severity": "low"
+  },
+  {
+    "id": "mail-password-in-page",
+    "title": "The mail password can be read in the page",
+    "where": "Settings of the books, site settings and the mail page of an account",
+    "steps": "Open Settings, Email settings and look at the page's source.",
+    "what_happens": "The stored password is the value of the password field.",
+    "what_you_would_expect": "An empty field, with a new password only stored when one is typed.",
+    "severity": "medium"
+  },
+  {
+    "id": "currency-symbol-as-html",
+    "title": "The currency symbol is written into pages, files and mails as HTML",
+    "where": "Account settings, and every page, download and mail with \"(symbol)\" in a heading",
+    "steps": "Set the currency symbol to <b>EUR</b><script>...</script> and open the chart of accounts, a report, or print an entry",
+    "what_happens": "The symbol is not escaped: markup and scripts in it run for everybody who uses these books. Only the dashboard and the list of entries escape it.",
+    "what_you_would_expect": "The symbol shown as typed",
+    "severity": "high"
+  },
+  {
+    "id": "setup-open-with-capital",
+    "title": "Anybody can install the site again through /Wzsetups",
+    "where": "/Wzsetups/index, /Wzsetups/install, /Wzsetups/upgrade",
+    "steps": "Without signing in, open /Wzsetups/install on an installed site.",
+    "what_happens": "With the capital letter the check for an installed site fails, so the installation form opens to everybody.",
+    "what_you_would_expect": "The same refusal as at /wzsetups/install.",
+    "severity": "high"
+  },
+  {
+    "id": "setup-password-quote",
+    "title": "A quote in the database password breaks the site, or runs as code",
+    "where": "/wzsetups/install, /wzsetups/upgrade",
+    "steps": "Install with a database password that has a ' in it.",
+    "what_happens": "The old program writes the password unescaped into a PHP file, so the site answers with errors only, and a crafted value runs as code.",
+    "what_you_would_expect": "The password is stored as it is.",
+    "severity": "high"
+  },
+  {
+    "id": "forgotten-password-locks-out",
+    "title": "Anybody can lock another person out",
+    "where": "Forgotten password",
+    "steps": "Type somebody else's user name on the forgotten password page.",
+    "what_happens": "Their password is replaced at once, even when the mail with the new one cannot be sent.",
+    "what_you_would_expect": "The old password works until the person has used the link in the mail.",
+    "severity": "high"
+  },
+  {
+    "id": "unix-socket-ignored",
+    "title": "A stored unix socket is never used",
+    "where": "WebzashAppController::beforeFilter writes 'unixsocket', the database layer reads 'unix_socket'",
+    "steps": "Store a path in db_unixsocket of an account (no page offers the field) and open the account.",
+    "what_happens": "The books are opened over host and port; the socket is ignored without a word.",
+    "what_you_would_expect": "The socket is used, or the column does not exist.",
+    "severity": "low"
+  },
+  {
+    "id": "sqlserver-offered-not-usable",
+    "title": "Microsoft SQL Server can be chosen for an account but never opened",
+    "where": "WzaccountsController::add and edit, View/Wzaccounts/add.ctp",
+    "steps": "On a server without the PHP driver for SQL Server, add an account with the database type Microsoft SQL Server, then activate it and open the chart of accounts.",
+    "what_happens": "The account is saved and 'activated', then the first page answers 'Access denied.' and the next one 'Failed to connect to account database.'",
+    "what_you_would_expect": "The type is not offered, or the form says at once that it cannot be used.",
+    "severity": "low"
+  },
+  {
+    "id": "delete-without-form-check",
+    "title": "Another website can make a signed-in person delete records",
+    "where": "Every delete: users, books, ledgers, groups, entries, entry types, tags",
+    "steps": "While signed in as administrator, open a foreign page that sends a form to /wzusers/delete/6 with the single field _method=HEAD.",
+    "what_happens": "The program checks a secret code in its forms, but not when the request calls itself HEAD, so the record is deleted.",
+    "what_you_would_expect": "No change without the secret code.",
+    "severity": "high"
   }
 ]

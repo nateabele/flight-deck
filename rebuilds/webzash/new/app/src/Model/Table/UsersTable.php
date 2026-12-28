@@ -14,6 +14,21 @@ final class UsersTable extends MasterTable
         return 'wzusers';
     }
 
+    /**
+     * The condition that finds a sent value. A value sent as a list (u[]=ann&u[]=bob) matches when
+     * one of its items does; a field that was not sent matches nobody without a value either.
+     *
+     * @return array<string, mixed>
+     */
+    public static function isAnyOf(string $column, mixed $given): array
+    {
+        if ($given === null) {
+            return ["$column IS" => null];
+        }
+
+        return ["$column IN" => array_map(strval(...), array_values(array_filter((array)$given, is_scalar(...)))) ?: ['']];
+    }
+
     protected function rules(): array
     {
         return [

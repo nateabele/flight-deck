@@ -23,6 +23,7 @@ final class LoginController extends AppController
 
     /** Wrong passwords before an account is closed. */
     private const int ATTEMPTS = 5;
+    private const string FAILED = 'Login failed. Please, try again.';
 
     public function login(): ?Response
     {
@@ -44,12 +45,14 @@ final class LoginController extends AppController
         if (!$this->getRequest()->is('post')) {
             return null;
         }
-        $username = (string)$this->sent('Wzuser.username');
-        $password = (string)$this->sent('Wzuser.password');
+        $username = $this->sent('Wzuser.username');
+        $password = $this->sent('Wzuser.password');
         $usesDefault = $newAdmin !== null && $username === 'admin' && $password === 'admin';
-        $user = $users->find()->where(['username' => $username, 'password' => $usesDefault ? '' : Password::hash($password)])->first();
+        $user = $users->find()->where(UsersTable::isAnyOf('username', $username) + ['password' => $usesDefault ? '' : Password::hash($password)])->first();
 
-        $problem = $user === null ? $this->countFailure($users, $username) : $this->reasonToWait($user, $site);
+        // An empty password never lets anybody in, also not somebody whose stored password is empty.
+        $problem = $user === null ? $this->countFailure($users, $username)
+            : $this->reasonToWait($user, $site) ?? (Password::isTyped($username) && Password::isTyped($password) ? null : self::FAILED);
         if ($problem !== null) {
             $this->say($problem, 'danger');
 
@@ -181,11 +184,11 @@ final class LoginController extends AppController
     }
 
     /** Notes a wrong password; the last allowed one closes the account. */
-    private function countFailure(UsersTable $users, string $username): string
+    private function countFailure(UsersTable $users, mixed $username): string
     {
-        $user = $users->find()->where(['username' => $username])->first();
+        $user = $users->find()->where(UsersTable::isAnyOf('username', $username))->first();
         if ($user === null) {
-            return 'Login failed. Please, try again.';
+            return self::FAILED;
         }
         $before = (int)$user['retry_count'];
         if ($before >= self::ATTEMPTS - 1) {

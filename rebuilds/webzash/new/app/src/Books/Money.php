@@ -108,7 +108,7 @@ final class Money
 
     private function fixed(mixed $amount): string
     {
-        $number = (float)self::number($amount);
+        $number = is_float($amount) ? $amount : (float)self::number($amount);
 
         // Old behaviour kept: from about ten trillion on, the last digit is a cent off now and then
         // (bugs-found.json: huge-amounts-a-cent-off).

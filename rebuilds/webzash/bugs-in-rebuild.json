@@ -1,0 +1,422 @@
+{
+ "balance-lookup-admin-only": {
+  "rebuild": "same",
+  "how": "Only administrators see the current balance beside each line of an entry; for everybody else the place stays empty.",
+  "checked": "ran"
+ },
+ "csv-first-page-only": {
+  "rebuild": "same",
+  "how": "The CSV file of Ledger Entries and Reconciliation holds only the first page of ten entries, while the XLS file holds all of them, and nothing says so.",
+  "checked": "ran"
+ },
+ "group-loop-hides-accounts": {
+  "rebuild": "same",
+  "how": "A group can be moved under its own child, and both groups with their ledgers vanish from the chart of accounts and the trial balance.",
+  "checked": "ran"
+ },
+ "second-books-same-database": {
+  "rebuild": "same",
+  "how": "A second set of books in the same database stops half way with an error page, and another try is refused because the tables already exist.",
+  "checked": "ran"
+ },
+ "bad-year-leaves-tables": {
+  "rebuild": "same",
+  "how": "A wrong date while creating books leaves the new tables behind, so the corrected form is refused.",
+  "checked": "ran"
+ },
+ "date-rolls-over": {
+  "rebuild": "same",
+  "how": "A date that does not exist, such as 29 February 2026, is saved as the next day that does, and words such as tomorrow are taken as a date.",
+  "checked": "ran"
+ },
+ "negative-entry-number": {
+  "rebuild": "same",
+  "how": "Entry numbers below zero are accepted, and 2.5 is rounded to 3.",
+  "checked": "ran"
+ },
+ "long-narration-500": {
+  "rebuild": "same",
+  "how": "A narration of more than 500 letters ends in an error page and everything typed is lost.",
+  "checked": "ran"
+ },
+ "emoji-500": {
+  "rebuild": "same",
+  "how": "An emoji in a narration, a name, a tag or a search ends in an error page and nothing is saved.",
+  "checked": "ran"
+ },
+ "tag-double-escaped": {
+  "rebuild": "same",
+  "how": "A tag named Q&A is shown as Q&amp;A.",
+  "checked": "ran"
+ },
+ "email-change-locks-out": {
+  "rebuild": "same",
+  "how": "Changing your own email address promises a mail that is never sent, and the next sign in is refused.",
+  "checked": "ran"
+ },
+ "lines-counted-as-entries": {
+  "rebuild": "same",
+  "how": "The search shows an entry once for each of its lines, so most entries appear twice or more.",
+  "checked": "ran"
+ },
+ "search-slash-404": {
+  "rebuild": "same",
+  "how": "Searching the narration for a/b answers not found, and searching for 100% answers with an error.",
+  "checked": "ran"
+ },
+ "logs-cleared-by-link": {
+  "rebuild": "same",
+  "how": "Merely opening one address erases the whole activity log, with no question asked.",
+  "checked": "ran"
+ },
+ "page-number-left-in-link": {
+  "rebuild": "same",
+  "how": "From page 10 on, the download and print links carry a leftover digit and lead to a wrong or missing page.",
+  "checked": "ran"
+ },
+ "narration-cut-mid-letter": {
+  "rebuild": "same",
+  "how": "A long narration is still cut in the middle of a letter or of a special sign in the lists.",
+  "checked": "ran"
+ },
+ "weak-password-hash": {
+  "rebuild": "same",
+  "how": "Passwords are stored in the same old and weak way, so whoever gets a copy of the list of users can guess most of them quickly.",
+  "checked": "ran"
+ },
+ "role-of-a-stranger": {
+  "rebuild": "same",
+  "how": "A role given to another person for the same books can still decide what you may do.",
+  "checked": "ran"
+ },
+ "resend-link-as-text": {
+  "rebuild": "same",
+  "how": "The message about a new verification mail shows the code of the link instead of a link to click.",
+  "checked": "ran"
+ },
+ "potrait": {
+  "rebuild": "same",
+  "how": "The printer settings still say Potrait.",
+  "checked": "ran"
+ },
+ "dashboard-log-dates": {
+  "rebuild": "same",
+  "how": "The recent activity on the dashboard has no dates beside it.",
+  "checked": "ran"
+ },
+ "csv-quotes": {
+  "rebuild": "same",
+  "how": "A quote in a name still breaks the rows of the CSV reports or shows up as code.",
+  "checked": "ran"
+ },
+ "report-names-escaped-twice": {
+  "rebuild": "same",
+  "how": "Ledger names with & appear as code in the downloaded spreadsheets.",
+  "checked": "ran"
+ },
+ "mail-sender-is-login": {
+  "rebuild": "same",
+  "how": "Mails are sent from the login name of the mail server, and if that is not a mail address no mail goes out.",
+  "checked": "ran"
+ },
+ "huge-amounts-a-cent-off": {
+  "rebuild": "same",
+  "how": "Amounts close to a hundred trillion are shown a cent or two off, while the stored amount is right.",
+  "checked": "ran"
+ },
+ "register-leads-to-users": {
+  "rebuild": "same",
+  "how": "After registering, the visitor is sent to the list of users, which only administrators may open, and somebody who is signed in reads Access denied.",
+  "checked": "ran"
+ },
+ "public-pages-sign-out": {
+  "rebuild": "same",
+  "how": "Merely opening the page for a forgotten password, for verification or for a new verification mail signs you out.",
+  "checked": "ran"
+ },
+ "verify-link-never-ends": {
+  "rebuild": "same",
+  "how": "A verification link works for ever and sends another mail each time.",
+  "checked": "ran"
+ },
+ "account-names-told": {
+  "rebuild": "same",
+  "how": "Anybody can find out which user names and mail addresses have an account, because the answers differ.",
+  "checked": "ran"
+ },
+ "verify-link-unencoded": {
+  "rebuild": "same",
+  "how": "In the text part of the mail the verification link is broken for user names with a space or an &.",
+  "checked": "ran"
+ },
+ "mail-names-raw": {
+  "rebuild": "same",
+  "how": "Code typed into a name becomes part of the mails that are sent.",
+  "checked": "ran"
+ },
+ "first-password-empty": {
+  "rebuild": "same",
+  "how": "The empty password is accepted, and then nobody can sign in as administrator.",
+  "checked": "ran"
+ },
+ "profile-cancel-denied": {
+  "rebuild": "same",
+  "how": "Cancel on the profile and password pages leads everybody but administrators to Access denied.",
+  "checked": "ran"
+ },
+ "profile-any-default-account": {
+  "rebuild": "same",
+  "how": "Any number is stored as default account, even one for books that do not exist or are not shared with you.",
+  "checked": "ran"
+ },
+ "currency-symbol-as-html": {
+  "rebuild": "same",
+  "how": "Code typed as currency symbol runs for everybody who opens a page of those books, and it also reaches the print pages, downloads and mails; only the dashboard and the list of entries are safe.",
+  "checked": "ran"
+ },
+ "entry-mail-escaped": {
+  "rebuild": "same",
+  "how": "Names with & or quotes arrive as code in the text and in the subject of a mailed entry.",
+  "checked": "ran"
+ },
+ "entry-mail-run-together": {
+  "rebuild": "same",
+  "how": "The text of a mailed entry runs words together, for example DrCity Power.",
+  "checked": "ran"
+ },
+ "entry-mail-line-end": {
+  "rebuild": "different",
+  "how": "The rebuild ignores a line end after the address and sends a whole mail, where the old program sent a broken mail or none.",
+  "checked": "ran"
+ },
+ "entry-mail-any-address": {
+  "rebuild": "same",
+  "how": "Everybody who may look at entries can mail them to any address, another website can cause it too, and the activity log says nothing.",
+  "checked": "ran"
+ },
+ "setup-open-when-database-down": {
+  "rebuild": "same",
+  "how": "While the main database is down, the installation form is shown to every visitor.",
+  "checked": "ran"
+ },
+ "setup-password-quote": {
+  "rebuild": "different",
+  "how": "The rebuild stores a database password with a quote in it safely, the site goes on working, and nothing in the password can run as code.",
+  "checked": "ran"
+ },
+ "setup-prefix-not-quoted": {
+  "rebuild": "same",
+  "how": "A table prefix with a dash or a space stops the installation half way with an error page, and the next try is refused because the tables exist.",
+  "checked": "ran"
+ },
+ "setup-prefix-capitals": {
+  "rebuild": "same",
+  "how": "With capitals in the prefix, tables that are already taken are not named; the page only says that something went wrong.",
+  "checked": "ran"
+ },
+ "setup-leaves-tables": {
+  "rebuild": "same",
+  "how": "A failed installation leaves its tables behind, and the next try is refused because of them.",
+  "checked": "ran"
+ },
+ "upgrade-stops-at-quotes": {
+  "rebuild": "same",
+  "how": "The upgrade from version 2 stops with an error page at the first name with a quote, leaves half of the data copied, and refuses the next try.",
+  "checked": "ran"
+ },
+ "setup-login-empty-message": {
+  "rebuild": "same",
+  "how": "An empty database login gets the message that it is longer than 255 characters.",
+  "checked": "ran"
+ },
+ "type-choice-double-escaped": {
+  "rebuild": "same",
+  "how": "An entry type named R&D shows as R&amp;D in the Show list.",
+  "checked": "ran"
+ },
+ "zero-type-hides-all": {
+  "rebuild": "same",
+  "how": "An entry type labelled 0 takes the place of All in the Show list, and choosing it shows all entries.",
+  "checked": "ran"
+ },
+ "user-with-books-stays": {
+  "rebuild": "same",
+  "how": "A user who was given certain books cannot be deleted; an error page appears and the user stays.",
+  "checked": "ran"
+ },
+ "user-lost-with-stale-books": {
+  "rebuild": "same",
+  "how": "If all books chosen for a new user were deleted meanwhile, saving fails and everything typed is lost.",
+  "checked": "ran"
+ },
+ "odd-book-id-opens-all": {
+  "rebuild": "same",
+  "how": "A made up account number that is not a number gives the user access to all accounts.",
+  "checked": "ran"
+ },
+ "approved-sorts-by-status": {
+  "rebuild": "same",
+  "how": "The heading Approved in the list of users sorts by status.",
+  "checked": "ran"
+ },
+ "mail-names-not-escaped": {
+  "rebuild": "same",
+  "how": "Names and passwords go into mails as they were typed, so signs such as < spoil the mail and a stranger's name can bring links into it.",
+  "checked": "ran"
+ },
+ "admin-locks-self-out": {
+  "rebuild": "same",
+  "how": "The only administrator can take away their own rights, and then nobody can administer the site.",
+  "checked": "ran"
+ },
+ "delete-books-500": {
+  "rebuild": "same",
+  "how": "Books that were given to any user cannot be taken off the list; an error page appears and the books stay.",
+  "checked": "ran"
+ },
+ "report-wrong-date-as-today": {
+  "rebuild": "same",
+  "how": "A date that cannot be read is shown as today in the heading of a report, while the figures leave out entries or opening balances.",
+  "checked": "ran"
+ },
+ "empty-entry": {
+  "rebuild": "same",
+  "how": "An entry without any line can be stored, with an amount of 0.00.",
+  "checked": "ran"
+ },
+ "edit-forgets-reconciliation": {
+  "rebuild": "same",
+  "how": "Changing an entry erases the days on which its lines were reconciled, without a word.",
+  "checked": "ran"
+ },
+ "entry-changes-type": {
+  "rebuild": "same",
+  "how": "An entry opened under the address of another type is saved as that type, and deleting it names the wrong type in the message and the log.",
+  "checked": "ran"
+ },
+ "number-emptied-on-edit": {
+  "rebuild": "same",
+  "how": "A required entry number can be emptied when the entry is changed.",
+  "checked": "ran"
+ },
+ "entry-number-zero": {
+  "rebuild": "same",
+  "how": "The entry number 0 counts as none, so the next free number is used or the entry is refused.",
+  "checked": "ran"
+ },
+ "entry-number-escaped-twice": {
+  "rebuild": "same",
+  "how": "Number prefixes with & or < are garbled in the messages and in the log.",
+  "checked": "ran"
+ },
+ "empty-side-words": {
+  "rebuild": "same",
+  "how": "A line without a side offers Dr and Cr where the other lines offer By and To.",
+  "checked": "ran"
+ },
+ "refused-line-said-twice": {
+  "rebuild": "same",
+  "how": "When a new line is refused, Access denied appears twice on the next page.",
+  "checked": "ran"
+ },
+ "postgres-opening-balance-decimals": {
+  "rebuild": "same",
+  "how": "With Postgres the rebuild also gives opening balances only two decimal places, so a third one is rounded away.",
+  "checked": "read"
+ },
+ "setup-open-with-capital": {
+  "rebuild": "different",
+  "how": "The rebuild refuses the installation pages with a capital letter as well, says that the site is already installed and leads to the sign in page.",
+  "checked": "ran"
+ },
+ "letter-case-of-addresses": {
+  "rebuild": "same",
+  "how": "Addresses written with other capitals work, lead away or end in an error page, depending on the page.",
+  "checked": "ran"
+ },
+ "search-wrong-date": {
+  "rebuild": "same",
+  "how": "A search with a wrong date gives no message: a wrong start date is ignored and a wrong end date finds nothing.",
+  "checked": "ran"
+ },
+ "groups-index-admin-only": {
+  "rebuild": "same",
+  "how": "The short addresses /groups and /ledgers lead on only for administrators; others are sent back without a word.",
+  "checked": "ran"
+ },
+ "opening-balance-dot": {
+  "rebuild": "same",
+  "how": "A single dot as opening balance ends in an error page.",
+  "checked": "ran"
+ },
+ "year-end-no-date": {
+  "rebuild": "same",
+  "how": "A year end that is no date gets a message that blames entries outside the financial year.",
+  "checked": "ran"
+ },
+ "mail-password-in-page": {
+  "rebuild": "same",
+  "how": "The stored mail password still stands in the settings page, hidden only by dots, and can be read by anybody who may open that page.",
+  "checked": "ran"
+ },
+ "currency-symbol-too-long": {
+  "rebuild": "same",
+  "how": "A currency symbol of more than 100 letters ends in an error page.",
+  "checked": "ran"
+ },
+ "old-books-never-updated": {
+  "rebuild": "same",
+  "how": "Books of the older version 5 cannot be brought up to date; the page always says that it failed to connect, so they cannot be opened.",
+  "checked": "ran"
+ },
+ "ledger-code-left-out": {
+  "rebuild": "same",
+  "how": "When days are chosen, the ledger reports leave out the code of the ledger in their heading.",
+  "checked": "ran"
+ },
+ "statement-limit-in-address": {
+  "rebuild": "same",
+  "how": "When the address asks for another page length, the balance on later pages of the ledger statement is wrong.",
+  "checked": "ran"
+ },
+ "statement-totals-of-large-amounts": {
+  "rebuild": "same",
+  "how": "From a hundred trillion on the totals show 0.00.",
+  "checked": "ran"
+ },
+ "reconile": {
+  "rebuild": "same",
+  "how": "The button below the reconciliation list still says Reconile.",
+  "checked": "ran"
+ },
+ "changes-wait-for-next-sign-in": {
+  "rebuild": "same",
+  "how": "A user who was disabled, given fewer rights or deleted goes on working as before until they sign out.",
+  "checked": "ran"
+ },
+ "server-folders-answer": {
+  "rebuild": "different",
+  "how": "The rebuild answers not found for these folders, and has an icon of its own.",
+  "checked": "ran"
+ },
+ "forgotten-password-locks-out": {
+  "rebuild": "same",
+  "how": "The password is replaced at once here too.",
+  "checked": "ran"
+ },
+ "delete-without-form-check": {
+  "rebuild": "same",
+  "how": "The code is not checked here either. The sign-in cookie of the rebuild is not sent along by today's browsers when another website sends the form, which stops the usual form of this trick.",
+  "checked": "ran"
+ },
+ "unix-socket-ignored": {
+  "rebuild": "same",
+  "how": "The stored socket is ignored here too.",
+  "checked": "ran"
+ },
+ "sqlserver-offered-not-usable": {
+  "rebuild": "same",
+  "how": "The choice is offered and the books cannot be opened.",
+  "checked": "ran"
+ }
+}

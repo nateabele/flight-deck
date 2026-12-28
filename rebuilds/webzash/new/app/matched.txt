@@ -1,17 +1,36 @@
+DELETE /entrytypes/add
+DELETE /entrytypes/delete
+DELETE /logs/clear
+DELETE /wzaccounts/add
+DELETE /wzaccounts/delete
+DELETE /wzsettings/edit
 DELETE /wzsetups/install
+GET /.htaccess/index
 GET /Accounts/show
 GET /Entries/add
+GET /INDEX.PHP/index
+GET /Index.php/index
+GET /README.md/index
 GET /Tags/add
+GET /Wzaccounts/update
 GET /Wzusers/profile
 GET /Wzusers/register
 GET /accounts/Show
 GET /accounts/index
+GET /accounts/index.php
 GET /accounts/none
 GET /accounts/nothing
 GET /accounts/show
+GET /accounts/webroot
 GET /admin/index
 GET /admin/none
+GET /app/Config
+GET /app/accounts
+GET /app/index
+GET /app/index.php
+GET /app/webroot
 GET /dashboard/index
+GET /dashboard/index print
 GET /dashboard/none
 GET /entries/add
 GET /entries/addrow
@@ -28,22 +47,37 @@ GET /entrytypes/add
 GET /entrytypes/delete
 GET /entrytypes/edit
 GET /entrytypes/index
+GET /entrytypes/nosuch
+GET /foo/webroot
 GET /groups/add
 GET /groups/delete
 GET /groups/edit
 GET /groups/index
 GET /help/index
+GET /index.html/index
+GET /index.php/Accounts
+GET /index.php/accounts
+GET /index.php/admin
+GET /index.php/dashboard
 GET /index.php/entries
+GET /index.php/entrytypes
 GET /index.php/index
+GET /index.php/index.php
+GET /index.php/ledgers
+GET /index.php/logs
 GET /index.php/nothing
+GET /index.php/nowhere
 GET /index.php/tags
 GET /index.php/wzusers
+GET /index.php5/index
 GET /index.phpx/index
+GET /index/index
 GET /ledgers/add
 GET /ledgers/cl
 GET /ledgers/delete
 GET /ledgers/edit
 GET /ledgers/index
+GET /lib/index
 GET /logs/clear
 GET /logs/index
 GET /nosuch/index
@@ -51,25 +85,31 @@ GET /nothing/at
 GET /nothing/index
 GET /reports/balancesheet
 GET /reports/balancesheet downloadcsv
+GET /reports/balancesheet downloadcsv/downloadxls/print
 GET /reports/balancesheet downloadxls
 GET /reports/balancesheet print
 GET /reports/index
 GET /reports/ledgerentries
 GET /reports/ledgerentries downloadcsv
 GET /reports/ledgerentries downloadcsv/downloadxls
+GET /reports/ledgerentries downloadcsv/print
 GET /reports/ledgerentries downloadxls
 GET /reports/ledgerentries print
 GET /reports/ledgerstatement
 GET /reports/ledgerstatement downloadcsv
 GET /reports/ledgerstatement downloadcsv/downloadxls
+GET /reports/ledgerstatement downloadcsv/print
 GET /reports/ledgerstatement downloadxls
 GET /reports/ledgerstatement print
+GET /reports/none
 GET /reports/profitloss
 GET /reports/profitloss downloadcsv
+GET /reports/profitloss downloadcsv/downloadxls/print
 GET /reports/profitloss downloadxls
 GET /reports/profitloss print
 GET /reports/reconciliation
 GET /reports/reconciliation downloadcsv
+GET /reports/reconciliation downloadcsv/print
 GET /reports/reconciliation downloadxls
 GET /reports/reconciliation print
 GET /reports/trialbalance
@@ -90,6 +130,10 @@ GET /tags/add
 GET /tags/delete
 GET /tags/edit
 GET /tags/index
+GET /test.php/index
+GET /webroot/accounts
+GET /webroot/index
+GET /webroot/index.php
 GET /wzaccounts/add
 GET /wzaccounts/create
 GET /wzaccounts/delete
@@ -99,6 +143,7 @@ GET /wzaccounts/nothing
 GET /wzaccounts/update
 GET /wzsettings/edit
 GET /wzsettings/index
+GET /wzsettings/none
 GET /wzsettings/sysinfo
 GET /wzsetups/checkOkToInstall
 GET /wzsetups/index
@@ -122,6 +167,24 @@ GET /wzusers/resend
 GET /wzusers/resetpass
 GET /wzusers/tplogin
 GET /wzusers/verify
+HEAD /entrytypes/add
+HEAD /entrytypes/delete
+HEAD /logs/clear
+HEAD /wzaccounts/add
+HEAD /wzaccounts/delete
+HEAD /wzsettings/edit
+OPTIONS /entrytypes/add
+OPTIONS /entrytypes/delete
+OPTIONS /logs/clear
+OPTIONS /wzaccounts/add
+OPTIONS /wzaccounts/delete
+OPTIONS /wzsettings/edit
+PATCH /entrytypes/add
+PATCH /entrytypes/delete
+PATCH /logs/clear
+PATCH /wzaccounts/add
+PATCH /wzaccounts/delete
+PATCH /wzsettings/edit
 POST /accounts/index
 POST /accounts/show
 POST /admin/index
@@ -144,6 +207,10 @@ POST /groups/delete
 POST /groups/edit
 POST /groups/index
 POST /help/index
+POST /index.php/entrytypes
+POST /index.php/index
+POST /index.php/ledgers
+POST /index.php/settings
 POST /index.php/wzusers
 POST /ledgers/add
 POST /ledgers/cl
@@ -223,6 +290,7 @@ PUT /ledgers/cl
 PUT /ledgers/delete
 PUT /ledgers/edit
 PUT /ledgers/index
+PUT /logs/clear
 PUT /logs/index
 PUT /reports/balancesheet
 PUT /reports/index

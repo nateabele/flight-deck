@@ -70,7 +70,7 @@ final class RegistrationController extends AppController
         $users = $this->table(UsersTable::class);
         // Old behaviour kept: the link can be used again and again (bugs-found.json: verify-link-never-ends).
         $user = empty($name) || empty($key) ? null
-            : $users->find()->where([self::isAnyOf('username', $name), self::isAnyOf('verification_key', $key)])->first();
+            : $users->find()->where([UsersTable::isAnyOf('username', $name), UsersTable::isAnyOf('verification_key', $key)])->first();
         $this->set('verified', $user !== null);
         if ($user === null) {
             $this->say('Email verification failed. Please, try again.', 'danger');
@@ -136,14 +136,8 @@ final class RegistrationController extends AppController
         $given = $this->sent('Wzuser.userinfo');
         $users = $this->table(UsersTable::class);
 
-        return $users->find()->where([self::isAnyOf('username', $given)])->first()
-            ?? $users->find()->where([self::isAnyOf('email', $given)])->first();
-    }
-
-    /** A value sent as a list (u[]=ann&u[]=bob) matches when one of its items does. */
-    private static function isAnyOf(string $column, mixed $given): array
-    {
-        return [$column . ' IN' => array_map(strval(...), array_values(array_filter((array)$given, is_scalar(...)))) ?: ['']];
+        return $users->find()->where([UsersTable::isAnyOf('username', $given)])->first()
+            ?? $users->find()->where([UsersTable::isAnyOf('email', $given)])->first();
     }
 
     /** The address in the mail, as a link needs it and as the text part writes it. @return array<string, string> */

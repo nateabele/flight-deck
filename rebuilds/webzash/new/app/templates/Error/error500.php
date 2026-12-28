@@ -1,3 +1,3 @@
 <?php /** @var \App\View\AppView $this */ ?>
-<p>Something went wrong. Nothing was lost; please try again.</p>
+<p>Something went wrong. Go back and try again. If it happens again, tell the administrator.</p>
 <p><a href="/dashboard/index">Dashboard</a></p>

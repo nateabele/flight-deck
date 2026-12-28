@@ -54,7 +54,11 @@ final class LedgerStatementController extends LedgerReportController
         // asks for another length (bugs-found.json: statement-limit-in-address).
         $length = (int)$this->session()->read('site.row_count');
         $balance = $this->opening;
-        $earlier = $this->lines()->orderBy([$this->table(EntriesTable::class)->aliasField('date') => 'asc'])->limit((int)(((float)$page - 1) * $length));
+        $earlier = $this->lines()->orderBy([$this->table(EntriesTable::class)->aliasField('date') => 'asc']);
+        // A stored length below zero means no end: every entry counts.
+        if ($length > 0) {
+            $earlier->limit((int)(((float)$page - 1) * $length));
+        }
         foreach ($earlier as $entry) {
             $balance = $balance->plus(new Balance((string)$entry['dc'], (string)$entry['amount']), $this->books->money);
         }
