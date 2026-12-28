@@ -80,7 +80,8 @@ final class FieldsHelper extends Helper
             $value = match ($type) {
                 'checkbox' => null,
                 'radio' => 'Array', // a value, but none of the choices
-                default => implode(' ', Hash::flatten($value)),
+                'textarea' => $this->listAsText($value),
+                default => self::joined($value),
             };
         }
         $problem = ($options['error'] ?? true) ? $this->problem($path) : null;
@@ -340,6 +341,29 @@ final class FieldsHelper extends Helper
         $legend = $options['legend'] ?? null;
 
         return $legend === null ? $html : '<fieldset><legend>' . h($legend) . '</legend>' . $html . '</fieldset>';
+    }
+
+    /** @param array<mixed> $values */
+    private static function joined(array $values): string
+    {
+        return implode(' ', array_map(fn(mixed $value): string => is_array($value) ? 'Array' : (string)$value, $values));
+    }
+
+    /**
+     * Old behaviour kept: a list sent for a large text comes back written like the attributes of a tag
+     * (bugs-found.json: list-in-large-text).
+     *
+     * @param array<mixed> $values
+     */
+    private function listAsText(array $values): string
+    {
+        $text = '';
+        foreach ($values as $name => $value) {
+            $value = is_array($value) ? self::joined($value) : (string)$value;
+            $text .= is_int($name) ? " $value=\"$value\"" : sprintf(' %s="%s"', $name, h($value));
+        }
+
+        return $text;
     }
 
     /** @param array<string, mixed> $options @param array<string, mixed> $attributes */

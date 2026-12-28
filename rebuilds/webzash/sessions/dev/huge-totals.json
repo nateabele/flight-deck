@@ -1,0 +1,427 @@
+{
+ "id": "dev-huge-totals",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1500000000000.55"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1500000000000.55"
+    ],
+    [
+     "data[Entry][narration]",
+     "big"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/journal/200"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/limit:100"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:18"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:7/limit:100"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:7/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:7/showall:1"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/profitloss"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/profitloss/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/profitloss/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:7"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "06-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "950123456789.79"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "950123456789.79"
+    ],
+    [
+     "data[Entry][narration]",
+     "big"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "07-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1234567890123.45"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1234567890123.45"
+    ],
+    [
+     "data[Entry][narration]",
+     "big"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/limit:100"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:18"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:7/limit:100"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:7/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:7/showall:1"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/profitloss"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/profitloss/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/profitloss/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:7"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "08-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "97000000000000.13"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "97000000000000.13"
+    ],
+    [
+     "data[Entry][narration]",
+     "big"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:7/limit:100"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:18/limit:100"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/profitloss"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/balancesheet"
+  }
+ ]
+}

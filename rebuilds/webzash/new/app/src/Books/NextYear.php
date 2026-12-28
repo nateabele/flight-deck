@@ -41,11 +41,11 @@ final class NextYear
     }
 
     /**
-     * The old settings with a name and year of their own.
+     * The old settings with a name and year of their own. All are as somebody sent them; the rules say what is wrong.
      *
      * @return ?string why they were refused
      */
-    public function writeSettings(string $name, string $start, string $end, string $dateFormat): ?string
+    public function writeSettings(mixed $name, mixed $start, mixed $end, mixed $dateFormat): ?string
     {
         $settings = $this->new->table(SettingsTable::class);
         $settings->add([

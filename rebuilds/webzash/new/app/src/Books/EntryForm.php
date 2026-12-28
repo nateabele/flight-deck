@@ -35,7 +35,7 @@ final class EntryForm
     /** @var array<string, mixed> */
     private array $entry = [];
 
-    /** @var list<array{dc: string, ledger_id: string, amount: string}> */
+    /** @var list<array{dc: string, ledger_id: string, amount: mixed}> */
     private array $items = [];
 
     /** @param array<string, ?string> $type the row of the entry type */
@@ -46,7 +46,7 @@ final class EntryForm
     /**
      * Reads the form. Rows without a ledger are left out.
      *
-     * @param array<string, mixed> $sent the whole form: Entry and Entryitem
+     * @param array<string, mixed> $sent the whole form: Entry and Entryitem, the latter a list of lines
      * @param bool $isNew whether the entry is added; an entry that exists keeps the number typed, whatever it is
      * @return ?string what is wrong, null when it can be stored
      */
@@ -73,7 +73,7 @@ final class EntryForm
             'date' => Dates::toSql($entry['date'] ?? null),
         ];
         $lines = array_filter(
-            array_filter((array)($sent['Entryitem'] ?? []), is_array(...)),
+            $sent['Entryitem'],
             fn(array $line): bool => is_array($line['ledger_id'] ?? null) || (float)self::text($line['ledger_id'] ?? null) > 0,
         );
 
@@ -91,7 +91,11 @@ final class EntryForm
         };
         $bankFound = false;
         foreach ($lines as $line) {
-            $ledger = $this->table(LedgersTable::class)->row(self::text(((array)$line['ledger_id'])[0] ?? null));
+            $chosen = (array)$line['ledger_id'];
+            if (array_any($chosen, fn(mixed $part): bool => is_array($part))) {
+                throw new InternalErrorException('A list inside a list names no ledger.');
+            }
+            $ledger = $this->table(LedgersTable::class)->row($line['ledger_id']);
             if ($ledger === null) {
                 return 'Invalid ledger selected.';
             }
@@ -121,10 +125,17 @@ final class EntryForm
         $this->items = [];
         foreach ($lines as $line) {
             $side = self::text($line['dc'] ?? null);
-            if (!isset($totals[$side])) {
+            if ($side !== 'D' && $side !== 'C') {
                 return 'Invalid Dr/Cr option selected.';
             }
-            $amount = self::text($line[$side === 'D' ? 'dr_amount' : 'cr_amount'] ?? null);
+            $typed = $line[$side === 'D' ? 'dr_amount' : 'cr_amount'] ?? null;
+            if (is_array($typed)) {
+                // Old behaviour kept: a list for an amount empties the total so far (bugs-found.json: amount-as-list).
+                $totals[$side] = null;
+                $this->items[] = ['dc' => $side, 'ledger_id' => self::text($line['ledger_id']), 'amount' => $typed];
+                continue;
+            }
+            $amount = self::text($typed);
             if ((float)$amount <= 0) {
                 return 'Invalid amount specified. Amount cannot be negative or zero.';
             }

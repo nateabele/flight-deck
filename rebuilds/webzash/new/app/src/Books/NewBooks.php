@@ -7,6 +7,7 @@ use App\Model\Table\BooksTable;
 use Cake\Cache\Cache;
 use Cake\Database\Connection;
 use Cake\Datasource\ConnectionManager;
+use Cake\Http\Exception\InternalErrorException;
 use RuntimeException;
 use Throwable;
 
@@ -27,7 +28,7 @@ final class NewBooks
     private readonly string $prefix;
     private readonly bool $isPostgres;
 
-    /** @param array<string, ?string> $account */
+    /** @param array<string, mixed> $account as somebody sent it */
     public function __construct(private readonly array $account)
     {
         $this->database = (string)$account['db_database'];
@@ -56,6 +57,13 @@ final class NewBooks
 
     private function connect(): bool
     {
+        if (is_array($this->account['db_login'] ?? null) || is_array($this->account['db_password'] ?? null)) {
+            throw new InternalErrorException('The login and the password of a database are plain text.');
+        }
+        if (is_array($this->account['db_settings'] ?? null)) {
+            // The old program sent a list as settings of the connection; a form never has one.
+            return false;
+        }
         try {
             BookKeeper::connect(BookKeeper::connectionConfig($this->account), self::CONNECTION);
             $this->connection()->getDriver()->connect();

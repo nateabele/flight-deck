@@ -161,7 +161,20 @@ final class EntryFormsController extends AppController
     /** @return array<int|string, array<string, mixed>> the lines of the sent form */
     private function sentLines(): array
     {
-        return array_map(fn(mixed $line): array => is_array($line) ? $line : [], (array)$this->sent('Entryitem'));
+        $lines = $this->sent('Entryitem');
+
+        return is_array($lines) ? array_map($this->lineOf(...), $lines) : [];
+    }
+
+    /**
+     * Old behaviour kept: plain text sent for a line has its first character as side and as ledger
+     * (bugs-found.json: entry-line-as-text).
+     *
+     * @return array<string, mixed>
+     */
+    private function lineOf(mixed $line): array
+    {
+        return is_array($line) ? $line : ['dc' => substr((string)$line, 0, 1), 'ledger_id' => substr((string)$line, 0, 1)];
     }
 
     /** @param array<int|string, array<string, mixed>> $lines @param ?string $id null for a new entry */
@@ -194,7 +207,7 @@ final class EntryFormsController extends AppController
     private function store(?string $id): ?Response
     {
         $form = new EntryForm($this->books, $this->type);
-        $problem = $this->sent() === [] ? 'No data. Please, try again.' : $form->check($this->sent(), $id === null);
+        $problem = $this->sent() === [] ? 'No data. Please, try again.' : $form->check(['Entryitem' => $this->sentLines()] + $this->sent(), $id === null);
         $done = $id === null ? 'Added' : 'Edited';
         if ($problem === null && !$this->together(fn(): bool => $form->store($id)
             && $this->logEvent("$done {$this->type['name']} entry numbered $form->number") !== null)) {

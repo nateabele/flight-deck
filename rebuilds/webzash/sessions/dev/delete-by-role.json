@@ -1,0 +1,942 @@
+[
+ {
+  "id": "dev-delete-by-role-gus",
+  "kind": "dev",
+  "user": "gus",
+  "start": "2026-03-16 10:00:00",
+  "steps": [
+   {
+    "dt": 60,
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/login",
+    "referer": "/wzusers/login",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][username]",
+      "gus"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     0,
+     0
+    ]
+   },
+   {
+    "dt": 5,
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     2,
+     0
+    ]
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/tags/delete/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/ledgers/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/groups/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entrytypes/delete/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entries/delete/receipt/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/delete/6",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/logs/clear",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/resetpass/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "dev-delete-by-role-dora",
+  "kind": "dev",
+  "user": "dora",
+  "start": "2026-03-16 10:00:00",
+  "steps": [
+   {
+    "dt": 60,
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/login",
+    "referer": "/wzusers/login",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][username]",
+      "dora"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     0,
+     0
+    ]
+   },
+   {
+    "dt": 5,
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     2,
+     0
+    ]
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/tags/delete/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/ledgers/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/groups/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entrytypes/delete/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entries/delete/receipt/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/delete/6",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/logs/clear",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/resetpass/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "dev-delete-by-role-alan",
+  "kind": "dev",
+  "user": "alan",
+  "start": "2026-03-16 10:00:00",
+  "steps": [
+   {
+    "dt": 60,
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/login",
+    "referer": "/wzusers/login",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     0,
+     0
+    ]
+   },
+   {
+    "dt": 5,
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     2,
+     0
+    ]
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/tags/delete/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/ledgers/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/groups/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entrytypes/delete/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entries/delete/receipt/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/delete/6",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/logs/clear",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/resetpass/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "dev-delete-by-role-mary",
+  "kind": "dev",
+  "user": "mary",
+  "start": "2026-03-16 10:00:00",
+  "steps": [
+   {
+    "dt": 60,
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/login",
+    "referer": "/wzusers/login",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     0,
+     0
+    ]
+   },
+   {
+    "dt": 5,
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     2,
+     0
+    ]
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/tags/delete/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/ledgers/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/groups/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entrytypes/delete/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entries/delete/receipt/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/delete/6",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/logs/clear",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/resetpass/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ },
+ {
+  "id": "dev-delete-by-role-admin",
+  "kind": "dev",
+  "user": "admin",
+  "start": "2026-03-16 10:00:00",
+  "steps": [
+   {
+    "dt": 60,
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/login",
+    "referer": "/wzusers/login",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     0,
+     0
+    ]
+   },
+   {
+    "dt": 5,
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "dt": 5,
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ],
+    "token": "ok",
+    "token_from": [
+     2,
+     0
+    ]
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/tags/delete/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/ledgers/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/groups/delete/20",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entrytypes/delete/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/entries/delete/receipt/1",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/delete/6",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzaccounts/delete/4",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/logs/clear",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/settings/lock",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "POST",
+    "path": "/wzusers/resetpass/5",
+    "form": [
+     [
+      "_method",
+      "HEAD"
+     ]
+    ],
+    "token": "none"
+   },
+   {
+    "dt": 4,
+    "method": "GET",
+    "path": "/dashboard/index"
+   }
+  ]
+ }
+]

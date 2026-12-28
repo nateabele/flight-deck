@@ -126,6 +126,10 @@
    "A site without settings showed its installation pages to whoever came first. The rebuild shows them only after the owner of the server switches installation on."
   ],
   [
+   "Names of inner functions",
+   "Typing the name of one of the old program's inner functions as an address, such as /wzusers/isAuthorized, led somewhere or failed. The rebuild says 'not found'."
+  ],
+  [
    "Error pages",
    "The old pages name the fault in framework words. The new ones are plain and have no menu."
   ],

@@ -16,5 +16,11 @@
   "path": "^/(app|app/webroot|files|js|css|img|files/|js/|css/|img/)$",
   "match": "\"kind\": \"(status|redirect)\"",
   "why": "Addresses of the web server's own folders, not of the program: the old server forwards or forbids them, the new one says not found. No page links to them. On the owner's list."
+ },
+ {
+  "id": "inner-functions",
+  "path": "^/[a-z]+/(isAuthorized|blackholeErrorCallback)(/|$)",
+  "match": "\"kind\": \"(status|redirect)\"",
+  "why": "Names of the old program's inner functions, typed as if they were pages. The old one redirects or fails with error 500; the rebuild has no such functions and says not found. Nothing links to them."
  }
 ]
