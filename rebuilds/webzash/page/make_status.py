@@ -11,7 +11,7 @@ for r in rep["sessions"]:
         a = x["path"].strip("/").split("/")[0].split("?")[0] or "dashboard"; a = areas.get(a, "Other addresses")
         of[a] += 1; ok[a] += not any("explained" not in d for d in x["diffs"])
 bugs = json.loads((here.parent / "bugs-found.json").read_text()) if (here.parent / "bugs-found.json").exists() else []
-nums = [[f"{s['requests_matching']:,} of {s['requests']:,}", "requests that match"], [f"{s['unexplained_differences']:,}", "unexplained differences left"], [str(s["mails_compared"]), "mails compared"]] + w.get("nums", [])
+nums = w.get("exam", []) + [[f"{s['requests_matching']:,} of {s['requests']:,}", "open requests that match"], [str(s["mails_compared"]), "mails compared"]] + w.get("nums", [])
 w["score"] = {"title": w["score_title"].format(**s, pct=int(1000 * s["requests_matching"] / s["requests"]) / 10), "text": w["score_text"], "nums": nums, "areas": [{"name": a, "ok": ok[a], "of": of[a]} for a in sorted(of, key=lambda a: -of[a])]}
 w["stamp"] = "Measured " + datetime.datetime.now(datetime.timezone.utc).strftime("%-d %B %Y, %H:%M UTC") + w.get("stamp_more", "")
 now = json.loads((here.parent / "bugs-in-rebuild.json").read_text()); rank = {"high": 0, "medium": 1, "low": 2}

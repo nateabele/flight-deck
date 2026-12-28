@@ -1,8 +1,8 @@
 {
  "headline": "An old accounting program and its rebuild, side by side",
  "lead": "Webzash is a real open-source program from the CakePHP 2 days: 26,700 lines, double-entry books, no release since 2021. Both versions run in this page. Click in one and the other follows.",
- "score_title": "No difference left on the requests the builders could see",
- "score_text": "A judge sends the same requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. This run holds the 222 open visits (6,963 requests) and the builders' own test visits. The builders could see all of these, so this is not the exam: the locked visits have not been played yet, and five odd hand-made requests are still being fixed first.",
+ "score_title": "0 unexplained differences in the locked exam",
+ "score_text": "A separate keeper agent played 95 locked visits, 3,028 requests that no builder had seen, once, at both programs. Every page, redirect, download, stored row and mail was compared. Two requests differ for a known reason: the system page names newer PHP, SQLite and CakePHP versions. The bars below are the larger open run, which the builders could see.",
  "jumps": [
   [
    "Dashboard",
@@ -75,11 +75,11 @@
  "trust": [
   [
    "Who made the requests",
-   "An agent playing made-up people with five different roles in a real browser. No real people yet."
+   "An agent playing made-up people with five different roles in a real browser. No real people yet, and the same player made the open and the locked visits. So this proves the method, not a customer job."
   ],
   [
    "The locked exam",
-   "A separate keeper agent took 95 of 317 visits (3,028 requests) at random and encrypted them. Neither the builders nor I have seen them. The keeper began first, but recorded the later batches while building had already started. They are played once, at the end."
+   "The keeper took 95 of 317 visits at random and encrypted them. It began before the builders, but recorded the later batches while building had started. They were played once, on 28 December 2026 at 23:13 UTC, at a saved version of the rebuild. The keeper found no sign that a builder had read them; all agents shared one machine, so that is not proof."
   ],
   [
    "What matching cannot show",
@@ -90,29 +90,33 @@
    "Webzash is public, so the model may have seen its source before. A good result here says less than one on private code."
   ],
   [
+   "Not examined",
+   "A first installation was tested by the builders but is not in the exam. PostgreSQL was never compared. Nobody but a program has judged how the new screens look and feel."
+  ],
+  [
    "The $150k and one week",
-   "Not shown yet. There is no customer behind the price, and the week has to be measured on a job with a real owner."
+   "Not shown. This rebuild took about four and a half hours from start to exam, on a public program, with nobody to ask. There is no customer behind the price. What it cost in model use was not measured, and the comparison with one plain session waits for your limit."
   ]
  ],
  "factory": {
-  "text": "Planning, the swarm and landing now run on a plain Linux server, with no Mac and no window. This rebuild is its first real job, and it still has faults.",
+  "text": "Planning, the swarm and landing run on a plain Linux server, with no Mac and no window. This rebuild was its first real job: 24 of 24 tasks landed, one of them after being sent back by the tests.",
   "cmd": "cd my-project\nbr init\nbr create \"Rebuild the tags screens\" -d \"what to build\" --json\nfd-factory swarm --project . --gate './gate.sh' --cap 3 &\nfd-factory worker next --project . --name builder-1 --wait 100\nfd-factory worker done <task> --project . --summary \"...\"\nfd-factory status --project .",
   "steps": [
    [
-    "Swarm and landing: working, with crashes",
-    "Five builders worked side by side, and every piece was tested before it joined the rest: 23 of 23 jobs so far. The program crashed twice on this job and once overlooked new work. All three faults are fixed and the repaired version did the last jobs."
+    "Swarm and landing: working",
+    "Five builders worked side by side. The program crashed twice on this job, put two builders in one folder once, and once overlooked new work. All of these are fixed, and the last task ran on the repaired version."
    ],
    [
     "Planning: runs, not used on this job",
     "It turns an intent into plans and then into tasks, tried with scripted planners only. The task list for Webzash was written by an agent."
    ],
    [
-    "Two builders in one folder: fixed",
-    "After work was sent back, two builders shared a folder and one saved the other's unfinished files. A lane now waits until its earlier work is in. If the Mac app can do the same is being checked."
+    "Tests on Linux",
+    "Of 3,396 existing Flight Control tests, 3,321 pass, 25 are skipped and 50 fail. Each failure is listed with its reason; 34 need a sandbox that only a Mac has."
    ],
    [
-    "Mac app: not rebuilt here",
-    "There is no Mac in this session, so the changes to shared code still need one Mac build before you merge."
+    "Before you merge: one Mac build",
+    "There is no Mac in this session. Some code shared with the Mac app was changed. From reading the code, the Mac app may also let later work pass a task that was sent back."
    ]
   ]
  },
@@ -140,6 +144,16 @@
   [
    "Look",
    "New layout, colours and small screens. Words, order, links, form fields and tables are compared; colours and spacing are not."
+  ]
+ ],
+ "exam": [
+  [
+   "3,028 of 3,028",
+   "locked requests that match"
+  ],
+  [
+   "0",
+   "unexplained differences"
   ]
  ]
 }

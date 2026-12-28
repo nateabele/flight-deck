@@ -169,6 +169,7 @@ Releases go through `scripts/swap-release.sh`, run detached — see
 | `project.yml` | Source of truth for the build; `.xcodeproj` is **generated** and git-ignored. |
 | `vendor/ghostty` | Submodule pinned to v1.3.1. Pristine — never modify. |
 | `vendor/boringssl` | Submodule pinned to tag `0.20250114.0`, for SPAKE2 (pairing). Pristine — never modify. `vendor/boringssl-artifacts/` is its git-ignored build output, not rebuilt by `build.sh` — run `build-boringssl.sh` yourself first, same as libghostty. |
+| `rebuilds/`, `factory/judge/` | Old programs rebuilt by the swarm and held to the old one's answers: test benches, recorded visits, the judge, the rebuild itself. Nothing here is part of the app. Start at `rebuilds/README.md`. **Never open or decrypt `sessions/hidden.enc`** unless you are the keeper. |
 | `docs/` | See below. |
 
 Spine: `FlightDeckApp → RootWindow → RootView → TerminalPane → Ghostty.SurfaceView`.

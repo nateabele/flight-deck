@@ -1,0 +1,710 @@
+{
+  "repo": "/home/user/rebuild/webzash-next",
+  "how": "CONTRIBUTING.md in the repo",
+  "areas": [
+    {
+      "id": "entries-list",
+      "title": "Entries: list and view",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/EntriesController.php",
+        "templates/Entries/",
+        "templates/element/entry_rows.php"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/EntriesController.php (index, view, beforeFilter, isAuthorized)",
+        "/home/user/prashants/webzash/View/Entries/index.ctp",
+        "/home/user/prashants/webzash/View/Entries/view.ctp",
+        "/home/user/prashants/webzash/View/Helper/GenericHelper.php",
+        "/home/user/prashants/webzash/Model/Entry.php (entryLedgers)"
+      ],
+      "paths": [
+        "GET /entries",
+        "GET /entries/index",
+        "POST /entries/index",
+        "GET /entries/view"
+      ],
+      "acceptance": {
+        "requests": [
+          "^GET /entries([/?]|$)",
+          "^GET /entries/index([/?]|$)",
+          "^POST /entries/index([/?]|$)",
+          "^GET /entries/view([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/entries-list.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Filters show:, tag:, page:, sort:. Element entry_rows is the table of entries; search and the reports write their own tables."
+    },
+    {
+      "id": "entry-forms",
+      "title": "Entries: add, edit, delete, new row",
+      "state": "open",
+      "depends_on": [],
+      "size": "L",
+      "files": [
+        "src/Controller/EntryFormsController.php",
+        "src/Books/EntryForm.php",
+        "templates/EntryForms/",
+        "webroot/js/entry-form.js"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/EntriesController.php (add, edit, delete, addrow, beforeFilter)",
+        "/home/user/prashants/webzash/View/Entries/add.ctp",
+        "/home/user/prashants/webzash/View/Entries/edit.ctp",
+        "/home/user/prashants/webzash/View/Entries/addrow.ctp",
+        "/home/user/prashants/webzash/Model/Entry.php",
+        "/home/user/prashants/webzash/Model/Entryitem.php",
+        "/home/user/prashants/webzash/Lib/LedgerTree.php"
+      ],
+      "paths": [
+        "GET /entries/add",
+        "POST /entries/add",
+        "GET /entries/edit",
+        "PUT/POST /entries/edit",
+        "POST /entries/delete",
+        "GET /entries/addrow"
+      ],
+      "acceptance": {
+        "requests": [
+          "^GET /entries/add([/?]|$)",
+          "^POST /entries/add([/?]|$)",
+          "^GET /entries/edit([/?]|$)",
+          "^(GET|POST|PUT) /entries/edit([/?]|$)",
+          "^POST /entries/delete([/?]|$)",
+          "^GET /entries/addrow([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/entry-forms.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "The biggest one. Bank and cash rules, manual numbers, uneven sides, order of writes. FREE_FIELDS = ['Entryitem']. addrow answers with the ajax layout and is called by the page's script. The balance beside a ledger comes from /ledgers/cl."
+    },
+    {
+      "id": "entry-copies",
+      "title": "Entries: print, mail, download",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/EntryCopiesController.php",
+        "templates/EntryCopies/",
+        "templates/email/html/entry_email.php",
+        "templates/email/text/entry_email.php"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/EntriesController.php (printpreview, email, download)",
+        "/home/user/prashants/webzash/View/Entries/printpreview.ctp",
+        "/home/user/prashants/webzash/View/Entries/download.ctp",
+        "/home/user/prashants/webzash/View/Entries/email.ctp",
+        "/home/user/prashants/webzash/View/Emails/*/entry_email.ctp",
+        "/home/user/prashants/webzash/Controller/Component/GenericComponent.php"
+      ],
+      "paths": [
+        "GET /entries/printpreview",
+        "GET /entries/email",
+        "POST /entries/email",
+        "GET /entries/download"
+      ],
+      "acceptance": {
+        "requests": [
+          "^GET /entries/printpreview([/?]|$)",
+          "^GET /entries/email([/?]|$)",
+          "^POST /entries/email([/?]|$)",
+          "^GET /entries/download([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/entry-copies.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "email answers JSON and has no token check (UNCHECKED). The mail goes out by the site's or the books' settings (email_use_default): use App\\Mail\\Post directly for the books' own. The downloaded HTML file is compared byte for byte."
+    },
+    {
+      "id": "groups-ledgers",
+      "title": "Groups and ledgers",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/GroupsController.php",
+        "src/Controller/LedgersController.php",
+        "templates/Groups/",
+        "templates/Ledgers/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/GroupsController.php",
+        "/home/user/prashants/webzash/Controller/LedgersController.php",
+        "/home/user/prashants/webzash/View/Groups/*",
+        "/home/user/prashants/webzash/View/Ledgers/*",
+        "/home/user/prashants/webzash/Model/Group.php",
+        "/home/user/prashants/webzash/Model/Ledger.php",
+        "/home/user/prashants/webzash/Lib/GroupTree.php"
+      ],
+      "paths": [
+        "* /groups",
+        "* /ledgers"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /groups([/?]|$)",
+          "^(GET|POST|PUT) /ledgers([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/groups-ledgers.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "/ledgers/cl answers JSON with the closing balance; it is the most used page of the entry form (126 of 1063 recorded requests)."
+    },
+    {
+      "id": "entrytypes",
+      "title": "Entry types",
+      "state": "open",
+      "depends_on": [],
+      "size": "S",
+      "files": [
+        "src/Controller/EntrytypesController.php",
+        "templates/Entrytypes/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/EntrytypesController.php",
+        "/home/user/prashants/webzash/View/Entrytypes/*",
+        "/home/user/prashants/webzash/Model/Entrytype.php"
+      ],
+      "paths": [
+        "* /entrytypes"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /entrytypes([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/entrytypes.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Same shape as tags, which are finished: start from TagsController."
+    },
+    {
+      "id": "tags",
+      "title": "Tags",
+      "state": "done",
+      "depends_on": [],
+      "size": "S",
+      "files": [
+        "src/Controller/TagsController.php",
+        "templates/Tags/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/TagsController.php"
+      ],
+      "paths": [
+        "* /tags"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /tags([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/tags.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Finished as an example."
+    },
+    {
+      "id": "report-trialbalance",
+      "title": "Trial balance",
+      "state": "done",
+      "depends_on": [],
+      "size": "S",
+      "files": [
+        "src/Controller/TrialBalanceController.php",
+        "templates/TrialBalance/",
+        "templates/element/trial_balance_rows.php"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/ReportsController.php (trialbalance)"
+      ],
+      "paths": [
+        "GET /reports/trialbalance"
+      ],
+      "acceptance": {
+        "requests": [
+          "^GET /reports/trialbalance([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/report-trialbalance.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Finished as an example."
+    },
+    {
+      "id": "report-balancesheet",
+      "title": "Balance sheet, and the list of reports",
+      "state": "open",
+      "depends_on": [],
+      "size": "L",
+      "files": [
+        "src/Controller/BalanceSheetController.php",
+        "src/Controller/ReportsController.php",
+        "templates/BalanceSheet/",
+        "templates/Reports/",
+        "templates/element/report_rows.php",
+        "templates/element/report_dates.php"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/ReportsController.php (index, balancesheet)",
+        "/home/user/prashants/webzash/View/Reports/balancesheet.ctp",
+        "/home/user/prashants/webzash/View/Reports/print/balancesheet.ctp",
+        "/home/user/prashants/webzash/View/Reports/downloadcsv/balancesheet.ctp",
+        "/home/user/prashants/webzash/View/Reports/downloadxls/balancesheet.ctp",
+        "/home/user/prashants/webzash/View/Reports/index.ctp"
+      ],
+      "paths": [
+        "GET /reports",
+        "GET /reports/index",
+        "* /reports/balancesheet"
+      ],
+      "acceptance": {
+        "requests": [
+          "^GET /reports([/?]|$)",
+          "^GET /reports/index([/?]|$)",
+          "^(GET|POST|PUT) /reports/balancesheet([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/report-balancesheet.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Owns the two elements that profit and loss uses too: rows of a side of the sheet, and the date form."
+    },
+    {
+      "id": "report-profitloss",
+      "title": "Profit and loss",
+      "state": "open",
+      "depends_on": [
+        "report-balancesheet"
+      ],
+      "size": "L",
+      "files": [
+        "src/Controller/ProfitLossController.php",
+        "templates/ProfitLoss/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/ReportsController.php (profitloss)",
+        "/home/user/prashants/webzash/View/Reports/profitloss.ctp",
+        "/home/user/prashants/webzash/View/Reports/*/profitloss.ctp"
+      ],
+      "paths": [
+        "* /reports/profitloss"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /reports/profitloss([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/report-profitloss.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "AccountTree::withBalances(gross: true or false) gives the gross and net parts."
+    },
+    {
+      "id": "report-ledger",
+      "title": "Ledger statement and ledger entries",
+      "state": "open",
+      "depends_on": [],
+      "size": "L",
+      "files": [
+        "src/Controller/LedgerStatementController.php",
+        "src/Controller/LedgerEntriesController.php",
+        "templates/LedgerStatement/",
+        "templates/LedgerEntries/",
+        "templates/element/ledger_choice.php"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/ReportsController.php (ledgerstatement, ledgerentries)",
+        "/home/user/prashants/webzash/View/Reports/ledgerstatement.ctp",
+        "/home/user/prashants/webzash/View/Reports/ledgerentries.ctp",
+        "/home/user/prashants/webzash/View/Reports/{print,downloadcsv,downloadxls}/ledger*.ctp"
+      ],
+      "paths": [
+        "* /reports/ledgerstatement",
+        "* /reports/ledgerentries"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /reports/ledgerstatement([/?]|$)",
+          "^(GET|POST|PUT) /reports/ledgerentries([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/report-ledger.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Pages of one ledger with a running balance that starts from the pages before. The statement's downloads and print take Listing::ALL; the CSV of ledger entries has only one page (csv-first-page-only). The download links lose only one digit of page: (page-number-left-in-link). Some CSV lines are written differently: Sheet::rowWrittenAs."
+    },
+    {
+      "id": "reconciliation",
+      "title": "Reconciliation",
+      "state": "open",
+      "depends_on": [
+        "report-ledger"
+      ],
+      "size": "M",
+      "files": [
+        "src/Controller/ReconciliationController.php",
+        "templates/Reconciliation/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/ReportsController.php (reconciliation)",
+        "/home/user/prashants/webzash/View/Reports/reconciliation.ctp",
+        "/home/user/prashants/webzash/View/Reports/{print,downloadcsv,downloadxls}/reconciliation.ctp",
+        "/home/user/prashants/webzash/Model/Entryitem.php"
+      ],
+      "paths": [
+        "* /reports/reconciliation"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /reports/reconciliation([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/reconciliation.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Two forms on one page: the choice of ledger, and the dates that are stored. Uses the element ledger_choice. Its CSV has only one page (csv-first-page-only); links as in page-number-left-in-link."
+    },
+    {
+      "id": "search",
+      "title": "Search",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/SearchController.php",
+        "templates/Search/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/SearchController.php",
+        "/home/user/prashants/webzash/View/Search/index.ctp"
+      ],
+      "paths": [
+        "* /search"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /search([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/search.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "A sent form leads to an address with all choices in it. FREE_FIELDS = ['ledger_ids']. See lines-counted-as-entries and search-slash-404 in bugs-found.json."
+    },
+    {
+      "id": "settings",
+      "title": "Settings of the books: account, email, printer, lock, backup",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/SettingsController.php",
+        "templates/Settings/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/SettingsController.php (all but cf)",
+        "/home/user/prashants/webzash/View/Settings/*",
+        "/home/user/prashants/webzash/Model/Setting.php"
+      ],
+      "paths": [
+        "* /settings/index",
+        "* /settings/account",
+        "* /settings/email",
+        "* /settings/printer",
+        "* /settings/lock",
+        "* /settings/backup"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /settings/index([/?]|$)",
+          "^(GET|POST|PUT) /settings/account([/?]|$)",
+          "^(GET|POST|PUT) /settings/email([/?]|$)",
+          "^(GET|POST|PUT) /settings/printer([/?]|$)",
+          "^(GET|POST|PUT) /settings/lock([/?]|$)",
+          "^(GET|POST|PUT) /settings/backup([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/settings.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "email has no token check (UNCHECKED)."
+    },
+    {
+      "id": "carry-forward",
+      "title": "Carry forward to the next year",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/CarryForwardController.php",
+        "src/Books/NewBooks.php",
+        "config/schema/books.sql",
+        "templates/CarryForward/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/SettingsController.php (cf)",
+        "/home/user/prashants/webzash/View/Settings/cf.ctp",
+        "/home/user/prashants/webzash/Config/Schema/*",
+        "/home/user/prashants/webzash/Controller/WzaccountsController.php (create, for the shared part)"
+      ],
+      "paths": [
+        "* /settings/cf"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /settings/cf([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/carry-forward.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Owns NewBooks: making the tables of new books in another database. Opening balances of the next year are the closing ones."
+    },
+    {
+      "id": "books-admin",
+      "title": "Accounts: list, create, add, edit, update, delete",
+      "state": "open",
+      "depends_on": [
+        "carry-forward"
+      ],
+      "size": "L",
+      "files": [
+        "src/Controller/BooksAdminController.php",
+        "templates/BooksAdmin/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/WzaccountsController.php",
+        "/home/user/prashants/webzash/View/Wzaccounts/*",
+        "/home/user/prashants/webzash/Model/Wzaccount.php",
+        "/home/user/prashants/webzash/Config/Schema/*"
+      ],
+      "paths": [
+        "* /wzaccounts"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /wzaccounts([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/books-admin.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "USES_BOOKS = false, LAYOUT = 'admin'. The judge compares every database, new ones too."
+    },
+    {
+      "id": "users-admin",
+      "title": "Users: list, add, edit, delete, reset password",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/UsersController.php",
+        "templates/Users/",
+        "templates/email/{html,text}/user_{add,resetpass}.php"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/WzusersController.php (index, add, edit, delete, resetpass)",
+        "/home/user/prashants/webzash/View/Wzusers/*",
+        "/home/user/prashants/webzash/Model/Wzuser.php",
+        "/home/user/prashants/webzash/Model/Wzuseraccount.php",
+        "/home/user/prashants/webzash/View/Emails/*"
+      ],
+      "paths": [
+        "* /wzusers/index",
+        "* /wzusers/add",
+        "* /wzusers/edit",
+        "* /wzusers/delete",
+        "* /wzusers/resetpass"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /wzusers/index([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/add([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/edit([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/delete([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/resetpass([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/users-admin.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "USES_BOOKS = false, LAYOUT = 'admin'. Mails: user_add, user_resetpass."
+    },
+    {
+      "id": "registration",
+      "title": "Registering, verifying, own profile and password",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/RegistrationController.php",
+        "src/Controller/ProfileController.php",
+        "templates/Registration/",
+        "templates/Profile/",
+        "templates/email/{html,text}/user_{register,resend,verify,changepass}.php"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/WzusersController.php (register, verify, resend, profile, changepass, first)",
+        "/home/user/prashants/webzash/View/Wzusers/*",
+        "/home/user/prashants/webzash/View/Emails/*"
+      ],
+      "paths": [
+        "* /wzusers/register",
+        "* /wzusers/verify",
+        "* /wzusers/resend",
+        "* /wzusers/profile",
+        "* /wzusers/changepass",
+        "* /wzusers/first"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /wzusers/register([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/verify([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/resend([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/profile([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/changepass([/?]|$)",
+          "^(GET|POST|PUT) /wzusers/first([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/registration.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "forgot is finished in RegistrationController as the example of a mail. A change of address needs a new verification."
+    },
+    {
+      "id": "site-pages",
+      "title": "Site settings, system information, logs, help",
+      "state": "open",
+      "depends_on": [],
+      "size": "S",
+      "files": [
+        "src/Controller/SiteSettingsController.php",
+        "src/Controller/LogsController.php",
+        "src/Controller/HelpController.php",
+        "templates/SiteSettings/",
+        "templates/Logs/",
+        "templates/Help/"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/WzsettingsController.php",
+        "/home/user/prashants/webzash/Controller/LogsController.php",
+        "/home/user/prashants/webzash/Controller/HelpController.php",
+        "/home/user/prashants/webzash/View/Wzsettings/*",
+        "/home/user/prashants/webzash/View/Logs/*",
+        "/home/user/prashants/webzash/View/Help/*",
+        "/home/user/prashants/webzash/Model/Wzsetting.php"
+      ],
+      "paths": [
+        "* /wzsettings",
+        "* /logs",
+        "* /help"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /wzsettings([/?]|$)",
+          "^(GET|POST|PUT) /logs([/?]|$)",
+          "^(GET|POST|PUT) /help([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/site-pages.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Logs have 50 rows a page. System information names versions, which differ between old and new by nature: match all else and tell the coordinator, who writes the explanation for the judge. /logs/clear works by a plain GET (logs-cleared-by-link)."
+    },
+    {
+      "id": "setup",
+      "title": "Setup: first installation and upgrade",
+      "state": "open",
+      "depends_on": [],
+      "size": "M",
+      "files": [
+        "src/Controller/SetupController.php",
+        "templates/Setup/",
+        "config/schema/master.sql"
+      ],
+      "old_files": [
+        "/home/user/prashants/webzash/Controller/WzsetupsController.php",
+        "/home/user/prashants/webzash/View/Wzsetups/*",
+        "/home/user/prashants/webzash/Config/Schema/*"
+      ],
+      "paths": [
+        "* /wzsetups"
+      ],
+      "acceptance": {
+        "requests": [
+          "^(GET|POST|PUT) /wzsetups([/?]|$)"
+        ],
+        "unexplained_differences": 0,
+        "sessions": [
+          "rebuilds/webzash/sessions/open",
+          "rebuilds/webzash/sessions/dev/setup.json (written by the builder)"
+        ],
+        "gate": "./gate.sh <words> --reached"
+      },
+      "notes": "Open to everybody. openMaster() must not send this page to itself: override it to return null. Installing writes config files in the old program; see what the bench allows."
+    }
+  ]
+}

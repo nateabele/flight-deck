@@ -1,0 +1,247 @@
+2026-12-28T19:50:32Z working on /home/user/rebuild/webzash-next, 5 lanes, state in /root/.local/state/fd-factory/webzash-next-f8fd3275
+2026-12-28T19:50:32Z lane 1: making its branch
+2026-12-28T19:50:32Z lane 2: making its branch
+2026-12-28T19:50:32Z lane 3: making its branch
+2026-12-28T19:50:32Z lane 4: making its branch
+2026-12-28T19:50:32Z lane 5: making its branch
+2026-12-28T19:50:33Z lane 1: free
+2026-12-28T19:50:33Z lane 2: free
+2026-12-28T19:50:33Z lane 3: free
+2026-12-28T19:50:33Z lane 4: free
+2026-12-28T19:50:33Z lane 5: free
+2026-12-28T19:50:35Z lane 1: webzash-next-1ln
+2026-12-28T19:50:35Z lane 2: webzash-next-1v5
+2026-12-28T19:50:35Z lane 3: webzash-next-40r
+2026-12-28T19:50:35Z lane 4: webzash-next-91o
+2026-12-28T19:50:35Z lane 5: webzash-next-9yi
+2026-12-28T19:50:52Z builder-3 took webzash-next-1ln Registering, verifying, own profile and password
+2026-12-28T19:50:53Z builder-2 took webzash-next-1v5 Setup: first installation and upgrade
+2026-12-28T19:50:54Z builder-5 took webzash-next-40r Entries: list and view
+2026-12-28T19:50:55Z builder-1 took webzash-next-91o Entries: print, mail, download
+2026-12-28T19:50:55Z builder-4 took webzash-next-9yi Sign out a session whose browser changes
+2026-12-28T19:57:53Z builder-4 finished webzash-next-9yi
+2026-12-28T19:57:53Z lane 5: free
+2026-12-28T19:57:54Z lane 5: Landing wave 1 · running tests
+2026-12-28T19:59:03Z builder-4 took webzash-next-bb1 Users: list, add, edit, delete, reset password
+2026-12-28T19:59:03Z landed webzash-next-9yi Sign out a session whose browser changes
+2026-12-28T19:59:03Z lane 5: webzash-next-bb1
+2026-12-28T20:10:47Z builder-3 finished webzash-next-1ln
+2026-12-28T20:10:47Z lane 1: free
+2026-12-28T20:10:48Z lane 1: Landing wave 1 · running tests
+2026-12-28T20:11:30Z builder-1 finished webzash-next-91o
+2026-12-28T20:11:30Z lane 4: free
+2026-12-28T20:11:31Z lane 4: Landing wave 1 · after lane 1
+2026-12-28T20:12:25Z landed webzash-next-1ln Registering, verifying, own profile and password
+2026-12-28T20:12:25Z lane 1: webzash-next-d3w
+2026-12-28T20:12:25Z lane 4: Landing wave 1 · running tests
+2026-12-28T20:12:26Z builder-1 took webzash-next-d3w Balance sheet, and the list of reports
+2026-12-28T20:14:29Z builder-3 took webzash-next-d8q Entries: add, edit, delete, new row
+2026-12-28T20:14:30Z landed webzash-next-91o Entries: print, mail, download
+2026-12-28T20:14:30Z lane 4: webzash-next-d8q
+2026-12-28T20:19:56Z builder-5 finished webzash-next-40r
+2026-12-28T20:19:57Z lane 3: free
+2026-12-28T20:19:58Z lane 3: Landing wave 1 · running tests
+2026-12-28T20:21:32Z builder-4 finished webzash-next-bb1
+2026-12-28T20:21:32Z lane 5: free
+2026-12-28T20:21:33Z lane 5: Landing wave 2 · after lane 3
+2026-12-28T20:22:06Z builder-5 took webzash-next-f2w Carry forward to the next year
+2026-12-28T20:22:06Z landed webzash-next-40r Entries: list and view
+2026-12-28T20:22:06Z lane 3: webzash-next-f2w
+2026-12-28T20:22:06Z lane 5: Landing wave 2 · the Integrator settles a conflict in AppController.php and 1 more file
+2026-12-28T20:22:15Z lane 5: Landing wave 2 · running tests
+2026-12-28T20:23:23Z builder-2 finished webzash-next-1v5
+2026-12-28T20:23:23Z lane 2: free
+2026-12-28T20:23:25Z lane 2: Landing wave 1 · after lane 5
+2026-12-28T20:24:02Z lane 5: Landing wave 2 · running the tests again
+2026-12-28T20:25:01Z lane 5: Landing wave 2 · testing main without it
+2026-12-28T20:25:07Z builder-1 finished webzash-next-d3w
+2026-12-28T20:25:07Z lane 1: Landing wave 2 · after lane 5
+2026-12-28T20:26:16Z sent back: webzash-next-bb1 (the tests fail)
+2026-12-28T20:26:17Z lane 1: Landing wave 2 · after lane 2
+2026-12-28T20:26:17Z lane 2: Landing wave 1 · the Integrator settles a conflict in AppController.php
+2026-12-28T20:26:17Z lane 5: Landing wave 2 · waiting for webzash-next-bb1 to be fixed
+2026-12-28T20:26:18Z builder-2 took webzash-next-g6s Search
+2026-12-28T20:26:31Z lane 2: Landing wave 1 · running tests
+2026-12-28T20:28:15Z landed webzash-next-1v5 Setup: first installation and upgrade
+2026-12-28T20:28:15Z lane 1: Landing wave 2 · running tests
+2026-12-28T20:28:15Z lane 2: webzash-next-ovx
+2026-12-28T20:28:16Z builder-4 took webzash-next-ovx Site settings, system information, logs, help
+2026-12-28T20:30:44Z landed webzash-next-d3w Balance sheet, and the list of reports
+2026-12-28T20:30:44Z lane 1: webzash-next-qtr
+2026-12-28T20:30:45Z builder-1 took webzash-next-qtr Groups and ledgers
+2026-12-28T20:36:05Z builder-5 finished webzash-next-f2w
+2026-12-28T20:36:05Z lane 3: Landing wave 2 · merging with main
+2026-12-28T20:36:07Z lane 3: Landing wave 2 · running tests
+2026-12-28T20:37:48Z landed webzash-next-f2w Carry forward to the next year
+2026-12-28T20:37:48Z lane 3: free
+2026-12-28T20:37:49Z builder-5 took webzash-next-6fz Profit and loss
+2026-12-28T20:37:49Z lane 3: webzash-next-6fz
+2026-12-28T20:38:22Z builder-2 finished webzash-next-g6s
+2026-12-28T20:38:23Z builder-2 took webzash-next-bb1 Users: list, add, edit, delete, reset password
+2026-12-28T20:40:17Z builder-2 finished webzash-next-bb1
+2026-12-28T20:40:18Z lane 5: Landing wave 3 · running tests
+2026-12-28T20:41:10Z builder-4 finished webzash-next-ovx
+2026-12-28T20:41:10Z lane 2: free
+2026-12-28T20:41:11Z lane 2: Landing wave 2 · after lane 5
+2026-12-28T20:41:49Z landed webzash-next-bb1 Users: list, add, edit, delete, reset password
+2026-12-28T20:41:49Z landed webzash-next-g6s Search
+2026-12-28T20:41:49Z lane 2: Landing wave 2 · running tests
+2026-12-28T20:41:49Z lane 5: free
+2026-12-28T20:41:50Z builder-2 took webzash-next-rdz Settings of the books: account, email, printer, lock, backup
+2026-12-28T20:41:50Z lane 5: webzash-next-rdz
+2026-12-28T20:42:53Z landed webzash-next-ovx Site settings, system information, logs, help
+2026-12-28T20:42:53Z lane 2: webzash-next-c6r
+2026-12-28T20:42:54Z builder-4 took webzash-next-c6r Accounts: list, create, add, edit, update, delete
+2026-12-28T20:43:08Z builder-3 finished webzash-next-d8q
+2026-12-28T20:43:08Z lane 4: free
+2026-12-28T20:43:09Z lane 4: Landing wave 2 · running tests
+2026-12-28T20:43:57Z builder-5 finished webzash-next-6fz
+2026-12-28T21:01:57Z working on /home/user/rebuild/webzash-next, 5 lanes, state in /root/.local/state/fd-factory/webzash-next-f8fd3275
+2026-12-28T21:01:57Z builder-1 finished webzash-next-qtr
+2026-12-28T21:01:57Z builder-2 finished webzash-next-rdz
+2026-12-28T21:01:57Z builder-4 finished webzash-next-c6r
+2026-12-28T21:01:57Z landed webzash-next-d8q Entries: add, edit, delete, new row
+2026-12-28T21:01:57Z lane 1: free
+2026-12-28T21:01:57Z lane 2: free
+2026-12-28T21:01:57Z lane 3: Landing wave 3 · merging with main
+2026-12-28T21:01:57Z lane 4: free
+2026-12-28T21:01:57Z lane 5: free
+2026-12-28T21:01:58Z builder-2 took webzash-next-xxv Ledger statement and ledger entries
+2026-12-28T21:01:59Z lane 1: Landing wave 3 · after lane 3
+2026-12-28T21:01:59Z lane 2: Landing wave 3 · after lane 3
+2026-12-28T21:01:59Z lane 3: Landing wave 3 · running tests
+2026-12-28T21:01:59Z lane 4: webzash-next-xxv
+2026-12-28T21:01:59Z lane 5: Landing wave 4 · after lane 3
+2026-12-28T21:02:58Z landed webzash-next-6fz Profit and loss
+2026-12-28T21:02:58Z lane 1: Landing wave 3 · the Integrator settles a conflict in webzash.css
+2026-12-28T21:02:58Z lane 2: Landing wave 3 · after lane 1
+2026-12-28T21:02:58Z lane 3: free
+2026-12-28T21:02:58Z lane 5: Landing wave 4 · after lane 1
+2026-12-28T21:03:04Z lane 1: Landing wave 3 · running tests
+2026-12-28T21:04:34Z landed webzash-next-qtr Groups and ledgers
+2026-12-28T21:04:34Z lane 1: free
+2026-12-28T21:04:34Z lane 2: Landing wave 3 · the Integrator settles a conflict in FieldsHelper.php
+2026-12-28T21:04:34Z lane 5: Landing wave 4 · after lane 2
+2026-12-28T21:04:35Z builder-5 took webzash-next-ym8 Entry types
+2026-12-28T21:04:35Z lane 1: webzash-next-ym8
+2026-12-28T21:04:55Z lane 2: Landing wave 3 · running tests
+2026-12-28T21:06:17Z landed webzash-next-c6r Accounts: list, create, add, edit, update, delete
+2026-12-28T21:06:17Z lane 2: free
+2026-12-28T21:06:17Z lane 5: Landing wave 4 · running tests
+2026-12-28T21:07:56Z landed webzash-next-rdz Settings of the books: account, email, printer, lock, backup
+2026-12-28T21:07:56Z lane 5: free
+2026-12-28T21:11:11Z swarm stopped with exit 139; starting again
+2026-12-28T21:11:15Z working on /home/user/rebuild/webzash-next, 5 lanes, state in /root/.local/state/fd-factory/webzash-next-f8fd3275
+2026-12-28T21:11:15Z builder-2 took webzash-next-xxv Ledger statement and ledger entries
+2026-12-28T21:11:15Z builder-5 took webzash-next-ym8 Entry types
+2026-12-28T21:11:16Z lane 1: webzash-next-ym8
+2026-12-28T21:11:16Z lane 2: free
+2026-12-28T21:11:16Z lane 3: free
+2026-12-28T21:11:16Z lane 4: webzash-next-xxv
+2026-12-28T21:11:16Z lane 5: free
+2026-12-28T21:11:17Z builder-4 took webzash-next-wu1 Cross-check: entries, groups, ledgers, tags
+2026-12-28T21:11:17Z builder-1 took webzash-next-f7r Cross-check: people and who may do what
+2026-12-28T21:11:17Z lane 2: webzash-next-wu1
+2026-12-28T21:11:17Z lane 3: webzash-next-f7r
+2026-12-28T21:17:01Z builder-5 finished webzash-next-ym8
+2026-12-28T21:17:02Z lane 1: Landing wave 4 · merging with main
+2026-12-28T21:17:03Z lane 1: Landing wave 4 · running tests
+2026-12-28T21:19:13Z builder-2 finished webzash-next-xxv
+2026-12-28T21:19:14Z lane 4: Landing wave 3 · after lane 1
+2026-12-28T21:19:23Z landed webzash-next-ym8 Entry types
+2026-12-28T21:19:23Z lane 1: free
+2026-12-28T21:19:23Z lane 4: Landing wave 3 · running tests
+2026-12-28T21:19:24Z builder-3 took webzash-next-rrx Cross-check: setup, books administration, settings, entry types
+2026-12-28T21:19:24Z lane 1: webzash-next-rrx
+2026-12-28T21:21:00Z landed webzash-next-xxv Ledger statement and ledger entries
+2026-12-28T21:21:00Z lane 4: free
+2026-12-28T21:21:01Z builder-2 took webzash-next-8ye Reconciliation
+2026-12-28T21:21:01Z lane 4: webzash-next-8ye
+2026-12-28T21:28:52Z builder-2 finished webzash-next-8ye
+2026-12-28T21:28:52Z lane 4: Landing wave 4 · merging with main
+2026-12-28T21:28:53Z lane 4: Landing wave 4 · running tests
+2026-12-28T21:31:28Z builder-1 finished webzash-next-f7r
+2026-12-28T21:31:29Z lane 3: Landing wave 4 · its agents are finishing
+2026-12-28T21:31:30Z lane 3: Landing wave 4 · after lane 4
+2026-12-28T21:31:54Z landed webzash-next-8ye Reconciliation
+2026-12-28T21:31:54Z lane 3: Landing wave 4 · running tests
+2026-12-28T21:31:54Z lane 4: free
+2026-12-28T21:31:55Z builder-2 took webzash-next-cdk Cross-check: reports, reconciliation, search, dashboard
+2026-12-28T21:31:55Z lane 4: webzash-next-cdk
+2026-12-28T21:35:15Z builder-4 finished webzash-next-wu1
+2026-12-28T21:35:15Z lane 2: free
+2026-12-28T21:35:16Z lane 2: Landing wave 4 · after lane 3
+2026-12-28T21:36:13Z stopped. Start it again to go on
+2026-12-28T21:36:13Z swarm stopped with exit 130; starting again
+2026-12-28T21:36:16Z working on /home/user/rebuild/webzash-next, 5 lanes, state in /root/.local/state/fd-factory/webzash-next-f8fd3275
+2026-12-28T21:36:16Z builder-2 took webzash-next-cdk Cross-check: reports, reconciliation, search, dashboard
+2026-12-28T21:36:16Z builder-3 took webzash-next-rrx Cross-check: setup, books administration, settings, entry types
+2026-12-28T21:36:16Z lane 1: webzash-next-rrx
+2026-12-28T21:36:16Z lane 2: Landing wave 4 · after lane 3
+2026-12-28T21:36:16Z lane 3: Landing wave 4 · running tests
+2026-12-28T21:36:16Z lane 4: webzash-next-cdk
+2026-12-28T21:36:16Z lane 5: free
+2026-12-28T21:36:32Z landed webzash-next-f7r Cross-check: people and who may do what
+2026-12-28T21:36:32Z lane 2: Landing wave 4 · running tests
+2026-12-28T21:36:32Z lane 3: free
+2026-12-28T21:39:37Z landed webzash-next-wu1 Cross-check: entries, groups, ledgers, tags
+2026-12-28T21:39:37Z lane 2: free
+2026-12-28T21:46:04Z builder-2 finished webzash-next-cdk
+2026-12-28T21:46:04Z lane 4: free
+2026-12-28T21:46:05Z lane 4: Landing wave 5 · running tests
+2026-12-28T21:51:28Z landed webzash-next-cdk Cross-check: reports, reconciliation, search, dashboard
+2026-12-28T21:51:28Z lane 4: free
+2026-12-28T21:54:32Z stopped. Start it again to go on
+2026-12-28T21:54:32Z swarm stopped with exit 130; starting again
+2026-12-28T21:54:35Z working on /home/user/rebuild/webzash-next, 5 at once, state in /root/.local/state/fd-factory/webzash-next-f8fd3275
+2026-12-28T21:54:35Z builder-3 took webzash-next-rrx Cross-check: setup, books administration, settings, entry types
+2026-12-28T21:54:35Z lane 1: webzash-next-rrx
+2026-12-28T21:54:35Z lane 2: free
+2026-12-28T21:54:35Z lane 3: free
+2026-12-28T21:54:35Z lane 4: free
+2026-12-28T21:54:35Z lane 5: free
+2026-12-28T22:00:33Z builder-3 finished webzash-next-rrx
+2026-12-28T22:00:33Z lane 1: free
+2026-12-28T22:00:34Z lane 1: Landing wave 5 · running tests
+2026-12-28T22:03:50Z landed webzash-next-rrx Cross-check: setup, books administration, settings, entry types
+2026-12-28T22:03:50Z lane 1: free
+2026-12-28T22:14:49Z stopped. Start it again to go on
+2026-12-28T22:14:49Z swarm stopped with exit 130; starting again
+2026-12-28T22:14:52Z working on /home/user/rebuild/webzash-next, 5 at once, state in /root/.local/state/fd-factory/webzash-next-f8fd3275
+2026-12-28T22:14:52Z lane 1: free
+2026-12-28T22:14:52Z lane 2: free
+2026-12-28T22:14:52Z lane 3: free
+2026-12-28T22:14:52Z lane 4: free
+2026-12-28T22:14:52Z lane 5: free
+2026-12-28T22:14:53Z builder-5 took webzash-next-voy Six differences found by checking the known mistakes
+2026-12-28T22:14:54Z lane 1: webzash-next-voy
+2026-12-28T22:21:22Z stopped. Start it again to go on
+2026-12-28T22:21:22Z swarm stopped with exit 130; starting again
+2026-12-28T22:21:26Z working on /home/user/rebuild/webzash-next, 5 at once, state in /root/.local/state/fd-factory/webzash-next-f8fd3275
+2026-12-28T22:21:26Z builder-5 took webzash-next-voy Six differences found by checking the known mistakes
+2026-12-28T22:21:26Z lane 1: webzash-next-voy
+2026-12-28T22:21:26Z lane 2: free
+2026-12-28T22:21:26Z lane 3: free
+2026-12-28T22:21:26Z lane 4: free
+2026-12-28T22:21:26Z lane 5: free
+2026-12-28T22:42:53Z builder-5 finished webzash-next-voy
+2026-12-28T22:42:53Z lane 1: free
+2026-12-28T22:42:54Z lane 1: Landing wave 6 · running tests
+2026-12-28T22:45:52Z landed webzash-next-voy Six differences found by checking the known mistakes
+2026-12-28T22:45:52Z lane 1: free
+2026-12-28T22:51:48Z builder-3 took webzash-next-q3j Five hand-made requests that still differ
+2026-12-28T22:51:48Z lane 1: webzash-next-q3j
+2026-12-28T23:04:20Z builder-3 finished webzash-next-q3j
+2026-12-28T23:04:20Z lane 1: free
+2026-12-28T23:04:21Z lane 1: Landing wave 7 · running tests
+2026-12-28T23:07:11Z landed webzash-next-q3j Five hand-made requests that still differ
+2026-12-28T23:07:11Z lane 1: free
+2026-12-28T23:14:39Z stopped. Start it again to go on
+2026-12-28T23:14:39Z swarm stopped with exit 130; starting again
+2026-12-28T23:14:42Z working on /home/user/rebuild/webzash-next, 5 at once, state in /root/.local/state/fd-factory/webzash-next-f8fd3275
+2026-12-28T23:14:42Z lane 1: free
+2026-12-28T23:14:42Z lane 2: free
+2026-12-28T23:14:42Z lane 3: free
+2026-12-28T23:14:42Z lane 4: free
+2026-12-28T23:14:42Z lane 5: free
+2026-12-28T23:15:52Z stopped. Start it again to go on
