@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Old and new side by side</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;background:#fff;color:#111}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:12px;padding:12px;height:100vh}[hidden]{display:none!important}section{display:flex;flex-direction:column;min-width:0;min-height:560px}h1{font-size:16px;margin:0 0 6px}section>div{flex:1;min-height:0;border:1px solid #999}</style></head>
+<body><main><section><h1>Old program</h1><div id="old"></div></section><section id="s2" hidden><h1>Rebuild</h1><div id="new"></div></section></main>
+<script type="module">
+import { mount, programs } from './demo.js';
+const q = new URLSearchParams(location.search), o = { path: q.get('path') || '/dashboard', autologin: q.get('login') ?? 'admin', account: q.get('account') ?? 1 };
+const has = await programs(), only = q.get('only');
+window.apps = {};
+if (only !== 'new') apps.old = mount(document.getElementById('old'), { which: 'old', ...o }); else document.getElementById('old').parentNode.hidden = true;
+if (has.new && only !== 'old') { document.getElementById('s2').hidden = false; apps.new = mount(document.getElementById('new'), { which: 'new', ...o }); }
+</script></body></html>

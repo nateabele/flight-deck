@@ -1,0 +1,11 @@
+{
+  "name": "webzash-browser-demo",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@php-wasm/universal": "3.1.73",
+    "@php-wasm/web-7-4": "3.1.73",
+    "@php-wasm/web-8-5": "3.1.73",
+    "esbuild": "0.25.12"
+  }
+}
