@@ -1,0 +1,868 @@
+[
+ {
+  "id": "dev-cross-groups2",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      "BANK"
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Suppliers"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      "RCV"
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      "1010"
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "17"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "17.0"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17abc"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17abc",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks2"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17.0"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17.0",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks3"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      ""
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      ""
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "99"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "5"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Group][name]",
+      "Banks"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/17"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/17",
+    "form": [
+     [
+      "_method",
+      "DELETE"
+     ],
+     [
+      "data[Group][name]",
+      "B"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/4"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/4",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Neu"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/4abc"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/4abc",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Neu"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/-3"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/-3",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Neu"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/abc"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/abc",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Neu"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/0"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/0",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Neu"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/99"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/99",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Neu"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "6"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/21"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/21",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Loop"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "20"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/groups/edit/20"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/edit/20",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Group][name]",
+      "Loop2"
+     ],
+     [
+      "data[Group][code]",
+      ""
+     ],
+     [
+      "data[Group][parent_id]",
+      "21"
+     ],
+     [
+      "data[Group][affects_gross]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "GET",
+    "path": "/groups/add"
+   },
+   {
+    "method": "GET",
+    "path": "/ledgers/add"
+   },
+   {
+    "method": "GET",
+    "path": "/groups/delete/21"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/21",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/21",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/7",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/14",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/16",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/2",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/99",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/0",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/19abc",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   },
+   {
+    "method": "POST",
+    "path": "/groups/delete/21",
+    "form": [],
+    "token": "none"
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/show"
+   }
+  ]
+ }
+]
