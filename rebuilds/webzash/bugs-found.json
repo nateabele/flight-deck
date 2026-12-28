@@ -154,12 +154,12 @@
   },
   {
     "id": "role-of-a-stranger",
-    "title": "Somebody who may open all accounts gets another person's role",
+    "title": "A role stored with somebody else's access can decide your rights",
     "where": "Users / Activate account",
-    "steps": "Give a user access to all accounts. Share account 1 with another user as guest. Sign in as the first user and activate account 1.",
-    "what_happens": "The role is read from the first person the account is shared with, not from the user who signed in.",
+    "steps": "Only when a role is written straight into the table wzuseraccounts: no page of the program fills that column. Give Mary (manager, all accounts) no row of her own, set role guest on the first row of account 1, sign in as Mary and activate account 1.",
+    "what_happens": "Mary gets the guest role of the other person and is refused the page for new entries. Tried and seen.",
     "what_you_would_expect": "The user's own role.",
-    "severity": "high"
+    "severity": "low"
   },
   {
     "id": "resend-link-as-text",
@@ -223,5 +223,275 @@
     "what_happens": "It shows 99,999,999,999,999.98. The stored amount is right.",
     "what_you_would_expect": "The stored amount.",
     "severity": "low"
+  },
+  {
+    "id": "register-leads-to-users",
+    "title": "After registering, the visitor is sent to the list of users",
+    "where": "WzusersController::register redirects to /wzusers/index",
+    "steps": "Register at /wzusers/register without being signed in. The same while signed in as mary.",
+    "what_happens": "The visitor lands on the login page by way of a page only administrators may open; somebody who is signed in reads 'Access denied.' after 'User account created.'",
+    "what_you_would_expect": "The login page, or the page the person came from.",
+    "severity": "low"
+  },
+  {
+    "id": "public-pages-sign-out",
+    "title": "Opening the verification, resend or forgotten-password address signs you out",
+    "where": "WzusersController::verify, ::resend, ::forgot",
+    "steps": "Sign in as mary, open /wzusers/resend, go back to the dashboard.",
+    "what_happens": "The login page: merely opening the address ended the visit, so an image or link on another page can sign people out.",
+    "what_you_would_expect": "Only signing out signs out.",
+    "severity": "medium"
+  },
+  {
+    "id": "verify-link-never-ends",
+    "title": "A verification link works for ever",
+    "where": "WzusersController::verify never changes the key",
+    "steps": "Verify a new account with the link in the mail, then open the link again.",
+    "what_happens": "'User account verified.' every time, with another mail each time.",
+    "what_you_would_expect": "The link works once.",
+    "severity": "low"
+  },
+  {
+    "id": "account-names-told",
+    "title": "Anybody can find out who has an account",
+    "where": "WzusersController::resend, ::forgot and ::register",
+    "steps": "Without signing in, enter names or addresses at /wzusers/resend.",
+    "what_happens": "Unknown ones answer 'Invalid username or email', known ones 'Verification email sent', and the person gets a mail each time.",
+    "what_you_would_expect": "The same answer for both.",
+    "severity": "medium"
+  },
+  {
+    "id": "verify-link-unencoded",
+    "title": "The verification link in the text mail breaks for some user names",
+    "where": "View/Emails/text/user_register.ctp, user_resend.ctp",
+    "steps": "Register as 'new one&co' and use the link in the text part of the mail.",
+    "what_happens": "The name stands in the address as typed, so the link ends at the space or the & and verification fails. The HTML part is right.",
+    "what_you_would_expect": "The name encoded in both.",
+    "severity": "medium"
+  },
+  {
+    "id": "mail-names-raw",
+    "title": "HTML in a name becomes part of the mails sent",
+    "where": "View/Emails/html/*.ctp print the full name and user name without escaping",
+    "steps": "Register with the full name <a href=http://bad.example>Win</a> and somebody else's address.",
+    "what_happens": "That person gets a mail from this site that shows the stranger's link or text as its own.",
+    "what_you_would_expect": "Names shown as they were typed.",
+    "severity": "high"
+  },
+  {
+    "id": "first-password-empty",
+    "title": "The administrator's first password may be empty",
+    "where": "WzusersController::first hashes the password before checking it",
+    "steps": "Right after installation sign in as admin / admin and leave New Password empty on the first page.",
+    "what_happens": "'Profile updated.' The administrator now has an empty password.",
+    "what_you_would_expect": "At least the four characters every other page asks for.",
+    "severity": "high"
+  },
+  {
+    "id": "profile-cancel-denied",
+    "title": "Cancel on the profile and password pages ends in 'Access denied'",
+    "where": "View/Wzusers/profile.ctp, changepass.ctp",
+    "steps": "Sign in as mary, open the profile, press Cancel.",
+    "what_happens": "It leads to the list of users, which only administrators may see: 'Access denied.'",
+    "what_you_would_expect": "Back to the dashboard.",
+    "severity": "low"
+  },
+  {
+    "id": "profile-any-default-account",
+    "title": "Any number is accepted as default account",
+    "where": "WzusersController::profile stores default_account without a check",
+    "steps": "Send the profile form with default account 77 or -1.",
+    "what_happens": "It is stored, though there are no such books or they are not shared with this person. They still cannot be opened.",
+    "what_you_would_expect": "Only the books on the list.",
+    "severity": "low"
+  },
+  {
+    "id": "currency-symbol-as-html",
+    "title": "The currency symbol is written into pages, files and mails as HTML",
+    "where": "Account settings, and every page, download and mail with \"(symbol)\" in a heading",
+    "steps": "Set the currency symbol to <b>EUR</b><script>...</script> and open the chart of accounts, a report, or print an entry",
+    "what_happens": "The symbol is not escaped: markup and scripts in it run for everybody who uses these books. The dashboard does escape it.",
+    "what_you_would_expect": "The symbol shown as typed",
+    "severity": "high"
+  },
+  {
+    "id": "entry-mail-escaped",
+    "title": "Names with & or quotes arrive as code in mailed entries",
+    "where": "Entries, mail",
+    "steps": "In the books \"Acme & Co\" mail any entry and read the text part; give an entry type a name with & and look at the subject",
+    "what_happens": "The text says \"Acme &amp; Co\", and the subject \"T &amp; C Number 1\"",
+    "what_you_would_expect": "Acme & Co",
+    "severity": "low"
+  },
+  {
+    "id": "entry-mail-run-together",
+    "title": "The text of a mailed entry runs words together",
+    "where": "Entries, mail (text part)",
+    "steps": "Mail an entry and read it in a mail program that shows text",
+    "what_happens": "\"DrCity Power - Dr 45.00\" and \"DifferenceDr 5.00\"",
+    "what_you_would_expect": "\"Dr City Power - Dr 45.00\" and \"Difference : Dr 5.00\"",
+    "severity": "low"
+  },
+  {
+    "id": "entry-mail-line-end",
+    "title": "A line end after the mail address breaks the mail",
+    "where": "POST /entries/email/1",
+    "steps": "Send the address \"a@example.com\" followed by a line feed (no browser does)",
+    "what_happens": "The mail headers end after \"To:\"; date, subject and the rest arrive as text. The new program sends a whole mail.",
+    "what_you_would_expect": "A whole mail",
+    "severity": "low"
+  },
+  {
+    "id": "entry-mail-any-address",
+    "title": "Everybody who may look at entries can mail them anywhere, unrecorded",
+    "where": "POST /entries/email/1",
+    "steps": "Sign in as a guest, press the envelope beside an entry, type any address",
+    "what_happens": "The entry goes out in the name of the company. The form has no token check, so another website can cause it too, and the activity log says nothing.",
+    "what_you_would_expect": "A right of its own, a token check and a line in the log",
+    "severity": "medium"
+  },
+  {
+    "id": "setup-open-when-database-down",
+    "title": "Installation opens to everybody while the main database is down",
+    "where": "/wzsetups",
+    "steps": "Stop the main database of an installed site and open /wzsetups/install without signing in.",
+    "what_happens": "The installation form is shown to anybody. Whoever fills it in points the site to a database of their own and becomes its administrator.",
+    "what_you_would_expect": "Once installed, the setup pages stay closed.",
+    "severity": "high"
+  },
+  {
+    "id": "setup-password-quote",
+    "title": "A quote in the database password breaks the site, or runs as code",
+    "where": "/wzsetups/install, /wzsetups/upgrade",
+    "steps": "Install with a database password that has a ' in it.",
+    "what_happens": "The old program wrote the password unescaped into a PHP file, so the site answered with errors only, and a crafted value ran as code. The new program writes it safely; the answer of the form itself is the same.",
+    "what_you_would_expect": "The password is stored as it is.",
+    "severity": "high"
+  },
+  {
+    "id": "setup-prefix-not-quoted",
+    "title": "A table prefix with a dash or space leaves a half made installation",
+    "where": "/wzsetups/install",
+    "steps": "Install with the table prefix a-b.",
+    "what_happens": "The four tables are made, then adding the administrator fails with an error page. Nothing is saved, and the next attempt says the tables exist.",
+    "what_you_would_expect": "The prefix works, or is refused before anything is made.",
+    "severity": "medium"
+  },
+  {
+    "id": "setup-prefix-capitals",
+    "title": "Taken table names are not noticed when the prefix has capitals",
+    "where": "/wzsetups/install, /wzsetups/upgrade",
+    "steps": "Install with the prefix ABC into a database that has a table ABCwzusers.",
+    "what_happens": "\"Oh Snap ! Something went wrong\" instead of the message that names the taken table.",
+    "what_you_would_expect": "The message that names the table.",
+    "severity": "low"
+  },
+  {
+    "id": "setup-leaves-tables",
+    "title": "A failed installation leaves tables behind",
+    "where": "/wzsetups/install, /wzsetups/upgrade",
+    "steps": "Install with a table prefix of 29 letters, then correct nothing and try again.",
+    "what_happens": "The tables are made but a key name is too long, so it stops with \"Oh Snap\". The next attempt is refused because the tables exist.",
+    "what_you_would_expect": "Nothing is left after a failure.",
+    "severity": "low"
+  },
+  {
+    "id": "upgrade-stops-at-quotes",
+    "title": "The upgrade from 2.x stops at a quote in a name",
+    "where": "/wzsetups/upgrade",
+    "steps": "Upgrade with a webzash.sqlite in which a person is called O'Brien, or in which a set of books has no port.",
+    "what_happens": "An error page. The books and the people before that one are copied, the rest is not, and the next attempt is refused because the tables exist.",
+    "what_you_would_expect": "All rows are copied as they are.",
+    "severity": "medium"
+  },
+  {
+    "id": "setup-login-empty-message",
+    "title": "An empty database login gets the wrong message",
+    "where": "/wzsetups/install, /wzsetups/upgrade",
+    "steps": "Send the form without a database login.",
+    "what_happens": "\"Database login cannot be more than 255 characters\"",
+    "what_you_would_expect": "\"Database login cannot be empty\"",
+    "severity": "low"
+  },
+  {
+    "id": "type-choice-double-escaped",
+    "title": "An entry type with & in its name shows as &amp; in the Show list",
+    "where": "View/Entries/index.ctp escapes the names before FormHelper escapes them again",
+    "steps": "Name an entry type 'R&D' and open the choice beside Show on the list of entries.",
+    "what_happens": "The choice reads 'R&amp;D'. Everywhere else the name is right.",
+    "what_you_would_expect": "R&D",
+    "severity": "low"
+  },
+  {
+    "id": "zero-type-hides-all",
+    "title": "An entry type labelled 0 takes the place of 'All' in the Show list",
+    "where": "View/Entries/index.ctp and EntriesController::index use 0 for 'All'",
+    "steps": "Add an entry type with the label 0 and open the list of entries.",
+    "what_happens": "The choice 'All' is gone, and choosing the new type shows all entries.",
+    "what_you_would_expect": "Both choices.",
+    "severity": "low"
+  },
+  {
+    "id": "user-with-books-stays",
+    "title": "Users who may open certain books cannot be deleted",
+    "where": "WzusersController::delete removes the user before the rows of wzuseraccounts that point to them",
+    "steps": "Sign in as admin, open Users, delete alan.",
+    "what_happens": "An error page (500), and alan is still there. Only users with access to all accounts, or to none, can be deleted.",
+    "what_you_would_expect": "The user and what was shared with them are deleted.",
+    "severity": "medium"
+  },
+  {
+    "id": "user-lost-with-stale-books",
+    "title": "Saving a user fails when all chosen accounts were deleted meanwhile",
+    "where": "WzusersController::add and ::edit call saveMany with an empty list, which counts as a failure",
+    "steps": "Open Add User, tick one account, delete that account in another tab, then submit.",
+    "what_happens": "\"Failed to create user account\" and back to the list; everything typed is gone.",
+    "what_you_would_expect": "The user is saved without books, or the form says the account no longer exists.",
+    "severity": "low"
+  },
+  {
+    "id": "odd-book-id-opens-all",
+    "title": "An account id that is not a number grants access to all accounts",
+    "where": "WzusersController::add and ::edit, in_array(0, wzaccount_ids) compares loosely",
+    "steps": "As admin send the user form with wzaccount_ids[]=abc.",
+    "what_happens": "The user gets access to ALL ACCOUNTS.",
+    "what_you_would_expect": "The value is refused. Only an administrator can send this form, who may grant it anyway.",
+    "severity": "low"
+  },
+  {
+    "id": "approved-sorts-by-status",
+    "title": "The Approved heading in the list of users sorts by status",
+    "where": "View/Wzusers/index.ctp",
+    "steps": "Sign in as admin, open Users, click Approved.",
+    "what_happens": "The list is sorted by Status.",
+    "what_you_would_expect": "It is sorted by whether the user is approved.",
+    "severity": "low"
+  },
+  {
+    "id": "mail-names-not-escaped",
+    "title": "Names and passwords go into HTML mails unescaped",
+    "where": "View/Emails/html/user_*.ctp",
+    "steps": "Add or register a user whose full name is <i>Co</i>, or give the password a<b>c.",
+    "what_happens": "The mail shows the name as markup; a password with < in it reads wrong, and a self-registered name can put links into mails sent by the site.",
+    "what_you_would_expect": "The name and password appear as they were typed.",
+    "severity": "medium"
+  },
+  {
+    "id": "admin-locks-self-out",
+    "title": "The only administrator can take away their own rights",
+    "where": "WzusersController::edit has no check for the own account",
+    "steps": "As admin edit admin: role Guest, status Disabled, submit.",
+    "what_happens": "It is saved. After signing out nobody can administer the site any more.",
+    "what_you_would_expect": "The last enabled administrator cannot be changed that way.",
+    "severity": "medium"
+  },
+  {
+    "id": "delete-books-500",
+    "title": "Books that any user may open cannot be removed from the list",
+    "where": "WzaccountsController::delete, the same wrong order",
+    "steps": "As admin, open Manage Accounts and delete gulf2026 (id 2).",
+    "what_happens": "Error 500; the books stay. Only books nobody was given (brokenlink, id 4) can be removed.",
+    "what_you_would_expect": "The books are taken off the list, and the links with them.",
+    "severity": "high"
   }
 ]
