@@ -402,6 +402,7 @@ final class Factory {
                              swarm: swarm ?? Self.anchor)
     }
 
+    private var haveBlocks: Set<String> = []
     /// When br's files changed, and every 15 s: a read starts two processes.
     private func readGraph() async {
         let folder = url.appendingPathComponent(".beads")
@@ -412,6 +413,7 @@ final class Factory {
         guard stamp != graphStamp || Date().timeIntervalSince(graphAt) > 15 else { return }
         guard var read = try? await reader.read(project: project), await addClosedNeeds(to: &read) else { return sayOnce("graph", "br could not read the tasks") }
         said["graph"] = nil
+        await giveBlocks(to: read)
         graphStamp = stamp
         graphAt = Date()
         graph = read
@@ -420,6 +422,23 @@ final class Factory {
         let snapshot = FlywheelSnapshot(agents: nil, beads: inProgress.map { .init(id: $0.id, title: $0.title, status: $0.status, assignee: $0.assignee) },
                                         reservations: nil, depEdges: read.edges.map { .init(from: $0.dependent, to: $0.dependency) }, events: nil)
         await service.applyProjections([project: .project(snapshot, now: Date(), stallThreshold: 3_600, previous: nil)])
+    }
+
+    /// No swarm starts a task without an execution block. At every read, not only at the start: a task that
+    /// somebody files with `br create` while the factory runs has none, and it kept a lane that did nothing.
+    private func giveBlocks(to graph: GraphSnapshot) async {
+        let new = graph.beads.values.filter { isMine($0) && $0.status == "open" && !haveBlocks.contains($0.id) }.map(\.id).sorted()
+        guard !new.isEmpty else { return }
+        struct Shown: Decodable { var id: String, agent_context: String? }
+        // An answer that cannot be read is no answer: the task may have a block that says more than the default.
+        guard let out = try? await runner.run(options.br, ["show"] + new + ["--json"], cwd: project), out.exitCode == 0,
+              let shown = try? JSONDecoder().decode([Shown].self, from: Data(out.stdout.utf8)) else { return }
+        for task in shown {
+            if case .success(.some) = ExecutionBlockCodec.decode(agentContext: task.agent_context) { haveBlocks.insert(task.id); continue }
+            if await backend.writeBlock(defaultBlock(KindID("implement"), Date()), task: task.id, existingContext: task.agent_context, project: url) {
+                haveBlocks.insert(task.id)
+            } else { sayOnce("block \(task.id)", "\(task.id) cannot be started: br did not take its agent and model") }
+        }
     }
 
     /// `br graph --all` leaves out closed tasks, and with them what an open task needed of them. But only that
@@ -469,12 +488,7 @@ final class Factory {
         case .invalid(let why): throw Failure("the lane settings cannot be used: \(why)")
         }
         await readGraph()
-        guard let graph else { throw Failure("br could not read the tasks of \(project)") }
-        // A task without an execution block is one that no swarm starts.
-        for bead in graph.beads.values where isMine(bead) && bead.status == "open" {
-            guard await backend.block(of: bead.id, project: url) == nil else { continue }
-            _ = await backend.writeBlock(defaultBlock(KindID("implement"), Date()), task: bead.id, existingContext: nil, project: url)
-        }
+        guard graph != nil else { throw Failure("br could not read the tasks of \(project)") }
     }
 
     private var defaultBlock: @Sendable (KindID, Date) -> ExecutionBlock {

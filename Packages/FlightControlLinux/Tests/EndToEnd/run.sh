@@ -104,4 +104,25 @@ jobs = [json.loads(p.read_text()) for p in Path(sys.argv[1]).glob("*.json")]
 folders = {t: {j["worktree"] for j in jobs if j["title"] == t} for t in ["sub", "mul"]}
 sys.exit(0 if len(folders["sub"]) == len(folders["mul"]) == 1 and not folders["sub"] & folders["mul"] else 1)
 P
+for pid in "${workers[@]}"; do timeout 20 tail --pid="$pid" -f /dev/null || fail "a worker is still waiting"; done
+workers=()
+
+echo "== a task that is filed after all the others landed"
+project=$work/late; mkdir -p "$project/lib"; cd "$project"
+git init -q -b main .; cp ../calc/test.sh .; touch lib/.keep
+git add -A; git -c user.name=t -c user.email=t@localhost commit -qm start
+"$br" init > /dev/null 2>&1
+"$br" create --title mul > /dev/null
+export FD_FACTORY_STATE=$work/state-late FD_E2E_MEMORY=$work/memory-late; mkdir -p "$FD_E2E_MEMORY"
+"$factory" worker run --project "$project" --name late --exec "python3 $here/agent.py" > "$work/late-worker.log" 2>&1 &
+workers+=($!)
+"$factory" swarm --project "$project" --gate ./test.sh --cap 2 --stay 2> "$work/late.log" &
+swarm=$!; workers+=($swarm)
+said() { for _ in $(seq "$2"); do grep -qE "$1" "$work/late.log" && return 0; sleep 1; done; return 1; }
+said ' landed .* mul$' 60 || fail "the first task did not land"
+sleep 5
+"$br" create --title add > /dev/null
+said ' took .* add$' 20 || fail "a task that was filed later was not handed out"
+said ' landed .* add$' 60 || fail "a task that was filed later did not land"
+kill "$swarm"; wait "$swarm" || true
 echo "END TO END PASS"
