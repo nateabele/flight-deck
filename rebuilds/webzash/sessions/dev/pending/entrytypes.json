@@ -1,0 +1,1002 @@
+{
+ "id": "dev-entrytypes",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/entrytypes"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "expense"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Exp <b>\"é\"</b> & co"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "<P>"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/'é"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     ""
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "expense"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     ""
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "Receipt"
+    ],
+    [
+     "data[Entrytype][name]",
+     "receipt"
+    ],
+    [
+     "data[Entrytype][description]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "not ok!"
+    ],
+    [
+     "data[Entrytype][name]",
+     ""
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Entrytype][name]",
+     "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "日本é1"
+    ],
+    [
+     "data[Entrytype][name]",
+     "  "
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "4"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "a1"
+    ],
+    [
+     "data[Entrytype][name]",
+     "a1"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "-1"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "a2"
+    ],
+    [
+     "data[Entrytype][name]",
+     "a2"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "100"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "a3"
+    ],
+    [
+     "data[Entrytype][name]",
+     "a3"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "1.5"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "a4"
+    ],
+    [
+     "data[Entrytype][name]",
+     "a4"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "abc"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "a5"
+    ],
+    [
+     "data[Entrytype][name]",
+     "a5"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     " 5"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "a6"
+    ],
+    [
+     "data[Entrytype][name]",
+     "a6"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "007"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "日本é2"
+    ],
+    [
+     "data[Entrytype][name]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Entrytype][description]",
+     "line one\nline two"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "3"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "99"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "5"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index/sort:zero_padding/direction:desc"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "00"
+    ],
+    [
+     "data[Entrytype][name]",
+     "0"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "1e1"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "expense"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "q1"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ],
+   "token": "none"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index/limit:3/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index/sort:prefix"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index/page:9"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/nosuch"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/edit/1",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "receipt"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Receipt <i>"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "R-"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "4"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/index/show:receipt"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/2"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/edit/2",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "receipt"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Receipt <i>"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     ""
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/edit/2",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "payment"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Payment"
+    ],
+    [
+     "data[Entrytype][description]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/edit/2",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "pay2"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Payment"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/5"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/99"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/0"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/abc"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/1abc"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete/1",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete/7",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete/7",
+   "form": []
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/delete/8"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete/8",
+   "form": [],
+   "token": "none"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  }
+ ]
+}

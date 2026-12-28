@@ -1,0 +1,461 @@
+{
+ "id": "dev-entrytypes-roles",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/edit/1",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "expense"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete/6",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "expense"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete/6",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "expense"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete/6",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "expense"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/edit/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/delete/6",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index/direction:desc/sort:label"
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "form": [
+    [
+     "data[Entrytype][label]",
+     "only"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Expense"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entrytypes/index"
+  }
+ ]
+}
