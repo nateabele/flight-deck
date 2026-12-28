@@ -1,0 +1,559 @@
+{
+ "id": "dev-setup",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzsetups"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/install"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/upgrade"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/index/1/x:y"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/install/5"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/upgrade?a=<b>"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/none"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/checkOkToInstall"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups/install",
+   "form": [
+    [
+     "data[Wzsetup][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzsetup][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzsetup][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzsetup][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzsetup][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_persistent]",
+     "0"
+    ]
+   ],
+   "token": "none"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups/install",
+   "form": [
+    [
+     "data[Wzsetup][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzsetup][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzsetup][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzsetup][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzsetup][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_persistent]",
+     "0"
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups/install",
+   "form": [
+    [
+     "data[Wzsetup][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzsetup][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzsetup][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_host]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_port]",
+     "-1"
+    ],
+    [
+     "data[Wzsetup][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_persistent]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups/install",
+   "form": [],
+   "token": "none"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups/upgrade",
+   "form": [],
+   "token": "none"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups",
+   "form": [],
+   "token": "none"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups/upgrade",
+   "form": [
+    [
+     "data[Wzsetup][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzsetup][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzsetup][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzsetup][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzsetup][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_persistent]",
+     "0"
+    ]
+   ],
+   "token": "none",
+   "multipart": true,
+   "files": [
+    {
+     "name": "data[Wzsetup][old_sqlite]",
+     "filename": "webzash.sqlite",
+     "type": "application/octet-stream",
+     "data": "none"
+    }
+   ]
+  },
+  {
+   "method": "PUT",
+   "path": "/wzsetups/install",
+   "form": [
+    [
+     "data[Wzsetup][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzsetup][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzsetup][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzsetup][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzsetup][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_persistent]",
+     "0"
+    ]
+   ],
+   "token": "none"
+  },
+  {
+   "method": "DELETE",
+   "path": "/wzsetups/install",
+   "form": [],
+   "token": "none"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/install"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/checkOkToInstall"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/checkOkToInstall",
+   "referer": "/wzusers/account"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups/install",
+   "form": [
+    [
+     "data[Wzsetup][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzsetup][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzsetup][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzsetup][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzsetup][db_login]",
+     "\u00e9 <b>x</b>"
+    ],
+    [
+     "data[Wzsetup][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_persistent]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/none"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/upgrade"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/checkOkToInstall"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups"
+  },
+  {
+   "method": "GET",
+   "path": "/admin/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/install"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/checkOkToInstall"
+  },
+  {
+   "method": "POST",
+   "path": "/wzsetups/upgrade",
+   "form": [
+    [
+     "data[Wzsetup][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzsetup][db_database]",
+     "fresh1"
+    ],
+    [
+     "data[Wzsetup][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzsetup][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzsetup][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzsetup][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzsetup][db_persistent]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/admin/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzsetups/none"
+  }
+ ]
+}
