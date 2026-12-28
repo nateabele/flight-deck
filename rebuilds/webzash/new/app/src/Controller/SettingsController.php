@@ -127,7 +127,9 @@ final class SettingsController extends AppController
         }
 
         $form = $this->settingsSent();
-        $word = $form['account_locked'] == '1' ? 'lock' : 'unlock';
+        // "01" is as good as "1"; "1 " is refused below, as unlocking.
+        $wanted = (string)$form['account_locked'];
+        $word = $wanted == '1' && $wanted === rtrim($wanted) ? 'lock' : 'unlock';
         if ($this->store($form, ['account_locked'], "Account {$word}ed")) {
             return $this->done("Account {$word}ed.", self::HOME);
         }

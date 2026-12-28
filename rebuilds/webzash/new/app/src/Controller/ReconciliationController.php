@@ -105,7 +105,7 @@ final class ReconciliationController extends LedgerReportController
     protected function readBalances(): void
     {
         parent::readBalances();
-        $pending = new Balances($this->books->money)->pending($this->ledger['id'], $this->period->start(), $this->period->end());
+        $pending = new Balances($this->books->money)->pending($this->ledgerIds, $this->period->start(), $this->period->end());
         $days = $this->period->days($this->books) ?? $this->wholeYear();
         $this->balances += [
             "Debit Reconciliation pending from $days" => new Balance('D', $pending['D']),

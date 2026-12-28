@@ -70,7 +70,7 @@ final class EntryForm
             'entrytype_id' => $this->type['id'],
             'tag_id' => empty($entry['tag_id']) ? null : $entry['tag_id'],
             'narration' => $entry['narration'] ?? null,
-            'date' => is_array($entry['date'] ?? null) ? false : Dates::toSql($entry['date'] ?? null),
+            'date' => Dates::toSql($entry['date'] ?? null),
         ];
         $lines = array_filter(
             array_filter((array)($sent['Entryitem'] ?? []), is_array(...)),

@@ -38,6 +38,9 @@ abstract class LedgerReportController extends AppController
     /** The heading as people read it; h() for the files. */
     protected string $subtitle = '';
 
+    /** The ledgers whose lines count: this one. Only an address written by hand names more. @var list<string> */
+    protected array $ledgerIds = [];
+
     /** Opening and closing balance: what they are called => the balance. @var array<string, Balance> */
     protected array $balances = [];
 
@@ -68,6 +71,7 @@ abstract class LedgerReportController extends AppController
             return $this->refuse('Ledger not found.', static::PAGE);
         }
         $this->ledger = $ledger;
+        $this->ledgerIds = is_array($id) ? array_values(array_map(strval(...), array_filter($id, is_scalar(...)))) : [$ledger['id']];
         $this->fill('Report', ['ledger_id' => $id] + $this->period->fields() + (array)$this->sent('Report'));
         $this->readBalances();
         $this->set([
@@ -131,10 +135,10 @@ abstract class LedgerReportController extends AppController
     {
         $balances = new Balances($this->books->money);
         [$first, $last] = explode(' to ', $this->period->days($this->books) ?? $this->wholeYear());
-        $this->opening = $balances->opening($this->ledger['id'], $this->period->start());
+        $this->opening = $balances->opening($this->ledgerIds, $this->period->start());
         $this->balances = [
             "Opening balance as on $first" => $this->opening,
-            "Closing balance as on $last" => $balances->closing($this->ledger['id'], null, $this->period->end())->balance,
+            "Closing balance as on $last" => $balances->closing($this->ledgerIds, null, $this->period->end())->balance,
         ];
     }
 
@@ -147,7 +151,7 @@ abstract class LedgerReportController extends AppController
             ->select(['id', 'tag_id', 'entrytype_id', 'number', 'date', 'dr_total', 'cr_total', 'narration'])
             ->select(['line_id' => 'Line.id', 'amount' => 'Line.amount', 'dc' => 'Line.dc', 'reconciliation_date' => 'Line.reconciliation_date'])
             ->innerJoin(['Line' => $this->table(EntryitemsTable::class)->getTable()], ["{$entry('id')} = Line.entry_id"])
-            ->where(['Line.ledger_id' => $this->ledger['id']]);
+            ->where(['Line.ledger_id IN' => $this->ledgerIds]);
         if ($this->period->start() !== null) {
             $query->where([$entry('date') . ' >=' => $this->period->start()]);
         }

@@ -58,7 +58,8 @@ final class SearchController extends AppController
                 default => explode(',', $this->given($name)),
             };
         }
-        $this->fill('Search', $choices);
+        // The form shows two values for one choice, which only an address written by hand has, as they are.
+        $this->fill('Search', array_diff_key($this->getRequest()->getParam('named'), array_flip(self::SEVERAL)) + $choices);
         $this->listing($this->found($choices), ['Entry.date' => 'asc']);
         $this->set(['tags' => $tags->byId(), 'lines' => $this->entryLines()]);
 
@@ -108,11 +109,11 @@ final class SearchController extends AppController
                 $query->where(["$column IN" => $choices[$name]]);
             }
         }
-        $this->limitTo($query, $entry('number'), $choices['entrynumber_restriction'], $choices['entrynumber1'], $choices['entrynumber2']);
+        $this->limitTo($query, $entry('number'), $choices, 'entrynumber');
         if (in_array($choices['amount_dc'], ['D', 'C'], true)) {
             $query->where(['Line.dc' => $choices['amount_dc']]);
         }
-        $this->limitTo($query, 'Line.amount', $choices['amount_restriction'], $choices['amount1'], $choices['amount2']);
+        $this->limitTo($query, 'Line.amount', $choices, 'amount');
         // Old behaviour kept: what is no date is not refused but compared as an empty one
         // (bugs-found.json: search-wrong-date).
         if (!empty($choices['fromdate'])) {
@@ -128,14 +129,19 @@ final class SearchController extends AppController
         return $query;
     }
 
-    /** Equal to, at most, at least or between; see App\View\Choices::RANGES. Without a first number there is no limit. */
-    private function limitTo(SelectQuery $query, string $column, string $range, string $first, string $second): void
+    /**
+     * Equal to, at most, at least or between; see App\View\Choices::RANGES. Without a first number there is no limit.
+     *
+     * @param array<string, string|list<string>|null> $choices
+     */
+    private function limitTo(SelectQuery $query, string $column, array $choices, string $name): void
     {
+        [$range, $first, $second] = [$choices["{$name}_restriction"], $choices["{$name}1"], $choices["{$name}2"]];
         if (empty($first)) {
             return;
         }
         $query->where(match ((float)$range) {
-            1.0 => [$column => $first],
+            1.0 => ["$column IN" => (array)$this->named("{$name}1")],
             2.0 => ["$column <=" => $first],
             3.0 => ["$column >=" => $first],
             4.0 => ["$column >=" => $first] + (empty($second) ? [] : ["$column <=" => $second]),

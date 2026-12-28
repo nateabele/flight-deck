@@ -36,8 +36,9 @@ final class EntryFormsController extends AppController
         }
         $this->title("Add {$this->type['name']} Entry");
         $first = $this->type['restriction_bankcash'] === self::BANK_ON_CREDIT ? ['C', 'D'] : ['D', 'C'];
-        $this->showForm($this->sentLines() ?? array_map(fn(string $side): array => ['dc' => $side], [...$first, 'D', 'D', 'D']));
-        if (!$this->getRequest()->is('post')) {
+        $isSent = $this->getRequest()->is('post');
+        $this->showForm($isSent ? $this->sentLines() : array_map(fn(string $side): array => ['dc' => $side], [...$first, 'D', 'D', 'D']));
+        if (!$isSent) {
             return null;
         }
 
@@ -62,10 +63,12 @@ final class EntryFormsController extends AppController
             if ($this->sent() !== [] && $this->books->locked) {
                 return $this->refuse(self::LOCKED, self::HOME);
             }
-            $this->showForm($this->sentLines() ?? [], $id);
+            $this->showForm($this->sentLines(), $id);
 
             return $this->store($id);
         }
+        // A form sent with another method (PATCH, DELETE) counts for nothing.
+        $this->setRequest($this->getRequest()->withParsedBody([]));
         $entry['date'] = $this->books->dates->fromSql($entry['date']);
         $this->fill('Entry', $entry);
         $this->showForm([...array_map(fn(array $item): array => [
@@ -136,7 +139,7 @@ final class EntryFormsController extends AppController
             throw new InternalErrorException('No rule for the ledgers.');
         }
         $this->viewBuilder()->setLayout('ajax');
-        $this->setChoices((int)$rule);
+        $this->setChoices(is_numeric($rule) && (float)$rule !== floor((float)$rule) ? 0 : (int)$rule);
         // Lines need a number of their own; a large one never meets those the form starts with.
         $this->set('row', random_int(1_000_000_000, 9_999_999_999));
     }
@@ -155,10 +158,10 @@ final class EntryFormsController extends AppController
         return null;
     }
 
-    /** @return ?array<int|string, array<string, mixed>> the lines of the sent form, null when none was sent */
-    private function sentLines(): ?array
+    /** @return array<int|string, array<string, mixed>> the lines of the sent form */
+    private function sentLines(): array
     {
-        return $this->wasSent() ? array_map(fn(mixed $line): array => is_array($line) ? $line : [], (array)$this->sent('Entryitem')) : null;
+        return array_map(fn(mixed $line): array => is_array($line) ? $line : [], (array)$this->sent('Entryitem'));
     }
 
     /** @param array<int|string, array<string, mixed>> $lines @param ?string $id null for a new entry */

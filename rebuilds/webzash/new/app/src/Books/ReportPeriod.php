@@ -18,12 +18,14 @@ final readonly class ReportPeriod
      * @param bool $chosen whether somebody filled in the form
      * @param string $from as typed, '' when left open
      * @param string $until as typed, '' when left open
+     * @param array<string, mixed> $given the days as the form shows them again
      */
     public function __construct(
         public bool $chosen = false,
         public bool $onlyOpening = false,
         public string $from = '',
         public string $until = '',
+        private array $given = [],
     ) {
     }
 
@@ -37,7 +39,9 @@ final readonly class ReportPeriod
             return new self(true, true);
         }
 
-        return new self(true, false, self::day($named['startdate'] ?? null), self::day($named['enddate'] ?? null));
+        $given = ['startdate' => $named['startdate'] ?? null, 'enddate' => $named['enddate'] ?? null];
+
+        return new self(true, false, self::day($given['startdate']), self::day($given['enddate']), $given);
     }
 
     /** Where the form leads. @param array<string, mixed> $form opening, startdate and enddate */
@@ -56,10 +60,10 @@ final readonly class ReportPeriod
         return "$page/options:1/opening:0" . self::part('startdate', $start) . self::part('enddate', $end);
     }
 
-    /** What the form shows. @return array<string, string> */
+    /** What the form shows. @return array<string, mixed> */
     public function fields(): array
     {
-        return array_filter(['opening' => $this->onlyOpening ? '1' : '', 'startdate' => $this->from, 'enddate' => $this->until]);
+        return array_filter(['opening' => $this->onlyOpening ? '1' : '', ...$this->given]);
     }
 
     /** The first day, null for no limit. */
@@ -90,9 +94,10 @@ final readonly class ReportPeriod
         return $books->dates->fromSql($first) . ' to ' . $books->dates->fromSql($last);
     }
 
+    /** Several days for one, which only an address written by hand has, are no day. */
     private static function day(mixed $given): string
     {
-        return empty($given) ? '' : (is_array($given) ? 'a list' : (string)$given);
+        return empty($given) ? '' : (is_array($given) ? 'Array' : (string)$given);
     }
 
     /** /startdate:05-Apr-2025. An empty one is written too; one that was not sent is not. */

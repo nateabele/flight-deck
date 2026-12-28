@@ -8,7 +8,10 @@ use App\Model\Table\LedgersTable;
 use Cake\Http\Exception\InternalErrorException;
 use Cake\ORM\TableRegistry;
 
-/** Works out what ledgers stand at. Dates are Y-m-d; null means no limit. */
+/**
+ * Works out what ledgers stand at. Dates are Y-m-d; null means no limit. Where a ledger's id is
+ * asked for, several stand for the first of them with what moved in all.
+ */
 final class Balances
 {
     private readonly LedgersTable $ledgers;
@@ -29,7 +32,7 @@ final class Balances
         if ($start === null) {
             return $opening;
         }
-        $moved = $this->moved(['Entries.date <' => $start], $ledgerId)[(string)$ledgerId] ?? ['D' => '0', 'C' => '0'];
+        $moved = $this->movedIn((array)$ledgerId, ['Entries.date <' => $start]);
 
         return $this->settle($opening, $moved);
     }
@@ -41,7 +44,7 @@ final class Balances
     {
         $ledger = $this->ledger($ledgerId, 'closing');
 
-        return $this->close($ledger, $this->moved(self::between($start, $end), $ledgerId)[(string)$ledgerId] ?? null, $start);
+        return $this->close($ledger, $this->movedIn((array)$ledgerId, self::between($start, $end)), $start);
     }
 
     /**
@@ -72,7 +75,7 @@ final class Balances
             throw new InternalErrorException('Ledger not specified. Failed to calculate closing balance.');
         }
 
-        return $this->moved(['Entryitems.reconciliation_date IS' => null] + self::between($start, $end), $ledgerId)[(string)$ledgerId] ?? ['D' => '0', 'C' => '0'];
+        return $this->movedIn((array)$ledgerId, ['Entryitems.reconciliation_date IS' => null] + self::between($start, $end));
     }
 
     /** What the opening balances are out by; it should be zero. The side is the one that is missing. */
@@ -117,10 +120,25 @@ final class Balances
     }
 
     /**
+     * @param list<mixed> $ledgerIds
+     * @param array<string, mixed> $conditions
+     * @return array{D: string, C: string}
+     */
+    private function movedIn(array $ledgerIds, array $conditions): array
+    {
+        $all = ['D' => '0', 'C' => '0'];
+        foreach ($this->moved(['Entryitems.ledger_id IN' => array_map(strval(...), $ledgerIds)] + $conditions) as $moved) {
+            $all = ['D' => $this->money->add($all['D'], $moved['D']), 'C' => $this->money->add($all['C'], $moved['C'])];
+        }
+
+        return $all;
+    }
+
+    /**
      * @param array<string, mixed> $conditions
      * @return array<string, array{D: string, C: string}> by ledger id
      */
-    private function moved(array $conditions, mixed $ledgerId = null): array
+    private function moved(array $conditions): array
     {
         $query = $this->items->find();
         $query->select(['ledger' => 'Entryitems.ledger_id', 'dc' => 'Entryitems.dc', 'total' => $query->func()->sum('Entryitems.amount')])
@@ -129,9 +147,6 @@ final class Balances
             ->groupBy(['Entryitems.ledger_id', 'Entryitems.dc'])
             ->disableAutoFields();
         $query->getSelectTypeMap()->addDefaults(['total' => 'string', 'ledger' => 'string', 'dc' => 'string']);
-        if ($ledgerId !== null) {
-            $query->where(['Entryitems.ledger_id' => (string)$ledgerId]);
-        }
         $moved = [];
         foreach ($query as $row) {
             $moved[$row['ledger']] ??= ['D' => '0', 'C' => '0'];

@@ -77,7 +77,11 @@ final class FieldsHelper extends Helper
         $value = $options['value'] ?? $this->value($path) ?? $options['default'] ?? null;
         if (is_array($value) && !in_array($type, ['select', 'checkboxes', 'hidden'], true)) {
             // Somebody sent a list for a single field.
-            $value = $type === 'checkbox' ? null : implode(' ', Hash::flatten($value));
+            $value = match ($type) {
+                'checkbox' => null,
+                'radio' => 'Array', // a value, but none of the choices
+                default => implode(' ', Hash::flatten($value)),
+            };
         }
         $problem = ($options['error'] ?? true) ? $this->problem($path) : null;
 

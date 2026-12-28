@@ -51,7 +51,7 @@ final class CarryForwardController extends AppController
         $accounts = $this->table(AccountsTable::class);
         $account = array_filter($form, fn(string $field): bool => str_starts_with($field, 'db_'), ARRAY_FILTER_USE_KEY)
             + ['label' => $form['label'], 'db_unixsocket' => ''];
-        $account['db_persistent'] = (int)$form['db_persistent'] === 1 ? '1' : '0';
+        $account['db_persistent'] = is_string($form['db_persistent'] ?? null) && (float)$form['db_persistent'] === 1.0 ? '1' : '0';
 
         $problem = $this->mistake($form) ?? ($accounts->check($account) ? null : array_first($accounts->errors));
         if ($problem !== null) {
@@ -85,7 +85,7 @@ final class CarryForwardController extends AppController
         if ($form['db_datasource'] === 'Database/Sqlserver') {
             return 'Sorry, currently MS SQL Server is not supported. We might add it soon, if you want to help let us know.';
         }
-        if ($this->table(AccountsTable::class)->find()->where(['label' => $form['label']])->count() > 0) {
+        if (!$this->table(AccountsTable::class)->isUnique('label', $form['label'])) {
             return 'Label is already in use. Please, try again.';
         }
         foreach (self::REQUIRED as $field => $message) {

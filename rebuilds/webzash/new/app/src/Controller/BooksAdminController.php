@@ -124,10 +124,14 @@ final class BooksAdminController extends AppController
      * Was meant to bring books of version 5 up to date.
      *
      * Old behaviour kept: it never gets as far as opening them, so books of version 5 cannot be used
-     * (bugs-found.json: old-books-never-updated).
+     * (bugs-found.json: old-books-never-updated). Only /Wzaccounts/update, which opens books like the
+     * other addresses with a capital, can tell that they are up to date.
      */
     public function update(): Response
     {
+        if ($this->books !== null) {
+            return $this->refuse('Account database is already updated.', '/wzusers/account');
+        }
         (new BookKeeper($this->session()))->close();
 
         return $this->refuse('Failed to connect to account database.', '/wzusers/account');
@@ -162,7 +166,7 @@ final class BooksAdminController extends AppController
         $accounts = $this->table(AccountsTable::class);
         $account = array_filter($form, fn(string $field): bool => str_starts_with($field, 'db_'), ARRAY_FILTER_USE_KEY)
             + ['label' => $form['label'], 'db_unixsocket' => ''];
-        $account['db_persistent'] = (float)$form['db_persistent'] === 1.0 ? '1' : '0';
+        $account['db_persistent'] = is_string($form['db_persistent'] ?? null) && (float)$form['db_persistent'] === 1.0 ? '1' : '0';
 
         $problem = $this->mistake($form) ?? ($accounts->check($account) ? null : array_first($accounts->errors));
         if ($problem !== null) {

@@ -22,8 +22,11 @@ final class Dates
     }
 
     /** What was typed, as Y-m-d; false when it is not a date. Nothing typed means today. */
-    public static function toSql(?string $typed): string|false
+    public static function toSql(mixed $typed): string|false
     {
+        if (is_array($typed)) {
+            return false;
+        }
         $time = strtotime($typed . ' 00:00:00');
 
         return $time ? date('Y-m-d', $time) : false;
