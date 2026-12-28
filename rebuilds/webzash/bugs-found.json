@@ -601,5 +601,32 @@
     "what_happens": "The first lets only administrators in and sends them on, the second answers error 500, the third works. The rebuild does the same for now.",
     "what_you_would_expect": "One rule for all: either the page or 'not found'.",
     "severity": "low"
+  },
+  {
+    "id": "search-wrong-date",
+    "title": "A search with a wrong date is not refused",
+    "where": "SearchController::index",
+    "steps": "Search with From date 'nonsense', then with To date 'nonsense'.",
+    "what_happens": "From: the date is ignored. To: nothing is found. No message either time.",
+    "what_you_would_expect": "A message that the date is wrong.",
+    "severity": "medium"
+  },
+  {
+    "id": "groups-index-admin-only",
+    "title": "The addresses /groups and /ledgers lead on only for administrators",
+    "where": "GroupsController and LedgersController, index",
+    "steps": "Sign in as a manager and open /groups or /ledgers",
+    "what_happens": "You are sent back to where you came from without a word",
+    "what_you_would_expect": "The chart of accounts, as for an administrator",
+    "severity": "low"
+  },
+  {
+    "id": "opening-balance-dot",
+    "title": "A single dot as the opening balance breaks the page",
+    "where": "Add ledger and edit ledger, opening balance",
+    "steps": "Type . as the opening balance and submit",
+    "what_happens": "Error 500; the dot passes the check for amounts, and the database refuses it",
+    "what_you_would_expect": "'Opening balance is not a valid amount'",
+    "severity": "low"
   }
 ]
