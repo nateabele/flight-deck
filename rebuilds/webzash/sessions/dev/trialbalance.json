@@ -1,0 +1,287 @@
+{
+ "id": "dev-trialbalance",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance?x=1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance?x=1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance?x=1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance?x=1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance?x=1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadcsv:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true"
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance?x=1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/reports/trialbalance"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  }
+ ]
+}

@@ -1,0 +1,638 @@
+{
+ "id": "dev-tags",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 0 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 1 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 2 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 3 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 4 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 5 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 6 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 7 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 8 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 9 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 10 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 11 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     ""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "Tag 1 <&> \"q\""
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "x"
+    ],
+    [
+     "data[Tag][color]",
+     "zzzzzz"
+    ],
+    [
+     "data[Tag][background]",
+     "12"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/add",
+   "form": [
+    [
+     "data[Tag][title]",
+     "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "000000"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/page:3"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/page:99"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/sort:title/direction:desc"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/sort:title/direction:desc/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/direction:asc/sort:Tag.title"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/sort:nope"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/sort:nope/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/limit:3"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/limit:3/page:5"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/page:2/limit:3"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/limit:0"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/limit:1/page:11"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/limit:1/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/limit:1/page:7"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/limit:1/page:15"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/extra:1/7/page:2"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/sort:id"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/page:2?a=b"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index/direction:desc"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/edit/1"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/edit/1",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Tag][title]",
+     "Changed \u00e9"
+    ],
+    [
+     "data[Tag][color]",
+     "112233"
+    ],
+    [
+     "data[Tag][background]",
+     "aabbcc"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/edit/2"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/edit/2",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Tag][title]",
+     ""
+    ],
+    [
+     "data[Tag][color]",
+     "1"
+    ],
+    [
+     "data[Tag][background]",
+     "aabbcc"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/edit/99"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/edit"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/delete/1",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/delete/8",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/delete/8",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/delete/9"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "method": "GET",
+   "path": "/tags/edit/1"
+  },
+  {
+   "method": "POST",
+   "path": "/tags/edit/1",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Tag][title]",
+     "Z"
+    ],
+    [
+     "data[Tag][color]",
+     "112233"
+    ],
+    [
+     "data[Tag][background]",
+     "aabbcc"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/tags"
+  }
+ ]
+}

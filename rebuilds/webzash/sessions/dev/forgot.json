@@ -1,0 +1,83 @@
+{
+ "id": "dev-forgot",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzusers/forgot"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/forgot",
+   "form": [
+    [
+     "data[Wzuser][userinfo]",
+     "nobody"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/forgot"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/forgot",
+   "form": [
+    [
+     "data[Wzuser][userinfo]",
+     "mary"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/forgot"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/forgot",
+   "form": [
+    [
+     "data[Wzuser][userinfo]",
+     "alan@example.com"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/forgot"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  }
+ ]
+}

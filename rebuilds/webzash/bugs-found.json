@@ -1,0 +1,155 @@
+[
+ {
+  "id": "balance-lookup-admin-only",
+  "title": "The current balance beside each entry row only appears for administrators",
+  "where": "LedgersController::isAuthorized (action cl is not listed) and View/Entries/add.ctp, edit.ctp",
+  "steps": "Sign in as mary (manager) with acme2026 open, open Add Receipt, choose a ledger in a row.",
+  "what_happens": "GET /ledgers/cl?id=1 answers 302 to /dashboard/index; the Cur Balance cell stays empty. As admin it answers the balance.",
+  "what_you_would_expect": "Anyone who may add or edit entries sees the balance.",
+  "severity": "medium"
+ },
+ {
+  "id": "csv-first-page-only",
+  "title": "CSV downloads of Ledger Entries and Reconciliation hold only the first page",
+  "where": "ReportsController::ledgerentries and ::reconciliation test passedArgs['download'], the link sends downloadcsv",
+  "steps": "Open /reports/ledgerentries/ledgerid:1 in acme2026 (57 entry lines), download .CSV, then .XLS. The same with /reports/reconciliation/ledgerid:1.",
+  "what_happens": "The .CSV holds 10 entries (the page size), the .XLS and the print hold all of them. Nothing says the CSV is cut short.",
+  "what_you_would_expect": "The CSV holds every entry, as the XLS does.",
+  "severity": "high"
+ },
+ {
+  "id": "group-loop-hides-accounts",
+  "title": "A group can be moved under its own child, and both vanish from the books",
+  "where": "GroupsController::edit checks only that a group is not its own parent",
+  "steps": "Edit group Office (id 20) and choose Empty Group (id 21), which lies inside Office, as parent. Submit.",
+  "what_happens": "'Account group \"Office\" updated.' Office, Empty Group and the ledgers in them (Rent, Stationery) disappear from the chart of accounts and from the trial balance, though they and their entries are still stored. Only someone who still knows the address /groups/edit/20 can undo it.",
+  "what_you_would_expect": "The choice is refused.",
+  "severity": "high"
+ },
+ {
+  "id": "second-books-same-database",
+  "title": "Creating a second set of books in one database with another table prefix fails half-way",
+  "where": "WzaccountsController::create (also SettingsController::cf); CakePHP's stored list of tables for connection wz_newconfig",
+  "steps": "Create books in database fresh1 without prefix, then create other books in fresh1 with prefix b_. The form itself recommends the prefix for this.",
+  "what_happens": "The second request answers error 500 after the b_ tables were made. A retry is refused because the tables now exist, and no books are listed.",
+  "what_you_would_expect": "The second set of books is created.",
+  "severity": "high"
+ },
+ {
+  "id": "bad-year-leaves-tables",
+  "title": "A wrong date when creating books leaves a half-made database behind",
+  "where": "WzaccountsController::create",
+  "steps": "Create new books with 'garbage' as Financial year start and an empty database.",
+  "what_happens": "'Account database created, but account settings could not be saved.' The tables are made, so sending the corrected form is refused: 'Table with the same name ... already exists'.",
+  "what_you_would_expect": "The date is checked before anything is created.",
+  "severity": "medium"
+ },
+ {
+  "id": "date-rolls-over",
+  "title": "A date that does not exist becomes the next one that does",
+  "where": "Config/bootstrap.php dateToSql (strtotime)",
+  "steps": "Add a journal entry dated 29-Feb-2026.",
+  "what_happens": "It is saved as 1 March 2026 without a word. 'tomorrow' is accepted as a date as well.",
+  "what_you_would_expect": "The date is refused.",
+  "severity": "medium"
+ },
+ {
+  "id": "negative-entry-number",
+  "title": "Entry numbers may be negative, and decimals are cut",
+  "where": "Model/Entry.php, number",
+  "steps": "Add a journal entry with number -4, another with 2.5.",
+  "what_happens": "Entry '-4' is created. 2.5 is rounded by the database and stored as 3.",
+  "what_you_would_expect": "Only whole positive numbers are accepted.",
+  "severity": "low"
+ },
+ {
+  "id": "long-narration-500",
+  "title": "A narration over 500 characters loses the whole entry",
+  "where": "Model/Entry.php has no rule for narration; the column holds 500",
+  "steps": "Add a balanced entry with a narration of 600 characters.",
+  "what_happens": "Error 500, everything typed is lost.",
+  "what_you_would_expect": "A message beside the field.",
+  "severity": "medium"
+ },
+ {
+  "id": "emoji-500",
+  "title": "An emoji in a text field answers error 500",
+  "where": "Database connections use utf8 (three bytes)",
+  "steps": "Put a smiley in an entry's narration, or in the full name on the profile page, and submit.",
+  "what_happens": "Error 500, nothing is saved.",
+  "what_you_would_expect": "It is saved, or refused with a message.",
+  "severity": "low"
+ },
+ {
+  "id": "tag-double-escaped",
+  "title": "A tag with & in its name shows as &amp;",
+  "where": "Tag::fetchAll and the entry lists escape the title twice",
+  "steps": "Look at the entries list of acme2026, where some entries carry the seeded tag Q&A.",
+  "what_happens": "The page reads 'Q&amp;A'.",
+  "what_you_would_expect": "Q&A",
+  "severity": "low"
+ },
+ {
+  "id": "resend-link-as-text",
+  "title": "The link to resend the verification mail shows as raw HTML",
+  "where": "WzusersController::login puts a link in a message that the danger element escapes",
+  "steps": "Sign in as newbie, whose email is not verified.",
+  "what_happens": "The page shows the text <a href=\"/wzusers/resend\">here</a> instead of a link.",
+  "what_you_would_expect": "A link that can be clicked.",
+  "severity": "medium"
+ },
+ {
+  "id": "email-change-locks-out",
+  "title": "Changing one's email address locks the person out: the promised mail is never sent",
+  "where": "WzusersController::profile",
+  "steps": "As mary, change the email address on the profile page. Sign out and in again.",
+  "what_happens": "The page says to check the mail for verification details, but no mail is sent. The next login is refused: 'Email verification is pending'.",
+  "what_you_would_expect": "A verification mail is sent.",
+  "severity": "high"
+ },
+ {
+  "id": "lines-counted-as-entries",
+  "title": "Search lists an entry once per line, not once",
+  "where": "SearchController::index joins the entry lines without grouping",
+  "steps": "Search acme2026 with every field empty.",
+  "what_happens": "Each two-line entry appears twice, three-line entries three times.",
+  "what_you_would_expect": "Each entry once.",
+  "severity": "medium"
+ },
+ {
+  "id": "search-slash-404",
+  "title": "Searching the narration for a/b answers 'not found', and 100% answers error 400",
+  "where": "SearchController::index puts the search words into the address",
+  "steps": "Search for narration a/b, then for 100%.",
+  "what_happens": "404 and 400 from the web server, before the program sees the search.",
+  "what_you_would_expect": "A result, perhaps an empty one.",
+  "severity": "medium"
+ },
+ {
+  "id": "logs-cleared-by-link",
+  "title": "The whole activity log is erased by merely opening an address",
+  "where": "LogsController::clear",
+  "steps": "As mary, open /logs/clear.",
+  "what_happens": "All log lines are deleted, with no question and no form token; a link in a mail would do it too.",
+  "what_you_would_expect": "A question and a protected form.",
+  "severity": "high"
+ },
+ {
+  "id": "page-number-left-in-link",
+  "title": "From page 10 on, the download and print links are wrong",
+  "where": "View/Reports/ledgerentries.ctp, ledgerstatement.ctp, reconciliation.ctp: preg_replace of /page:\\d takes one digit only",
+  "steps": "Open page 12 of a ledger's entries, for example /reports/ledgerentries/limit:2/page:12/ledgerid:1 (or any ledger with more than nine pages), and look at the download links.",
+  "what_happens": "Only '/page:1' is cut out, so the 2 is glued to what stands before it: the links read .../limit:22/ledgerid:1/downloadcsv:true. Without limit: in the address they read /reports/ledgerentries2/ledgerid:1/..., a page that does not exist.",
+  "what_you_would_expect": "The page number is removed whole.",
+  "severity": "high"
+ },
+ {
+  "id": "narration-cut-mid-letter",
+  "title": "A long narration is cut in the middle of a letter or of an HTML entity",
+  "where": "View/Entries/index.ctp and the report lists: substr(h(narration), 0, 60)",
+  "steps": "Add an entry whose narration has accents, Cyrillic or & < signs around the 60th byte and look at the entries list.",
+  "what_happens": "The text is escaped first and then cut by bytes, so the list shows half a letter (a replacement sign) or a piece such as '&l'. Text of 30 Cyrillic letters is already shortened.",
+  "what_you_would_expect": "The first 60 letters.",
+  "severity": "low"
+ }
+]

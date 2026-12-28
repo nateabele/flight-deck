@@ -22,4 +22,4 @@ const root = path.resolve(__dirname, '../../../..'), LAB = process.env.LAB || '/
     console.log(`recorded ${s.steps.length} requests in ${Math.round((Date.now() - t) / 1000)} s`);
   }
   await browser.close();
-})().catch(e => { console.error(e.message); process.exit(1); });
+})().catch(e => { console.error(e.stack); process.exit(1); });
