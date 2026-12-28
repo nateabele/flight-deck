@@ -1,0 +1,1168 @@
+[
+ {
+  "id": "dev-site-settings",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      "Demo Ünit <b>&"
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      "toby"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      "25"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      "25"
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      "post@example.com"
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      "pässword"
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      "The <Demo>"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/admin/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      ""
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      "x"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "7"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "x"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Pigeon"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      "70000"
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      "post@example.com"
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      "pässword"
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      "The <Demo>"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      ""
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      "101"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      "-1"
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "2"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu"
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      "Demo Ünit <b>&"
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      "toby"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      "ten"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      "smtp"
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      "post@example.com"
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      "pässword"
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      "The <Demo>"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      "Demo Ünit <b>&"
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      "toby"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      ""
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      ""
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      "post@example.com"
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      "pässword"
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      "The <Demo>"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      " "
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      "toby"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      "7"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      ""
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      ""
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      ""
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      ""
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      "toby"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      "25"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      "00"
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      "post@example.com"
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      "pässword"
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      "The <Demo>"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      "😀"
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      "toby"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      "25"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      "25"
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      "post@example.com"
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      "pässword"
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      "The <Demo>"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [],
+    "token": "none"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   }
+  ]
+ },
+ {
+  "id": "dev-site-effects",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "POST",
+    "path": "/wzsettings/edit",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzsetting][sitename]",
+      "Demo Ünit <b>&"
+     ],
+     [
+      "data[Wzsetting][drcr_toby]",
+      "toby"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][enable_logging]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][row_count]",
+      "10"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][user_registration]",
+      "1"
+     ],
+     [
+      "data[Wzsetting][admin_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_verification]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_protocol]",
+      "Smtp"
+     ],
+     [
+      "data[Wzsetting][email_host]",
+      "mail"
+     ],
+     [
+      "data[Wzsetting][email_port]",
+      "25"
+     ],
+     [
+      "data[Wzsetting][email_tls]",
+      "0"
+     ],
+     [
+      "data[Wzsetting][email_username]",
+      "post@example.com"
+     ],
+     [
+      "data[Wzsetting][email_password]",
+      "pässword"
+     ],
+     [
+      "data[Wzsetting][email_from]",
+      "The <Demo>"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/tags/add"
+   },
+   {
+    "method": "POST",
+    "path": "/tags/add",
+    "form": [
+     [
+      "data[Tag][title]",
+      "neu"
+     ],
+     [
+      "data[Tag][color]",
+      "112233"
+     ],
+     [
+      "data[Tag][background]",
+      "ffffff"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/entries/index"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index/limit:2/sort:date/direction:desc"
+   }
+  ]
+ },
+ {
+  "id": "dev-site-logs",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/logs"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index/sort:message/direction:desc/limit:3"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index/limit:3/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index/sort:user"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index/page:99"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index/sort:user_agent"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/clear"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/clear"
+   },
+   {
+    "method": "POST",
+    "path": "/logs/clear",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/clear"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index"
+   }
+  ]
+ },
+ {
+  "id": "dev-site-mary",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index",
+    "referer": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/clear"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings",
+    "referer": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/sysinfo"
+   }
+  ]
+ },
+ {
+  "id": "dev-site-alan",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index",
+    "referer": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/clear"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings",
+    "referer": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/sysinfo"
+   }
+  ]
+ },
+ {
+  "id": "dev-site-gus",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "gus"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/index",
+    "referer": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/clear"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings",
+    "referer": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/sysinfo"
+   }
+  ]
+ },
+ {
+  "id": "dev-site-nobody",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/help/index"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/clear"
+   },
+   {
+    "method": "GET",
+    "path": "/wzsettings/edit"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/help"
+   },
+   {
+    "method": "GET",
+    "path": "/logs/clear"
+   }
+  ]
+ }
+]
