@@ -196,7 +196,8 @@ class Side:
         if step.get("multipart"):
             b = "labboundary7d1f"; out = b""
             for k, v in step["form"] + [list(t) for t in self.token(step, path)]: out += f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{fill(v, self)}\r\n'.encode()
-            for f in step.get("files", []): out += f'--{b}\r\nContent-Disposition: form-data; name="{f["name"]}"; filename="{f["filename"]}"\r\nContent-Type: {f["type"]}\r\n\r\n'.encode() + f["data"].encode() + b"\r\n"
+            # A file is bytes; the recording holds them one per letter.
+            for f in step.get("files", []): out += f'--{b}\r\nContent-Disposition: form-data; name="{f["name"]}"; filename="{f["filename"]}"\r\nContent-Type: {f["type"]}\r\n\r\n'.encode() + f["data"].encode("latin1") + b"\r\n"
             return self.send(step["method"], path, out + f"--{b}--\r\n".encode(), {**h, "Content-Type": f"multipart/form-data; boundary={b}"})
         form = [(k, fill(v, self)) for k, v in step.get("form", [])] + self.token(step, path)
         return self.send(step["method"], path, up.urlencode(form).encode(), {**h, "Content-Type": "application/x-www-form-urlencoded"})

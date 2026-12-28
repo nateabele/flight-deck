@@ -3,7 +3,7 @@
 # (NEW_DIR=... ../lab.sh up <n> new) without hiding them.
 FROM ubuntu:26.04 AS libraries
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      apache2 libapache2-mod-php php-cli php-intl php-mbstring php-mysql php-bcmath php-xml php-curl \
+      apache2 libapache2-mod-php php-cli php-intl php-mbstring php-mysql php-sqlite3 php-bcmath php-xml php-curl \
       gcc libc6-dev git unzip ca-certificates > /dev/null \
  && a2enmod -q rewrite && a2dissite -q 000-default && rm -rf /var/lib/apt/lists/*
 COPY --from=clock labclock.c /tmp/
@@ -21,7 +21,7 @@ RUN --mount=type=secret,id=ca,required=false --mount=type=cache,target=/root/.co
 
 FROM ubuntu:26.04
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      apache2 libapache2-mod-php php-cli php-intl php-mbstring php-mysql php-bcmath php-xml php-curl ca-certificates > /dev/null \
+      apache2 libapache2-mod-php php-cli php-intl php-mbstring php-mysql php-sqlite3 php-bcmath php-xml php-curl ca-certificates > /dev/null \
  && a2enmod -q rewrite && a2dissite -q 000-default && rm -rf /var/lib/apt/lists/*
 COPY --from=libraries /usr/local/lib/labclock.so /usr/local/lib/
 COPY --from=libraries /opt/webzash /opt/webzash

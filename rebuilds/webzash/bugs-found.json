@@ -493,5 +493,23 @@
     "what_happens": "Error 500; the books stay. Only books nobody was given (brokenlink, id 4) can be removed.",
     "what_you_would_expect": "The books are taken off the list, and the links with them.",
     "severity": "high"
+  },
+  {
+    "id": "report-wrong-date-as-today",
+    "title": "A date nobody can read is taken as today in the heading and as nothing in the figures",
+    "where": "Balance sheet and profit and loss, start and end date",
+    "steps": "Choose the end date 'nonsense' and submit",
+    "what_happens": "The heading says 'to' and today's date, but no entry at all is counted, so only opening balances show; a wrong start date counts all entries but leaves the opening balances out",
+    "what_you_would_expect": "A message that the date cannot be read",
+    "severity": "medium"
+  },
+  {
+    "id": "letter-case-of-addresses",
+    "title": "Addresses with other capitals half work",
+    "where": "Every page",
+    "steps": "Open /tags/INDEX, /wzusers/LOGIN and /Wzusers/register.",
+    "what_happens": "The first sends you on as usual, the second answers error 500, the third works. The rebuild answers the third as before and says 'not found' to the other two.",
+    "what_you_would_expect": "One rule for all: either the page or 'not found'.",
+    "severity": "low"
   }
 ]
