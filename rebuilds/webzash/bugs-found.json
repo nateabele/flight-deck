@@ -628,5 +628,68 @@
     "what_happens": "Error 500; the dot passes the check for amounts, and the database refuses it",
     "what_you_would_expect": "'Opening balance is not a valid amount'",
     "severity": "low"
+  },
+  {
+    "id": "year-end-no-date",
+    "title": "A year end that is no date blames the entries",
+    "where": "SettingsController::account",
+    "steps": "Settings, Account settings: type 'nonsense' as the year end and submit.",
+    "what_happens": "'Failed to update account setting since there are N entries beyond the selected financial year', N being all entries.",
+    "what_you_would_expect": "A message that the date is wrong.",
+    "severity": "low"
+  },
+  {
+    "id": "mail-password-in-page",
+    "title": "The mail password can be read in the page",
+    "where": "View/Settings/email.ctp",
+    "steps": "Open Settings, Email settings and look at the page's source.",
+    "what_happens": "The stored password is the value of the password field.",
+    "what_you_would_expect": "An empty field, with a new password only stored when one is typed.",
+    "severity": "medium"
+  },
+  {
+    "id": "currency-symbol-too-long",
+    "title": "A currency symbol of more than 100 letters breaks the page",
+    "where": "Model/Setting.php, currency_symbol",
+    "steps": "Settings, Account settings: a symbol of 150 letters, submit.",
+    "what_happens": "Error 500: the rule allows 255 letters, the column holds 100.",
+    "what_you_would_expect": "The message that it is too long.",
+    "severity": "low"
+  },
+  {
+    "id": "old-books-never-updated",
+    "title": "Books of an older version cannot be brought up to date",
+    "where": "WzaccountsController::update; WebzashAppController::beforeFilter opens no books for this controller",
+    "steps": "As admin, activate books whose database has version 5. The program leads to 'Update Account' to update them.",
+    "what_happens": "'Failed to connect to account database.' Always: the page never opened the books. They are closed again, so books of version 5 can never be used.",
+    "what_you_would_expect": "The page shows the button 'Update' and changes the database to version 6.",
+    "severity": "medium"
+  },
+  {
+    "id": "ledger-code-left-out",
+    "title": "With days chosen the ledger reports leave out the ledger's code",
+    "where": "ReportsController::ledgerstatement and ::ledgerentries, subtitle",
+    "steps": "Open the statement of a ledger with a code, then choose a start date.",
+    "what_happens": "'Ledger statement for [1010] First National Bank' becomes 'Ledger statement for First National Bank'.",
+    "what_you_would_expect": "The code in both.",
+    "severity": "low"
+  },
+  {
+    "id": "statement-limit-in-address",
+    "title": "The balance is wrong on later pages when the address asks for another page length",
+    "where": "ReportsController::ledgerstatement, cur_limit",
+    "steps": "Open /reports/ledgerstatement/ledgerid:1/limit:20/page:2.",
+    "what_happens": "The page starts at entry 21, its opening balance counts only the first 10.",
+    "what_you_would_expect": "The balance after 20 entries.",
+    "severity": "low"
+  },
+  {
+    "id": "statement-totals-of-large-amounts",
+    "title": "Totals of very large amounts show as 0.00 in the ledger statement",
+    "where": "View/Reports/ledgerstatement.ctp, dr_total and cr_total",
+    "steps": "Post an entry of 200000000000000.00 and open the statement of its ledger.",
+    "what_happens": "The totals in the last row are 0.00: they are added as floating numbers and written with 14 digits. From a trillion on, cents are rounded.",
+    "what_you_would_expect": "The exact total.",
+    "severity": "medium"
   }
 ]

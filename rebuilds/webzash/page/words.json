@@ -2,7 +2,7 @@
  "headline": "An old accounting program and its rebuild, side by side",
  "lead": "Webzash is a real open-source program from the CakePHP 2 days: 26,700 lines, double-entry books, no release since 2021. Both versions run in this page. Click in one and the other follows.",
  "score_title": "{pct}% of the recorded requests give the same answer",
- "score_text": "A judge sends the same recorded requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. Five builders are working through the remaining screens now, so this number is unfinished work, not a result.",
+ "score_text": "A judge sends the same recorded requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. Most of what is left sits in three screens that are not finished: ledger statements, reconciliation and entry types.",
  "jumps": [
   [
    "Dashboard",
@@ -91,16 +91,20 @@
   ]
  ],
  "factory": {
-  "text": "The swarm and landing now run on a plain Linux server, with no Mac and no window. Planning is next.",
+  "text": "Planning, the swarm and landing now run on a plain Linux server, with no Mac and no window. This rebuild is its first real job, and it still has faults.",
   "cmd": "cd my-project\nbr init\nbr create \"Rebuild the tags screens\" -d \"what to build\" --json\nfd-factory swarm --project . --gate './gate.sh' --cap 3 &\nfd-factory worker next --project . --name builder-1 --wait 100\nfd-factory worker done <task> --project . --summary \"...\"\nfd-factory status --project .",
   "steps": [
    [
-    "Swarm and landing: working",
-    "Five dependent tasks, three scripted workers: all five landed. One was sent back by the project's own tests and then fixed. It also came back after being killed in the middle of a landing."
+    "Swarm and landing: working, with crashes",
+    "Five builders work side by side and every piece is tested before it joins the rest. The program has crashed twice on this job. It carries on where it stopped, and now restarts by itself; the first crash cost 18 idle minutes. The cause is being looked for."
    ],
    [
-    "Planning: in progress",
-    "Turning an intent into reviewed plans and then a task list. Until it works, the task list is written by an agent."
+    "Planning: runs, not used on this job",
+    "It turns an intent into plans and then into tasks, tried with scripted planners only. The task list for Webzash was written by an agent."
+   ],
+   [
+    "Known fault: two builders in one folder",
+    "After work was sent back, two builders shared a folder and one saved the other's unfinished files. The fix is being written."
    ],
    [
     "Mac app: not rebuilt here",

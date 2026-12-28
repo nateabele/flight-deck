@@ -86,7 +86,7 @@ final class Listing
 
         return new self(
             $rows, $page, $pages, $form,
-            '/' . $request->getParam('area') . '/' . $request->getParam('page'),
+            '/' . ($request->getParam('capitalArea') ? ucfirst($request->getParam('area')) : $request->getParam('area')) . '/' . $request->getParam('page'),
             $asked, [...$request->getParam('pass'), ...$named], $request->getQueryParams(),
             isset($named['sort']) ? ((string)$named['sort'] ?: null) : array_key_first($usable !== [] ? $usable : $order),
             strtolower((string)($named['direction'] ?? (current($usable) ?: 'asc'))) === 'desc' ? 'desc' : 'asc',

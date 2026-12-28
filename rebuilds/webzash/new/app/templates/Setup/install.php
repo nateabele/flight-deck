@@ -3,6 +3,6 @@
 <p class="hint">Note : If you have a existing setup, you can enter the database details manually.</p>
 <?php
 echo $this->Fields->open('Wzsetup');
-echo $this->element('setup_fields');
+echo $this->element('database_fields');
 echo $this->Fields->buttons('Install', ['Cancel' => '/wzsetups/index']);
 echo $this->Fields->close();

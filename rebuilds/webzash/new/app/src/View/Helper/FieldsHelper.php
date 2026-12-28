@@ -75,9 +75,9 @@ final class FieldsHelper extends Helper
         $id = $options['id'] ?? $this->id($path);
         $label = $options['label'] ?? Inflector::humanize(preg_replace('/_id$/', '', $field));
         $value = $options['value'] ?? $this->value($path) ?? $options['default'] ?? null;
-        if (is_array($value) && !in_array($type, ['select', 'hidden'], true)) {
+        if (is_array($value) && !in_array($type, ['select', 'checkboxes', 'hidden'], true)) {
             // Somebody sent a list for a single field.
-            $value = implode(' ', Hash::flatten($value));
+            $value = $type === 'checkbox' ? null : implode(' ', Hash::flatten($value));
         }
         $problem = ($options['error'] ?? true) ? $this->problem($path) : null;
 
@@ -99,6 +99,7 @@ final class FieldsHelper extends Helper
             'hidden' => $this->hidden($name, $value),
             'select' => $this->select($path, $value, $options, $attributes),
             'radio' => $this->radio($path, $value, $options, $attributes),
+            'checkboxes' => $this->checkboxes($path, $value, $options, $id),
             'checkbox' => $this->checkbox($path, $value, $options, $attributes),
             'textarea' => $this->textarea($path, $value, $options, $attributes + $this->length($field, $type, $options)),
             'file' => $this->tag('input', ['type' => 'file', 'name' => $this->fullName($path)] + $attributes),
@@ -111,16 +112,21 @@ final class FieldsHelper extends Helper
             return $control;
         }
 
-        $control = ($options['before'] ?? '') . $control . ($options['after'] ?? '')
+        $labelHtml = $label === false || $type === 'radio' ? '' : sprintf('<label for="%s">%s</label>', h($id), h($label));
+        $behind = ($options['after'] ?? '')
             . (isset($options['hint']) ? '<span class="hint">' . h($options['hint']) . '</span>' : '')
             . ($problem === null ? '' : sprintf('<span class="problem" id="%s-problem">%s</span>', h($id), h($problem)));
-        $labelHtml = $label === false || $type === 'radio' ? '' : sprintf('<label for="%s">%s</label>', h($id), h($label));
+        $control = ($options['before'] ?? '') . $control;
+        $wrong = $problem === null ? '' : ' wrong';
+        if ($type === 'checkboxes') {
+            return sprintf('<fieldset class="field checkboxes%s"><legend>%s</legend>%s</fieldset>', $wrong, h($label), $control . $behind);
+        }
 
         return sprintf(
             '<div class="field %s%s">%s</div>',
             h($type),
-            $problem === null ? '' : ' wrong',
-            $type === 'checkbox' ? $control . $labelHtml : $labelHtml . $control,
+            $wrong,
+            $type === 'checkbox' ? $control . $labelHtml . $behind : $labelHtml . $control . $behind,
         );
     }
 
@@ -272,13 +278,18 @@ final class FieldsHelper extends Helper
     private function select(string $path, mixed $value, array $options, array $attributes): string
     {
         $multiple = !empty($options['multiple']);
-        $chosen = array_map(strval(...), (array)$value);
+        // Numbers are compared as numbers: ' 18' and '18.0' choose 18.
+        $isChosen = fn(string $key): bool => array_any(
+            array_map(strval(...), (array)$value),
+            fn(string $one): bool => $one === $key
+                || (is_numeric($key) && is_numeric($one) && $one === rtrim($one) && $one == $key),
+        );
         $closed = is_array($options['disabled'] ?? null) ? array_map(strval(...), $options['disabled']) : [];
         $html = '';
         foreach ($options['options'] ?? [] as $key => $text) {
             $html .= $this->tag('option', [
                 'value' => (string)$key,
-                'selected' => in_array((string)$key, $chosen, true),
+                'selected' => $isChosen((string)$key),
                 'disabled' => in_array((string)$key, $closed, true),
             ], h($text));
         }
@@ -294,7 +305,23 @@ final class FieldsHelper extends Helper
         $name = $this->fullName($path);
 
         return $this->tag('input', ['type' => 'hidden', 'name' => $name, 'value' => '0', 'disabled' => $attributes['disabled'] ?? false])
-            . $this->tag('input', ['type' => 'checkbox', 'name' => $name, 'value' => '1', 'checked' => $options['checked'] ?? (string)$value === '1'] + $attributes);
+            . $this->tag('input', ['type' => 'checkbox', 'name' => $name, 'value' => '1', 'checked' => $options['checked'] ?? (is_numeric($value) && (float)$value === 1.0)] + $attributes);
+    }
+
+    /** A box for each choice; any number of them can be ticked. @param array<string, mixed> $options */
+    private function checkboxes(string $path, mixed $value, array $options, string $id): string
+    {
+        $chosen = array_map(strval(...), (array)$value);
+        // So that ticking nothing is also sent.
+        $html = $this->tag('input', ['type' => 'hidden', 'name' => $this->fullName($path), 'value' => '']);
+        foreach ($options['options'] as $key => $text) {
+            $html .= '<label class="choice">' . $this->tag('input', [
+                'type' => 'checkbox', 'name' => $this->fullName($path) . '[]', 'value' => (string)$key,
+                'checked' => in_array((string)$key, $chosen, true), 'id' => $id . $key,
+            ]) . ' ' . h($text) . '</label>';
+        }
+
+        return $html;
     }
 
     /** @param array<string, mixed> $options @param array<string, mixed> $attributes */

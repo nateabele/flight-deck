@@ -35,7 +35,7 @@ for (const [mode, q, vp] of [['with an origin', '', { width: 1100, height: 900 }
 
     await go('/entries/add/receipt'); await at(/entries\/add/);
     const rows = prog.locator('tr:has(select[name*="[ledger_id]"])'), n = await rows.count();
-    await prog.locator('.addrow').first().click();
+    await prog.locator('.addrow, [data-add-line]').first().click();
     await rows.nth(n).waitFor({ state: 'attached', timeout: 5000 }); ok('the page\'s script fetches a new row', await rows.count() === n + 1);
     const pick = (i, dc, ledger, amount) => rows.nth(i).evaluate((tr, [dc, ledger, amount]) => {
       const set = (s, v) => { const e = tr.querySelector(s); e.value = v; if (window.jQuery) jQuery(e).trigger('change'); else { e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); } };

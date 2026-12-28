@@ -39,8 +39,9 @@ abstract class RecordTable extends Table
 
     public function initialize(array $config): void
     {
-        $prefix = (string)(ConnectionManager::getConfig(static::defaultConnectionName())['prefix'] ?? '');
-        $this->setTable($prefix . $this->baseName());
+        // NewBooks gives a connection of its own.
+        $connection = isset($config['connection']) ? $config['connection']->config() : ConnectionManager::getConfig(static::defaultConnectionName());
+        $this->setTable(($connection['prefix'] ?? '') . $this->baseName());
         $this->setPrimaryKey('id');
     }
 
@@ -72,10 +73,15 @@ abstract class RecordTable extends Table
         return parent::selectQuery()->disableHydration();
     }
 
-    /** @return ?array<string, ?string> */
+    /** The row with this id; of several ids (an address may name more), the first there is. @return ?array<string, ?string> */
     public function row(mixed $id): ?array
     {
         $key = $this->getAlias() . '.id';
+        if (is_array($id)) {
+            $ids = array_values(array_filter($id, is_scalar(...)));
+
+            return $ids === [] ? null : $this->find()->where([$key . ' IN' => array_map(strval(...), $ids)])->first();
+        }
 
         return $this->find()->where($id === null ? [$key . ' IS' => null] : [$key => (string)$id])->first();
     }
@@ -90,14 +96,14 @@ abstract class RecordTable extends Table
      *
      * @return ?string the new id, null when refused (see $errors)
      */
-    public function add(array $data): ?string
+    public function add(array $data, bool $checked = true): ?string
     {
         foreach ($this->columns() as $name => $column) {
             if ($name !== 'id' && (string)$column['default'] !== '') {
                 $data += [$name => $column['default']];
             }
         }
-        if (!$this->check($data)) {
+        if ($checked && !$this->check($data)) {
             return null;
         }
         $values = $this->storable($data, []);

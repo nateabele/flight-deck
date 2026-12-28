@@ -103,7 +103,7 @@ th, td { padding: .5rem .75rem; text-align: left; vertical-align: top; }
 th { font-weight: 600; font-size: .86rem; color: var(--soft); border-bottom: 1px solid #c8d1cd; white-space: nowrap; }
 td { border-top: 1px solid var(--line); }
 tbody tr:hover td { background: #fafcfb; }
-.number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.number:not(.field) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .total td { font-weight: 640; border-top: 1px solid #9fada7; }
 .group td { font-weight: 600; }
 .group.top td { background: var(--brand-tint); }
@@ -129,14 +129,15 @@ form.fields.wide { max-width: none; }
 .field { margin-bottom: 1rem; }
 .field > label, legend { display: block; margin-bottom: .3rem; font-weight: 560; }
 .field.checkbox { display: grid; grid-template-columns: auto 1fr; column-gap: .55rem; align-items: center; }
-.field.checkbox > label { margin: 0; font-weight: 400; order: 1; }
-.field.checkbox > .hint, .field.checkbox > .problem { grid-column: 1 / -1; order: 2; }
+.field.checkbox > label { margin: 0; font-weight: 400; }
+.field.checkbox > .hint, .field.checkbox > .problem { grid-column: 1 / -1; }
 input:not([type=checkbox], [type=radio], [type=submit], [type=button], [type=file], [type=hidden]), select, textarea { width: 100%; padding: .45rem .6rem; border: 1px solid #a9b5b0; border-radius: var(--round); background: var(--paper); color: inherit; font: inherit; }
 input[type=checkbox], input[type=radio] { width: 1.05rem; height: 1.05rem; accent-color: var(--brand); margin: 0; }
-:disabled { background: #eef1f0; color: var(--soft); }
+input:disabled, select:disabled, textarea:disabled { background: #eef1f0; color: var(--soft); }
 option:disabled { font-weight: 600; background: none; }
 fieldset { border: 1px solid var(--line); border-radius: var(--round); margin: 0 0 1rem; padding: .8rem 1rem; }
 .choice { display: inline-flex; align-items: center; gap: .4rem; margin-right: 1.25rem; }
+.checkboxes > .choice { display: flex; font-weight: 400; }
 .hint { display: block; margin-top: .3rem; color: var(--soft); font-size: .88rem; }
 .wrong input, .wrong select, .wrong textarea { border-color: var(--bad); }
 .problem { display: block; margin-top: .3rem; color: var(--bad); font-size: .9rem; }
@@ -218,3 +219,19 @@ details.options > form { padding: .5rem 1rem 1rem; }
 /* A cell beyond the last heading, as the old page has it. */
 .spare { display: none; }
 @media (max-width: 700px) { table.wide td:first-child { white-space: nowrap; } }
+
+/* Long choice lists with a field to search in (find-in-list.js). */
+.finder input[role=combobox] { padding-right: 1.6rem; background: linear-gradient(45deg, transparent 50%, var(--soft) 50%) right .95rem center / .35rem .35rem no-repeat, linear-gradient(-45deg, transparent 50%, var(--soft) 50%) right .6rem center / .35rem .35rem no-repeat, var(--paper); }
+.found { position: fixed; z-index: 10; max-height: 18rem; overflow-y: auto; margin: 0; padding: .3rem 0; list-style: none; background: var(--paper); border: 1px solid #a9b5b0; border-radius: var(--round); box-shadow: 0 8px 24px rgb(20 40 34 / .16); }
+.found li { padding: .3rem .75rem; cursor: pointer; }
+.found li:hover, .found [aria-selected=true] { background: var(--brand-tint); }
+.found .heading { font-weight: 600; color: var(--soft); cursor: default; background: none; display: list-item; margin: 0; }
+.found[hidden] { display: none; }
+
+/* A side (Dr or Cr) and its amount, next to each other. */
+.side-amount { border: 0; padding: 0; }
+.side-amount legend { padding: 0; }
+.side-amount table { width: 100%; table-layout: fixed; border: 0; background: none; }
+.side-amount td { padding: 0; white-space: normal; border: 0; vertical-align: top; }
+.side-amount td:first-child { width: 6rem; padding-right: .75rem; }
+.side-amount .field { margin: 0; }

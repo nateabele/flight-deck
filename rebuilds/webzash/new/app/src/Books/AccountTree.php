@@ -67,13 +67,14 @@ final class AccountTree
      * Several trees from one reading of the database.
      *
      * @param list<int> $from
+     * @param ?bool $gross as for withBalances()
      * @return array<int, AccountGroup> by the group at the top
      */
-    public static function several(Money $money, array $from, ?string $start = null, ?string $end = null, bool $onlyOpening = false): array
+    public static function several(Money $money, array $from, ?string $start = null, ?string $end = null, bool $onlyOpening = false, ?bool $gross = null): array
     {
         $tree = $onlyOpening ? new self($money, self::OPENING, null, null) : new self($money, self::ALL, $start, $end);
 
-        return array_combine($from, array_map(fn(int $id): AccountGroup => $tree->build($id, null), $from));
+        return array_combine($from, array_map(fn(int $id): AccountGroup => $tree->build($id, $gross), $from));
     }
 
     /**
@@ -82,13 +83,13 @@ final class AccountTree
      * @param ?int $without leaves out this group and all below it
      * @return array<string, string> id => text
      */
-    public static function groupChoices(?int $without = null): array
+    public static function groupChoices(int|string|null $without = null): array
     {
         $tree = new self(new Money(), self::NONE, null, null)->build(0, null);
         $choices = [];
         $add = function (AccountGroup $group, int $level) use (&$add, &$choices, $without): void {
             foreach ($group->groups as $child) {
-                if ($child->id !== $without) {
+                if ($without === null || $child->id != $without) {
                     $choices[$child->id] = str_repeat("\u{a0}", 5 * $level) . $child->title;
                     $add($child, $level + 1);
                 }

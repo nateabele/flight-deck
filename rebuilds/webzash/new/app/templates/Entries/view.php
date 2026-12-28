@@ -14,7 +14,8 @@
 $this->Html->css('entries', ['block' => true]);
 $this->Html->script('entries', ['block' => true, 'defer' => true]);
 
-$currency = '(' . h($books->currency) . ')';
+// Old behaviour kept: written as HTML (bugs-found.json: currency-symbol-as-html).
+$currency = "({$books->currency})";
 $more = $money->compare($entry['dr_total'], $entry['cr_total']);
 $page = fn(string $deed): string => "/entries/$deed/" . rawurlencode($type['label']) . "/{$entry['id']}";
 ?>

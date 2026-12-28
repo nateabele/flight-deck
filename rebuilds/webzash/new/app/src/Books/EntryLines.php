@@ -24,6 +24,12 @@ final class EntryLines
         return $side === 'D' ? ($this->toBy ? 'By' : 'Dr') : ($this->toBy ? 'To' : 'Cr');
     }
 
+    /** Both sides, for a choice list. @return array<string, string> */
+    public function choices(): array
+    {
+        return ['D' => $this->side('D'), 'C' => $this->side('C')];
+    }
+
     /** The heading of a column with side(). */
     public function sides(): string
     {

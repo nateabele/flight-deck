@@ -24,6 +24,7 @@ use Cake\Core\Configure;
 use Cake\Datasource\ConnectionManager;
 use Cake\Event\EventInterface;
 use Cake\Http\Exception\ForbiddenException;
+use Cake\Http\Exception\InternalErrorException;
 use Cake\Http\Exception\NotFoundException;
 use Cake\Http\Response;
 use Cake\Http\Session;
@@ -101,7 +102,9 @@ abstract class AppController extends Controller
     /** For an area's own checks, before the form and the person are looked at. */
     protected function beforePage(): ?Response
     {
-        if ($this->books?->locked && in_array($this->pageName(), static::CLOSED_WHEN_LOCKED, true)) {
+        // Old behaviour kept: a page asked for in capitals is open in locked books as well
+        // (bugs-found.json: letter-case-of-addresses).
+        if ($this->books?->locked && !$this->getRequest()->getParam('capital') && in_array($this->pageName(), static::CLOSED_WHEN_LOCKED, true)) {
             return $this->refuse(self::LOCKED, static::HOME);
         }
 
@@ -128,7 +131,9 @@ abstract class AppController extends Controller
 
     protected function openBooks(): ?Response
     {
-        if (!static::USES_BOOKS || !$this->person('id')) {
+        // Old behaviour kept: with a capital first letter (/Admin/index) administration pages want
+        // open books too (bugs-found.json: letter-case-of-addresses).
+        if (!(static::USES_BOOKS || $this->getRequest()->getParam('capitalArea')) || !$this->person('id')) {
             return null;
         }
         try {
@@ -172,7 +177,9 @@ abstract class AppController extends Controller
 
             return $this->go('/wzusers/login');
         }
-        $need = static::NEEDS[$page] ?? null;
+        // Old behaviour kept: a page asked for in capitals (/accounts/Show) is for administrators
+        // only, and turns others away without a word (bugs-found.json: letter-case-of-addresses).
+        $need = $this->getRequest()->getParam('capital') ? null : static::NEEDS[$page] ?? null;
         $may = match ($need) {
             self::SIGNED_IN => true,
             self::ADMINISTRATOR, null => $this->person('role') === 'admin',
@@ -196,6 +203,10 @@ abstract class AppController extends Controller
 
     public function beforeRender(EventInterface $event): void
     {
+        if ($this->getRequest()->getParam('capital') && preg_match('/.[A-Z]/', $this->getRequest()->getParam('page'))) {
+            // Old behaviour kept: /tags/Index is shown, /tags/INDEX is not (bugs-found.json: letter-case-of-addresses).
+            throw new InternalErrorException();
+        }
         $this->set([
             'books' => $this->books,
             'money' => $this->books?->money ?? new Money(),
@@ -389,7 +400,7 @@ abstract class AppController extends Controller
         return $listing;
     }
 
-    private function pageName(): string
+    protected function pageName(): string
     {
         return (string)$this->getRequest()->getParam('action');
     }

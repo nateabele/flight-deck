@@ -35,10 +35,15 @@ final class TagsTable extends BooksTable
         ];
     }
 
-    /** @return array<string, string> id => title for a choice list, with "(None)" first */
+    /**
+     * Old behaviour kept: titles are escaped here and again by the choice list, so "Q&A" is offered
+     * as "Q&amp;A" (bugs-found.json: tag-double-escaped).
+     *
+     * @return array<string, string> id => title for a choice list, with "(None)" first
+     */
     public function choices(): array
     {
-        return ['0' => '(None)'] + $this->find()->orderBy(['title'])->all()->combine('id', 'title')->toArray();
+        return ['0' => '(None)'] + array_map(h(...), $this->find()->orderBy(['title'])->all()->combine('id', 'title')->toArray());
     }
 
     /** @return array<string, array<string, ?string>> every tag by id, for View\Helper\TagHelper */

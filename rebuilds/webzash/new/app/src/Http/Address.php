@@ -39,7 +39,7 @@ final class Address
     /** The address without its query. Two slashes in a row count as one. */
     public static function path(ServerRequest $request): string
     {
-        return (string)preg_replace('~/{2,}~', '/', $request->getUri()->getPath());
+        return (string)preg_replace('~/{2,}~', '/', explode('?', $request->getEnv('REQUEST_URI') ?? $request->getUri()->getPath())[0]);
     }
 
     /** The page of this site a link or form was on; $otherwise when the browser does not say or it was the start page. */

@@ -39,6 +39,7 @@ small, in a commit of its own, and run `./gate.sh --all`. Never change it for on
 A calendar for a date field: load `webroot/js/dates.js` and give the field `'attributes' => $dates->picker($first, $last, after: 'IdOfTheStart')`;
 `data-date-from="IdOfAChoice"` is for forms where the way dates are written is chosen too. A checkbox that switches fields off:
 `'attributes' => ['data-disables' => 'IdOne IdTwo']`.
+A long choice list gets a field to search in: load `webroot/js/find-in-list.js` and give the choice `'class' => 'find-in-list'`.
 
 Read these first, they show every part in use: `TagsController` (list, add, edit, delete),
 `TrialBalanceController` (report, spreadsheets, print), `RegistrationController::forgot` (mail),

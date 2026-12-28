@@ -140,8 +140,8 @@ final class SettingsTable extends BooksTable
     private function coversAllEntries(mixed $end, array $settings): bool
     {
         // A date nobody can read becomes an empty one, which no entry is before.
-        $first = (string)Dates::toSql($settings['fy_start']);
-        $last = (string)Dates::toSql($end);
+        $first = (string)Dates::toSql((string)$settings['fy_start']);
+        $last = (string)Dates::toSql((string)$end);
 
         return TableRegistry::getTableLocator()->get(EntriesTable::class)->find()
             ->where(['OR' => ['date <' => $first, 'date >' => $last]])->count() === 0;

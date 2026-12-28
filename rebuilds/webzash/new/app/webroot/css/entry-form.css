@@ -1,0 +1,15 @@
+.entry-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 18rem)); gap: 0 1.5rem; }
+.entry-foot { max-width: 40rem; margin-top: 1.25rem; }
+
+.entry-lines td { vertical-align: middle; }
+.entry-lines .field { margin: 0; }
+.entry-lines .field.select select[data-side] { min-width: 4.75rem; }
+.entry-lines tr > :nth-child(2) { width: 38%; min-width: 15rem; }
+.entry-lines tr > :nth-child(3), .entry-lines tr > :nth-child(4) { min-width: 9rem; }
+
+/* Worded as links; they act on the form and never send it. */
+.act { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.act.danger { color: var(--bad); }
+.act[data-recalculate] { text-decoration: none; font-size: 1.15rem; }
+.act[data-recalculate]::before { content: "\21bb"; }
+.entry-lines input:disabled { background: #eef1ef; border-color: var(--line); }
