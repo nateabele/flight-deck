@@ -39,7 +39,7 @@ def main():
             with tempfile.NamedTemporaryFile("w", suffix=".php") as t:
                 t.write(text.replace(old, new)); t.flush(); os.chmod(t.name, 0o644)
                 subprocess.run(["docker", "cp", "-q", t.name, dest], check=True)
-            r = subprocess.run([sys.executable, HERE / "../../factory/judge/judge.py", "run", "--app", HERE, "--sessions", a.sessions, "--benches", b, "--quiet"], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, HERE / "../../factory/judge/judge.py", "run", "--app", HERE, "--sessions", a.sessions, "--benches", b, "--quiet", "--first"], capture_output=True, text=True)
             subprocess.run(["docker", "cp", "-q", SRC / file, dest], check=True)
             s = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {"error": r.stderr[-300:]}
             return {"fault": what, "result": "caught" if s.get("unexplained_differences") else "MISSED", "differences": s.get("unexplained_differences"), "error": s.get("error")}
