@@ -1,0 +1,16 @@
+{
+ "project": "wz",
+ "seed": "seed/seed.sql",
+ "token_fields": "^(data\\[_Token\\]|_Token\\[|_csrfToken)",
+ "static": "^/(webzash/(css|js|img|fonts)/|css/|js/|img/|favicon)",
+ "random_columns": [
+  "wzusers.verification_key",
+  "logs.host_ip"
+ ],
+ "random_names": "(?<=\\[Entryitem\\]\\[)\\d{5,}(?=\\])",
+ "password_salt": "lab-salt-3f9a7c1e5b2d8046lab-salt-3f9a7c",
+ "random_mail": [
+  "[?&]k=([0-9a-f]{32,128})",
+  "Password : (\\w{10})(?!\\w)"
+ ]
+}

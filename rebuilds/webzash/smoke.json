@@ -1,0 +1,10 @@
+{"id":"smoke","start":"2026-03-16 09:00:00","kind":"scripted","steps":[
+{"method":"GET","path":"/"},{"method":"GET","path":"/wzusers/login"},
+{"method":"POST","path":"/wzusers/login","form":[["data[Wzuser][username]","admin"],["data[Wzuser][password]","demo1234"]]},
+{"method":"GET","path":"/"},{"method":"GET","path":"/wzusers/account"},
+{"method":"POST","path":"/wzusers/account","form":[["data[Wzuser][wzaccount_id]","1"]]},
+{"method":"GET","path":"/dashboard"},{"method":"GET","path":"/entries"},{"method":"GET","path":"/entries/add/receipt"},{"method":"GET","path":"/entries/addrow/2"},
+{"method":"GET","path":"/reports/trialbalance"},{"method":"GET","path":"/reports/balancesheet"},{"method":"GET","path":"/reports/trialbalance/downloadcsv:true"},
+{"method":"GET","path":"/wzusers/add"},
+{"method":"POST","path":"/wzusers/add","form":[["data[Wzuser][username]","kim"],["data[Wzuser][password]","kimkim"],["data[Wzuser][fullname]","Kim"],["data[Wzuser][email]","kim@example.com"],["data[Wzuser][role]","guest"],["data[Wzuser][status]","1"],["data[Wzuser][email_verified]","0"],["data[Wzuser][admin_verified]","0"],["data[Wzuser][wzaccount_ids]",""],["data[Wzuser][wzaccount_ids][]","1"]]},
+{"method":"GET","path":"/wzusers"},{"method":"GET","path":"/logs"},{"method":"GET","path":"/wzusers/logout"},{"method":"GET","path":"/wzusers/verify?u=kim&k={{mail:0:0}}"},{"method":"GET","path":"/wzusers/login"}]}

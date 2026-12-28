@@ -1,0 +1,17 @@
+# One side of one test bench: a program, its own database, its own mail server.
+# SIDE is old or new; the project name keeps benches apart (see lab.sh).
+services:
+  db:
+    image: mariadb:10.6
+    environment: {MARIADB_ROOT_PASSWORD: root, MARIADB_DATABASE: wzmaster, MARIADB_USER: webzash, MARIADB_PASSWORD: webzash}
+    # In memory and without fsync: the data is thrown away after each session.
+    tmpfs: [/var/lib/mysql]
+    command: [--innodb-flush-log-at-trx-commit=0, --innodb-buffer-pool-size=64M, --innodb-log-file-size=16M, --skip-log-bin, --performance-schema=OFF, --max-connections=60, --skip-name-resolve]
+  mail:
+    image: python:3.12-alpine
+    command: [python, /sink.py]
+    volumes: ["./mail/sink.py:/sink.py:ro", "${BENCH}/mail:/mail"]
+  app:
+    image: webzash-${SIDE}
+    volumes: ["${BENCH}/mail:/mail", "${CLOCK}:/clock"]
+    depends_on: [db, mail]
