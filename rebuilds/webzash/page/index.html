@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Webzash old and new</title>
+<meta name="claude:search" content="Side-by-side test page for a software rebuild. An old accounting program and its modern replacement both run live in the page, linked so one click drives both. Below: a scoreboard of recorded requests that match or differ, old bugs waiting for a keep-or-fix decision, and open questions with answer boxes. White page with a red and a blue line, like a metro map.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111,#f2f3f5);--soft:light-dark(#f1f2f4,#1a1f27);--line:light-dark(#d5d8dd,#333a45);--old:light-dark(#d3211a,#ff6a61);--new:light-dark(#0a55ee,#7aa7ff);--ok:light-dark(#007a44,#3ecf8e);--wait:light-dark(#ffb400,#ffb400);--mute:light-dark(#555c66,#a8b0bc)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+section,header{padding:clamp(24px,4vw,56px) max(4vw,16px)}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;font-weight:800;margin:0 0 12px;max-width:20ch}
+h2{font-size:clamp(25px,3vw,34px);line-height:1.1;font-weight:800;margin:0 0 10px;max-width:30ch}
+h3{font-size:18px;margin:0 0 4px}p{max-width:68ch;margin:0 0 12px}
+a{color:var(--new)}small,.mute{color:var(--mute);font-size:15px}
+button,input,textarea,select{font:inherit;color:inherit}button{min-height:44px;padding:8px 18px;border-radius:22px;border:2px solid var(--ink);background:var(--bg);font-weight:600;cursor:pointer}
+button.main{background:var(--ink);color:var(--bg)}button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--wait);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.side{display:flex;flex-direction:column}
+.name{display:flex;align-items:center;gap:10px;font-weight:800;margin-bottom:8px}
+.name i{width:34px;height:12px;border-radius:6px;background:var(--c)}
+.screen{height:min(74vh,720px);border:4px solid var(--c);border-radius:14px;overflow:hidden;background:#fff center top/cover no-repeat;position:relative}
+.screen>*{height:100%}
+.tabs{display:none}
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:22px;margin:22px 0}
+.nums b{display:block;font-size:44px;line-height:1.05;font-weight:800;font-variant-numeric:tabular-nums}
+.bar{display:grid;grid-template-columns:minmax(120px,240px) 1fr 104px;gap:12px;align-items:center;padding:5px 0}
+.bar span:nth-child(2){height:14px;border-radius:7px;background:var(--soft);overflow:hidden}.bar span i{display:block;height:100%;background:var(--ok);border-radius:7px}.bar span i.part{background:var(--wait)}
+.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums;font-size:15px}
+.soft{background:var(--soft)}
+.item{border-top:1px solid var(--line);padding:16px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px}
+.item .row{margin:0;align-content:start}.item textarea{grid-column:1/-1;width:100%;min-height:64px;padding:10px;border:2px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px}
+.tag{font-size:14px;font-weight:600;padding:2px 10px;border-radius:12px;background:var(--soft)}
+dl{display:grid;grid-template-columns:minmax(120px,220px) 1fr;gap:8px 20px;margin:0}dt{font-weight:800}dd{margin:0}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+pre{background:var(--soft);padding:14px;border-radius:10px;overflow-x:auto;font-size:14px}
+@media(max-width:760px){.pair{grid-template-columns:1fr}.tabs{display:flex}.pair[data-show=old] .side:nth-child(2),.pair[data-show=new] .side:nth-child(1){display:none}.bar{grid-template-columns:1fr 92px}.bar span:nth-child(2){grid-row:2;grid-column:1/-1}.item{grid-template-columns:1fr}dl{grid-template-columns:1fr}dd{margin-bottom:8px}}
+</style></head><body>
+<header>
+<h1 id="headline">Webzash old and new</h1>
+<p id="lead"></p>
+<div class="row"><button class="main" id="start">Start both programs</button>
+<div class="row tabs" id="tabs" style="margin:0"><button data-show="old" aria-pressed="false">Old</button><button data-show="new" aria-pressed="true">New</button></div>
+<label class="row" style="margin:0"><input type="checkbox" id="link" checked style="width:22px;height:22px"> Open every page I visit in both</label>
+<small id="load">Downloads about 45 MB, then runs in this page. Nothing you do here is kept.</small></div>
+<div class="row" id="jumps"></div>
+<div class="pair" id="pair" data-show="new">
+<div class="side" style="--c:var(--old)"><div class="name"><i></i>Old: CakePHP 2.10, PHP 7.4</div><div class="screen" id="old" style="background-image:url(old.jpg)"></div></div>
+<div class="side" style="--c:var(--new)"><div class="name"><i></i>New: CakePHP 5.4, PHP 8.5</div><div class="screen" id="new" style="background-image:url(new.jpg)"></div></div>
+</div>
+<p class="mute" style="margin-top:12px">The company, people and amounts are made up. This in-page copy keeps its data in SQLite so that it needs no server; the scores below come from the real setup on MariaDB.</p>
+</header>
+<section class="soft"><h2 id="scorehead"></h2><p id="scorelead"></p><div class="nums" id="nums"></div><div id="areas"></div><p class="mute" id="stamp"></p></section>
+<section><h2>What I need from you</h2><p>Type here and it is saved on this page, where I can read it. I keep working on the assumption shown until you say otherwise.</p><div id="asks"></div></section>
+<section class="soft"><h2 id="bughead"></h2><p>None is changed without you: the new program keeps each old behaviour so the answers still match. Choose which ones it should fix.</p><div id="bugs"></div></section>
+<section><h2>How far to trust this</h2><dl id="trust"></dl></section>
+<section class="soft"><h2>The factory runs on Linux</h2><p id="factory"></p><div id="steps"></div><details><summary>Run it yourself</summary><pre id="cmd"></pre></details></section>
+<script type="module">
+{
+const $=i=>document.getElementById(i),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const s=await (await fetch('status.json')).json();
+$('headline').textContent=s.headline;$('lead').textContent=s.lead;$('scorehead').textContent=s.score.title;$('scorelead').textContent=s.score.text;$('stamp').textContent=s.stamp;
+for(const [n,t] of s.score.nums){const d=el('div');d.append(el('b','',n),el('span','mute',t));$('nums').append(d)}
+for(const a of s.score.areas){const d=el('div','bar'),b=el('span'),i=el('i',a.ok===a.of?'':'part');i.style.width=100*a.ok/Math.max(1,a.of)+'%';b.append(i);d.append(el('span','',a.name),b,el('span','',a.ok+' / '+a.of));$('areas').append(d)}
+for(const [t,d] of s.trust)$('trust').append(el('dt','',t),el('dd','',d));
+$('factory').textContent=s.factory.text;$('cmd').textContent=s.factory.cmd;
+for(const [t,d] of s.factory.steps){const r=el('div','item'),b=el('div');b.append(el('h3','',t),el('span','',d));r.append(b);$('steps').append(r)}
+$('bughead').textContent=s.bugs.length+' old bugs found so far';
+// Answers live in the page's database; until it loads the boxes are off, so nothing typed is lost.
+const boxes={};
+function item(host,id,title,text,tag,choices){const r=el('div','item'),b=el('div'),c=el('div','row');b.append(el('h3','',title),el('span','',text));if(tag){const t=el('span','tag',tag);t.style.marginLeft='8px';b.append(t)}
+ const btn=choices.map(x=>{const k=el('button','',x);k.setAttribute('aria-pressed','false');k.disabled=true;c.append(k);return k});r.append(b,c);let ta=null;
+ if(host===$('asks')){ta=el('textarea');ta.id='a-'+id;ta.setAttribute('aria-label','Your answer: '+title);ta.disabled=true;ta.placeholder='Loading saved answers';r.append(ta)}
+ host.append(r);boxes[id]={btn,ta,choice:null}}
+for(const a of s.asks)item($('asks'),a.id,a.title,a.text,'',a.choices||[]);
+for(const b of s.bugs)item($('bugs'),'bug-'+b.id,b.title,b.what,b.severity,['Keep as is','Fix it']);
+(async()=>{const db=window.claude?.use?await window.claude.use('db').catch(()=>null):null;
+ if(!db){for(const b of Object.values(boxes))if(b.ta)b.ta.placeholder='Answers cannot be saved in this view. Reply in the chat instead.';return}
+ const col=db.collection('answers');
+ col.onSnapshot(sn=>{for(const d of sn.docs){const b=boxes[d.id],v=d.data();if(!b)continue;b.choice=v.choice??null;b.btn.forEach(k=>k.setAttribute('aria-pressed',String(k.textContent===b.choice)));if(b.ta&&document.activeElement!==b.ta)b.ta.value=v.text??''}});
+ for(const [id,b] of Object.entries(boxes)){const save=()=>db.doc('answers/'+id).set({choice:b.choice,text:b.ta?.value??'',at:new Date().toISOString()});
+  b.btn.forEach(k=>{k.disabled=false;k.onclick=()=>{b.choice=b.choice===k.textContent?null:k.textContent;b.btn.forEach(q=>q.setAttribute('aria-pressed',String(q.textContent===b.choice)));save()}});
+  if(b.ta){let t;b.ta.disabled=false;b.ta.placeholder='Your answer';b.ta.oninput=()=>{clearTimeout(t);t=setTimeout(save,600)}}}})();
+// The two programs.
+const apps={};
+for(const [t,p] of s.jumps){const b=el('button','',t);b.onclick=()=>go(p);$('jumps').append(b)}
+function go(p){if(!apps.new){start(p);return}for(const w of ['old','new'])apps[w].go(p,{by:'link'})}
+async function start(p='/dashboard'){if(apps.new||$('start').disabled)return;$('start').disabled=true;$('start').textContent='Starting';
+ const {mount}=await import('./demo.js');const got={};
+ for(const w of ['old','new']){const box=$(w);box.style.backgroundImage='none';const a=apps[w]=mount(box,{which:w,path:p,autologin:'admin',account:1});
+  // What a person does on one side is repeated on the other, forms included; e.by marks a repeat.
+  a.on('page',e=>{if(!e.by&&$('link').checked)apps[w==='old'?'new':'old']?.repeat(e)})}
+ try{await Promise.all([apps.old.ready,apps.new.ready]);$('start').textContent='Running';$('load').textContent='Signed in as the administrator of Acme & Co. All sample passwords are demo1234.'}
+ catch(e){$('start').disabled=false;$('start').textContent='Try again';$('load').textContent='Could not start: '+e.message;for(const w of ['old','new']){apps[w]?.destroy();delete apps[w]}}}
+$('start').onclick=()=>start();
+$('tabs').onclick=e=>{const w=e.target.dataset.show;if(!w)return;$('pair').dataset.show=w;for(const b of $('tabs').children)b.setAttribute('aria-pressed',String(b===e.target))};
+}
+</script></body></html>

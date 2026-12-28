@@ -1,0 +1,111 @@
+{
+ "headline": "An old accounting program and its rebuild, side by side",
+ "lead": "Webzash is a real open-source program from the CakePHP 2 days: 26,700 lines, double-entry books, no release since 2021. Both versions run in this page. Click in one and the other follows.",
+ "score_title": "{pct}% of the recorded requests give the same answer",
+ "score_text": "A judge sends the same recorded requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. The first screens are done; the rest of the program is being rebuilt now.",
+ "jumps": [
+  [
+   "Dashboard",
+   "/dashboard"
+  ],
+  [
+   "Chart of accounts",
+   "/accounts/show"
+  ],
+  [
+   "Entries",
+   "/entries"
+  ],
+  [
+   "Add a payment",
+   "/entries/add/payment"
+  ],
+  [
+   "Trial balance",
+   "/reports/trialbalance"
+  ],
+  [
+   "Balance sheet",
+   "/reports/balancesheet"
+  ]
+ ],
+ "asks": [
+  {
+   "id": "app",
+   "title": "Is Webzash the right first app?",
+   "text": "I picked it so work could start: it has money, saved records, mail, five user roles and an MIT licence. If you prefer another CakePHP 1.x or 2.x app, name it.",
+   "choices": [
+    "Keep Webzash",
+    "Use another"
+   ]
+  },
+  {
+   "id": "traffic",
+   "title": "Do you know anyone who runs an old CakePHP site and would share its logs?",
+   "text": "The requests so far were played by an agent in a real browser, not by people. They find bugs, but they are not a score you could show a customer.",
+   "choices": []
+  },
+  {
+   "id": "limit",
+   "title": "What may the comparison run cost?",
+   "text": "The brief compares the factory with one plain Claude Code session on the same app. That is paid model use beyond this session, so it waits for a limit from you.",
+   "choices": [
+    "$50",
+    "$200",
+    "$500",
+    "Skip it"
+   ]
+  },
+  {
+   "id": "cli",
+   "title": "May the factory start its own claude processes on the server?",
+   "text": "Until you agree, the builders are agents of this session, handed work by the Linux swarm. Starting claude by itself is what a customer job would need, and it bills your account.",
+   "choices": [
+    "Yes, within the limit above",
+    "Not yet"
+   ]
+  },
+  {
+   "id": "behaviour",
+   "title": "Which old behaviours matter most to you?",
+   "text": "I assume all of them, so every visible word, amount and stored row must match, while the look may change.",
+   "choices": []
+  }
+ ],
+ "trust": [
+  [
+   "Who made the requests",
+   "An agent playing eight different users in a real browser. No real people yet."
+  ],
+  [
+   "The locked exam",
+   "A separate keeper agent took about 30% of the visits at random and encrypted them before any builder started. Builders and I have never seen them. They are played once, at the end."
+  ],
+  [
+   "A known program",
+   "Webzash is public, so the model may have seen its source before. A good result here says less than one on private code."
+  ],
+  [
+   "The $150k and one week",
+   "Not shown yet. There is no customer behind the price, and the week has to be measured on a job with a real owner."
+  ]
+ ],
+ "factory": {
+  "text": "The swarm and landing now run on a plain Linux server, with no Mac and no window. Planning is next.",
+  "cmd": "cd my-project\nbr init\nbr create \"Rebuild the tags screens\" -d \"what to build\" --json\nfd-factory swarm --project . --gate './gate.sh' --cap 3 &\nfd-factory worker next --project . --name builder-1 --wait 100\nfd-factory worker done <task> --project . --summary \"...\"\nfd-factory status --project .",
+  "steps": [
+   [
+    "Swarm and landing: working",
+    "Five dependent tasks, three scripted workers: all five landed. One was sent back by the project's own tests and then fixed. It also came back after being killed in the middle of a landing."
+   ],
+   [
+    "Planning: in progress",
+    "Turning an intent into reviewed plans and then a task list. Until it works, the task list is written by an agent."
+   ],
+   [
+    "Mac app: not rebuilt here",
+    "There is no Mac in this session, so the changes to shared code still need one Mac build before you merge."
+   ]
+  ]
+ }
+}
