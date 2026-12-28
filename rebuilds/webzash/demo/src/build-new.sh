@@ -13,7 +13,7 @@ new() {
       composer require symfony/polyfill-intl-icu:1.33.0 symfony/polyfill-intl-normalizer:1.33.0 --update-no-dev --prefer-dist --ignore-platform-reqs --no-interaction --no-progress -q )
     if [ -f "$NEW/composer.lock" ]; then cp "$NEW/composer.lock" .work/vendor/pinned.lock; fi
   fi
-  copy "$NEW" $a --exclude=./vendor --exclude=./tests --exclude=./bin --exclude=./tmp --exclude=./logs --exclude='.php*' --exclude='*.md' --exclude='./composer.*' --exclude='./.*'
+  copy "$NEW" $a --exclude=./vendor --exclude=./tests --exclude=./bin --exclude=./tmp --exclude=./logs --exclude='.php*' --exclude='*.md' --exclude='./composer.*' --exclude='./.*' --exclude='./*.sh' --exclude=./matched.txt --exclude='./*.xml'
   copy .work/vendor/vendor $a/vendor --exclude='*/tests' --exclude='*/docs' --exclude='*/bake' --exclude='*.md' --exclude='.github' --exclude='*/TestSuite' --exclude='./cakephp/cakephp/templates/bake' --exclude='./bin'
   # What differs in the browser: SQLite behind the name Mysql, and mail kept instead of sent.
   local cake=$a/vendor/cakephp/cakephp/src
