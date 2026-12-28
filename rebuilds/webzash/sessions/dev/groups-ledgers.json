@@ -1,0 +1,838 @@
+{
+ "id": "dev-groups-ledgers",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/cl?id=1"
+  },
+  {
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/add",
+   "form": [
+    [
+     "data[Group][name]",
+     "Coded"
+    ],
+    [
+     "data[Group][code]",
+     "C9"
+    ],
+    [
+     "data[Group][parent_id]",
+     "17"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/add",
+   "form": [
+    [
+     "data[Group][name]",
+     "Coded"
+    ],
+    [
+     "data[Group][code]",
+     "1010"
+    ],
+    [
+     "data[Group][parent_id]",
+     "17"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/add",
+   "form": [
+    [
+     "data[Group][name]",
+     ""
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     " "
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/add",
+   "form": [
+    [
+     "data[Group][name]",
+     "Shops & <b>"
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     "3"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/add",
+   "form": [
+    [
+     "data[Group][name]",
+     "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL"
+    ],
+    [
+     "data[Group][code]",
+     "BANK"
+    ],
+    [
+     "data[Group][parent_id]",
+     "999"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/edit/17"
+  },
+  {
+   "method": "GET",
+   "path": "/groups/edit/3"
+  },
+  {
+   "method": "GET",
+   "path": "/groups/edit/"
+  },
+  {
+   "method": "GET",
+   "path": "/groups/edit/17"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/edit/17",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Banks"
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     "17"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/edit/17"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/edit/17",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Banks & co"
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     "6"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/edit/20"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/edit/20",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Suppliers"
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     "21"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/edit/21"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Moved"
+    ],
+    [
+     "data[Group][code]",
+     "0"
+    ],
+    [
+     "data[Group][parent_id]",
+     "1"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/delete/17",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/delete/20",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/delete/1",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/delete/21",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/delete/21",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "POST",
+   "path": "/groups/delete",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/add",
+   "form": [
+    [
+     "data[Ledger][name]",
+     "Till"
+    ],
+    [
+     "data[Ledger][code]",
+     "1011"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "17"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "100.50"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "a <b>\nline"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/add",
+   "form": [
+    [
+     "data[Ledger][name]",
+     "Till"
+    ],
+    [
+     "data[Ledger][code]",
+     "BANK"
+    ],
+    [
+     "data[Ledger][group_id]",
+     ""
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     ""
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "1.234"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/add",
+   "form": [
+    [
+     "data[Ledger][name]",
+     "Till"
+    ],
+    [
+     "data[Ledger][code]",
+     "BANK"
+    ],
+    [
+     "data[Ledger][group_id]",
+     ""
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     ""
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "-1"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/add",
+   "form": [
+    [
+     "data[Ledger][name]",
+     "Z"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "5"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "1.234"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/add",
+   "form": [
+    [
+     "data[Ledger][name]",
+     "Zürich"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "5"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     ""
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/edit/999"
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/edit/6"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/edit/6",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Plain"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "18"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "2000.5"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/edit/1"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/edit/1",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Savings Bank"
+    ],
+    [
+     "data[Ledger][code]",
+     "1010"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "17"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "X"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     ""
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     ""
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/delete/1",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "POST",
+   "path": "/ledgers/delete/21",
+   "form": []
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/delete/1"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   }
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/cl?id=6"
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/cl"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/groups/add"
+  },
+  {
+   "method": "GET",
+   "path": "/groups/edit/17"
+  }
+ ]
+}
