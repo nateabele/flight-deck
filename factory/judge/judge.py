@@ -251,6 +251,8 @@ class Answer:
 
 # ---------------------------------------------------------------- comparing
 
+IPV4 = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
+
 class Pairs:
     """Random values (mailed keys, password hashes) can never be equal on two sides. Where the app's
     judge.json says a value is random, the two are paired once, one to one, and must then
@@ -259,7 +261,9 @@ class Pairs:
     def same(self, a, b, may_bind=False):
         if a in self.ab or b in self.ba: return self.ab.get(a) == b and self.ba.get(b) == a
         if a == b: return True
-        if may_bind and a and b and len(a) == len(b): self.ab[a], self.ba[b] = b, a; return True
+        # Addresses are the one random value whose length says nothing: Docker hands each bench
+        # whichever networks are free, so one side's may be 192.168.0.1 and the other's 192.168.16.1.
+        if may_bind and a and b and (len(a) == len(b) or IPV4.fullmatch(a) and IPV4.fullmatch(b)): self.ab[a], self.ba[b] = b, a; return True
         return False
     def swap(self, s):
         """The old side's text as the new side would say it."""
