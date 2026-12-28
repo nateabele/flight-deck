@@ -1,0 +1,4 @@
+# Added by lab.sh when NEW_DIR is set: the new program from a working copy instead of the image.
+services:
+  app:
+    volumes: ["${NEW_DIR}:/app:ro"]

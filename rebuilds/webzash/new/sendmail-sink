@@ -1,0 +1,4 @@
+#!/bin/sh
+# PHP's mail() hands the message here instead of to a mail server.
+unset LD_PRELOAD
+f=$(mktemp /mail/sendmail.XXXXXXXX) && cat > "$f.part" && mv "$f.part" "$f.eml"; rm -f "$f"
