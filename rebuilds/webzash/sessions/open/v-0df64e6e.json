@@ -1,0 +1,247 @@
+{
+ "id": "v-0df64e6e",
+ "kind": "agent-played",
+ "user": "gus",
+ "start": "2026-03-14 20:57:00",
+ "steps": [
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 19,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Wzuser][email]",
+     "gus@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 13,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Blue Loan 28"
+    ],
+    [
+     "data[Wzuser][email]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Union Trading"
+    ],
+    [
+     "data[Wzuser][email]",
+     "garden82@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "abc"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/entrytypes/delete/6"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/edit/999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/delete/2"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 168,
+   "method": "GET",
+   "path": "/ledgers/edit"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/entries/edit/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/printpreview/999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}

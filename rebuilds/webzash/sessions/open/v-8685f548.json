@@ -1,0 +1,512 @@
+{
+ "id": "v-8685f548",
+ "kind": "agent-played",
+ "user": "alan",
+ "start": "2026-03-30 13:13:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1445,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/salesinv",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=21",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/salesinv",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/salesinv",
+   "referer": "/entries/add/salesinv",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "35602"
+    ],
+    [
+     "data[Entry][date]",
+     "19-Feb-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "3721.77"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "21"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "3721.77"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Stationery <A4 paper>"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/salesinv"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Rent"
+    ],
+    [
+     "data[Wzuser][email]",
+     ""
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Rent"
+    ],
+    [
+     "data[Wzuser][email]",
+     ""
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 58,
+   "method": "GET",
+   "path": "/entries/edit/receipt/999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/edit/1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "dt": 596,
+   "method": "GET",
+   "path": "/entrytypes/delete/6"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/entries/download/999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/edit/999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/resetpass"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/edit/4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Union Insurance 84"
+    ],
+    [
+     "data[Wzuser][email]",
+     "blue92@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/search/index",
+   "referer": "/search/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "0"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     ""
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "2"
+    ],
+    [
+     "data[Search][narration]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    36,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:2/narration:",
+   "referer": "/search/index"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/entries/view/receipt/14",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:2/narration:"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:2/narration:",
+   "referer": "/search/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:2/narration:"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:2/narration:"
+  }
+ ]
+}

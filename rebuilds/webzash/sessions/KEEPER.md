@@ -8,10 +8,10 @@ the seeds were not kept, so nobody can play a visit again from the code.
 
 | | sessions | requests |
 |---|---|---|
-| open (`open/*.json`) | 175 | 5470 |
-| hidden (`hidden.enc`) | 75 | 2381 |
+| open (`open/*.json`) | 222 | 6963 |
+| hidden (`hidden.enc`) | 95 | 3028 |
 
-SHA-256 of `hidden.enc`: `5f982181be465c56417cf766892a4f83d4bddaff0f3c5b81ee4422086ebed90c`
+SHA-256 of `hidden.enc`: `5e7d79248b7baa0c34c7f45b91a833b6a1f394d3df48a1fcf81395f3d4792882`
 
 Every session here was replayed old against old and gave 0 differences before the split.
 
@@ -21,23 +21,23 @@ A session counts for each controller it sent a request to. A request that was re
 
 | controller | open sessions | open requests | hidden sessions | hidden requests |
 |---|---|---|---|---|
-| accounts | 65 | 174 | 30 | 84 |
-| admin | 72 | 125 | 32 | 55 |
-| dashboard | 175 | 632 | 75 | 294 |
-| entries | 116 | 927 | 54 | 376 |
-| entrytypes | 36 | 151 | 17 | 78 |
-| groups | 28 | 84 | 16 | 53 |
-| help | 7 | 11 | 5 | 5 |
-| ledgers | 89 | 416 | 36 | 165 |
-| logs | 14 | 26 | 14 | 26 |
-| reports | 78 | 430 | 23 | 138 |
-| search | 28 | 135 | 8 | 39 |
-| settings | 61 | 277 | 27 | 108 |
-| tags | 26 | 113 | 15 | 79 |
-| wzaccounts | 33 | 131 | 15 | 81 |
-| wzsettings | 13 | 44 | 9 | 24 |
-| wzsetups | 5 | 5 | 6 | 7 |
-| wzusers | 175 | 1788 | 75 | 768 |
+| accounts | 92 | 279 | 42 | 123 |
+| admin | 86 | 141 | 41 | 70 |
+| dashboard | 222 | 854 | 95 | 399 |
+| entries | 148 | 1144 | 70 | 459 |
+| entrytypes | 48 | 200 | 20 | 87 |
+| groups | 48 | 139 | 24 | 86 |
+| help | 9 | 13 | 6 | 6 |
+| ledgers | 119 | 519 | 49 | 236 |
+| logs | 24 | 37 | 15 | 27 |
+| reports | 98 | 490 | 34 | 182 |
+| search | 36 | 158 | 9 | 40 |
+| settings | 73 | 305 | 30 | 119 |
+| tags | 40 | 179 | 22 | 97 |
+| wzaccounts | 52 | 219 | 22 | 97 |
+| wzsettings | 19 | 52 | 12 | 34 |
+| wzsetups | 6 | 6 | 6 | 7 |
+| wzusers | 222 | 2226 | 95 | 958 |
 
 Not covered: a fresh install (`wzsetups` is only visited when already installed), Postgres, third-party
 login, and what happens inside a page's own scripts beyond the requests they send.

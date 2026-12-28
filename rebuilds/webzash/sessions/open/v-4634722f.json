@@ -1,0 +1,179 @@
+{
+ "id": "v-4634722f",
+ "kind": "agent-played",
+ "user": "alan",
+ "start": "2026-03-10 20:46:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "receipt"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:receipt",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:receipt/page:3",
+   "referer": "/entries/index/show:receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/view/receipt/76",
+   "referer": "/entries/index/show:receipt/page:3"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entries/printpreview/76",
+   "referer": "/entries/view/receipt/76"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/entries/email/76",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/view/receipt/76",
+   "form": [
+    [
+     "data[email]",
+     "client@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:receipt/page:3",
+   "referer": "/entries/index/show:receipt"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/entries/view/receipt/46",
+   "referer": "/entries/index/show:receipt/page:3"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/entries/printpreview/46",
+   "referer": "/entries/view/receipt/46"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/view/receipt/46"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/view/receipt/46"
+  }
+ ]
+}

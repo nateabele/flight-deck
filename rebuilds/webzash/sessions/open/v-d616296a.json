@@ -1,0 +1,437 @@
+{
+ "id": "v-d616296a",
+ "kind": "agent-played",
+ "user": "alan",
+ "start": "2025-10-08 12:24:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 124,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Union Services"
+    ],
+    [
+     "data[Ledger][code]",
+     "1010"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "1"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "216.5"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Fuel and tolls"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Union Supplies 21"
+    ],
+    [
+     "data[Ledger][code]",
+     "X326"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "12"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "1359"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Paid \"in full\""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/add",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Blue Trading"
+    ],
+    [
+     "data[Ledger][code]",
+     ""
+    ],
+    [
+     "data[Ledger][group_id]",
+     "17"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "3735.92"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Café supplies für März"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/add"
+  },
+  {
+   "dt": 84,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 7,
+   "method": "POST",
+   "path": "/ledgers/delete/23",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    3
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 19,
+   "method": "POST",
+   "path": "/ledgers/delete/1",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    3
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/groups/add",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/groups/add",
+   "referer": "/groups/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Group][name]",
+     "Silver Insurance 78"
+    ],
+    [
+     "data[Group][code]",
+     ""
+    ],
+    [
+     "data[Group][parent_id]",
+     "7"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/add"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/groups/delete/22",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    23,
+    13
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/groups/delete/18",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    26,
+    5
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/accounts/show"
+  }
+ ]
+}

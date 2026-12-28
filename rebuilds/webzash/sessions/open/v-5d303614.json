@@ -1,0 +1,435 @@
+{
+ "id": "v-5d303614",
+ "kind": "agent-played",
+ "user": "dora",
+ "start": "2026-03-26 07:32:00",
+ "steps": [
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 61,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=3",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/memo",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=12",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/memo",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/entries/add/memo",
+   "referer": "/entries/add/memo",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "24-Jul-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "3"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "4330.00"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "12"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "4330"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Invoice 2026/118"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/memo"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/addrow/5",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=19",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=6",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "referer": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "18-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "19"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "9877.48"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "6"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1014"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "8863.48"
+    ],
+    [
+     "data[Entryitem][5546442890][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][5546442890][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Refund — order 5521"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/journal"
+  },
+  {
+   "dt": 180,
+   "method": "GET",
+   "path": "/entries/download/1e3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:1e3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/entries/index/show:1e3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/groups/edit/1e3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "dt": 1441,
+   "method": "GET",
+   "path": "/entries/index/sort:nosuch/direction:asc"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index/sort:nosuch/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index/sort:nosuch/direction:asc"
+  }
+ ]
+}

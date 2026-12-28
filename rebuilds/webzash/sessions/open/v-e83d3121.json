@@ -1,0 +1,214 @@
+{
+ "id": "v-e83d3121",
+ "kind": "agent-played",
+ "user": "alan",
+ "start": "2026-05-04 10:49:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 175,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/entries/view/receipt/151",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entries/printpreview/151",
+   "referer": "/entries/view/receipt/151"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/search"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/search",
+   "referer": "/search",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "3"
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "5"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "0"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     ""
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     "07-Feb-2026"
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][narration]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:3%2C5/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:07-Feb-2026/tag_ids:0/narration:",
+   "referer": "/search"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:3%2C5/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:07-Feb-2026/tag_ids:0/narration:/page:3",
+   "referer": "/search/index/search:1/ledger_ids:3%2C5/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:07-Feb-2026/tag_ids:0/narration:"
+  },
+  {
+   "dt": 110,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/search/index/search:1/ledger_ids:3%2C5/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:07-Feb-2026/tag_ids:0/narration:/page:3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/search/index/search:1/ledger_ids:3%2C5/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:07-Feb-2026/tag_ids:0/narration:/page:3"
+  }
+ ]
+}

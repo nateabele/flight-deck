@@ -1,0 +1,627 @@
+{
+ "id": "v-63ce91a1",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-29 21:34:00",
+ "steps": [
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/entries/index/page:6",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/receipt/105",
+   "referer": "/entries/index/page:6"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/receipt/105",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/receipt/105",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/entries/edit/receipt/105",
+   "referer": "/entries/edit/receipt/105",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entry][number]",
+     "23"
+    ],
+    [
+     "data[Entry][date]",
+     "05-Nov-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1,250.00"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "3145.81"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/receipt/105",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/receipt/105",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/edit/receipt/105",
+   "referer": "/entries/edit/receipt/105",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "5300"
+    ],
+    [
+     "data[Entry][date]",
+     "05-Nov-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1,250.00"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "3145.81"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=13",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/receipt/105",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/receipt/105",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/receipt/105"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/printer",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "0.00"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     ""
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     "0.000"
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/help/index",
+   "referer": "/settings/printer"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/help/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    28,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:4",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 162,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:4",
+   "referer": "/reports/reconciliation/ledgerid:4",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "362"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     "15-Apr-2025"
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "333"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "328"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][3][id]",
+     "256"
+    ],
+    [
+     "data[ReportRec][3][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][4][id]",
+     "241"
+    ],
+    [
+     "data[ReportRec][4][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][5][id]",
+     "140"
+    ],
+    [
+     "data[ReportRec][5][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][6][id]",
+     "111"
+    ],
+    [
+     "data[ReportRec][6][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][7][id]",
+     "104"
+    ],
+    [
+     "data[ReportRec][7][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][8][id]",
+     "77"
+    ],
+    [
+     "data[ReportRec][8][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][9][id]",
+     "33"
+    ],
+    [
+     "data[ReportRec][9][recdate]",
+     "tomorrow"
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    30,
+    1
+   ]
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard",
+   "referer": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/dashboard"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/entries/index/tag:1",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/entries/printpreview/119",
+   "referer": "/entries/index/tag:1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index/tag:1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index/tag:1"
+  }
+ ]
+}

@@ -1,0 +1,719 @@
+{
+ "id": "v-5854ec30",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-04-02 16:48:00",
+ "steps": [
+  {
+   "dt": 82,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1404,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/edit/6"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "a/b\\c"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Oak Tools 75"
+    ],
+    [
+     "data[Entrytype][description]",
+     "O'Brien & Sons, part payment"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "R-"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "2"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "delta83"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Garden Deposit"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "3"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "6"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "99"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "summit1"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Prime Deposit"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Paid \"in full\""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "3"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "R-"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "1"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "summit1"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Prime Deposit"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Paid \"in full\""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1111111111111111111"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "R-"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "1"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "garden73"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Garden Travel"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Café supplies für März"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "-1"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "harbour87"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Coral Trading 76"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "7"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/edit/6"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "silver36"
+    ],
+    [
+     "data[Entrytype][name]",
+     "%d %s"
+    ],
+    [
+     "data[Entrytype][description]",
+     "नमस्ते payment"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "7"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/edit/6"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 129,
+   "method": "POST",
+   "path": "/entrytypes/edit/6",
+   "referer": "/entrytypes/edit/6",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "garden51"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Union Deposit 54"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Correction of wrong posting"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "3"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/edit/6"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/backup",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/wzusers/edit/3",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 77,
+   "method": "POST",
+   "path": "/wzusers/edit/3",
+   "referer": "/wzusers/edit/3",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Alan Person"
+    ],
+    [
+     "data[Wzuser][email]",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "accountant"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "1"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/edit/3"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/edit/3",
+   "referer": "/wzusers/edit/3",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "oak86"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Alan Person"
+    ],
+    [
+     "data[Wzuser][email]",
+     "alan@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "accountant"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "1"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    26,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/edit/3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 163,
+   "method": "GET",
+   "path": "/entrytypes/delete/6"
+  },
+  {
+   "dt": 157,
+   "method": "GET",
+   "path": "/ledgers/cl?id=999"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/delete/1",
+   "referer": "/wzusers/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/index"
+  }
+ ]
+}

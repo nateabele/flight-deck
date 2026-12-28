@@ -1,0 +1,392 @@
+{
+ "id": "v-d179ffae",
+ "kind": "agent-played",
+ "user": "alan",
+ "start": "2026-03-08 13:09:00",
+ "steps": [
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 83,
+   "method": "GET",
+   "path": "/tags/edit/3",
+   "referer": "/tags/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/tags/edit/3",
+   "referer": "/tags/edit/3",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Tag][title]",
+     "Star Repairs"
+    ],
+    [
+     "data[Tag][color]",
+     "ffffff"
+    ],
+    [
+     "data[Tag][background]",
+     "c62828"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index",
+   "referer": "/tags/edit/3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/21"
+  },
+  {
+   "dt": 19,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Silver Sales"
+    ],
+    [
+     "data[Ledger][code]",
+     "X9483"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "5"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     ""
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Fuel and tolls"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Star Fees"
+    ],
+    [
+     "data[Ledger][code]",
+     "C1558"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "14"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "6261.28"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "  spaces around  "
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Harbour Repairs"
+    ],
+    [
+     "data[Ledger][code]",
+     "A6044"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "10"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "277.5"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "  spaces around  "
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 56,
+   "method": "GET",
+   "path": "/ledgers/edit/21",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/21",
+   "referer": "/ledgers/edit/21",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "North Services"
+    ],
+    [
+     "data[Ledger][code]",
+     "C5446"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "9"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "99"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "2064"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "O'Brien & Sons, part payment"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/ledgers/edit/21"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/ledgers/edit/21"
+  }
+ ]
+}

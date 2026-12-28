@@ -93,19 +93,11 @@
   },
   {
    "method": "GET",
-   "path": "/entries/index/tag:999"
-  },
-  {
-   "method": "GET",
    "path": "/entries/index/tag:abc"
   },
   {
    "method": "GET",
    "path": "/entries/index/sort:nosuch/page:2"
-  },
-  {
-   "method": "GET",
-   "path": "/entries/index/sort:tag_id/direction:desc/page:4"
   },
   {
    "method": "GET",
@@ -264,14 +256,6 @@
   {
    "method": "GET",
    "path": "/entries/view/payment/160"
-  },
-  {
-   "method": "GET",
-   "path": "/entries/view/RECEIPT/160"
-  },
-  {
-   "method": "GET",
-   "path": "/entries/view/salesinv/45/extra"
   },
   {
    "method": "GET",

@@ -1,0 +1,1355 @@
+[
+ {
+  "id": "dev-users-admin",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index/sort:role/direction:desc/limit:3"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index/sort:Wzuser.email/limit:3/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index/page:9"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "anna"
+     ],
+     [
+      "data[Wzuser][password]",
+      "secret1"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "anna@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "1"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "berta"
+     ],
+     [
+      "data[Wzuser][password]",
+      "abc"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "berta@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "anna"
+     ],
+     [
+      "data[Wzuser][password]",
+      "secret1"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "ANNA@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      ""
+     ],
+     [
+      "data[Wzuser][password]",
+      "   "
+     ],
+     [
+      "data[Wzuser][fullname]",
+      ""
+     ],
+     [
+      "data[Wzuser][email]",
+      "not a mail"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "0"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "Ünal <b>&\""
+     ],
+     [
+      "data[Wzuser][password]",
+      "éé"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "Ü & <i>Co</i>"
+     ],
+     [
+      "data[Wzuser][email]",
+      "ünal@exämple.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][role]",
+      "guest"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "0"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "stale"
+     ],
+     [
+      "data[Wzuser][password]",
+      "secret1"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "stale@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "99"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "some"
+     ],
+     [
+      "data[Wzuser][password]",
+      "secret1"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "some@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "99"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "2"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "long"
+     ],
+     [
+      "data[Wzuser][password]",
+      "secret1"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "long@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "000000000001"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     ],
+     [
+      "data[Wzuser][password]",
+      "secret1"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     ],
+     [
+      "data[Wzuser][email]",
+      "long2@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "2"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "x"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "king"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "-1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "word"
+     ],
+     [
+      "data[Wzuser][password]",
+      "secret1"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "word@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "abc"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev-users-edit",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit/77"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit/abc"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit/3"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/edit/3",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "Alan B"
+     ],
+     [
+      "data[Wzuser][email]",
+      "alan@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "accountant"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit/3"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/edit/3",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      " "
+     ],
+     [
+      "data[Wzuser][email]",
+      ""
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/edit/3",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "alan@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit/3"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/edit/3",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "alan@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "0"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit/3"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/edit/3",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "alan@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "99"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit/3"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/edit/1"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/edit/1",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "admin@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "guest"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/edit/4",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "dora2"
+     ],
+     [
+      "data[Wzuser][fullname]",
+      "New Person"
+     ],
+     [
+      "data[Wzuser][email]",
+      "dora@example.org"
+     ],
+     [
+      "data[Wzuser][status]",
+      "1"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][email_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "0"
+     ],
+     [
+      "data[Wzuser][admin_verified]",
+      "1"
+     ],
+     [
+      "data[Wzuser][role]",
+      "manager"
+     ],
+     [
+      "data[Wzuser][wzaccount_ids]",
+      ""
+     ],
+     [
+      "data[Wzuser][wzaccount_ids][]",
+      "1"
+     ]
+    ],
+    "token": "bad"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev-users-delete",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/delete/1",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/delete/7",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/delete/7",
+    "form": [],
+    "token_from": [
+     4,
+     6
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/delete/3",
+    "form": []
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/delete/3"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/delete",
+    "form": []
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/delete/5",
+    "form": [],
+    "token": "none"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   }
+  ]
+ },
+ {
+  "id": "dev-users-password",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/resetpass"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/resetpass/userid:44"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/resetpass/userid:3"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/resetpass/userid:3",
+    "form": [
+     [
+      "data[Wzuser][new_password]",
+      "abc"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/resetpass/userid:3",
+    "form": [
+     [
+      "data[Wzuser][new_password]",
+      "nöw <1>&"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "nöw <1>&"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add"
+   }
+  ]
+ },
+ {
+  "id": "dev-users-refused",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/add",
+    "referer": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/add",
+    "form": []
+   }
+  ]
+ }
+]
