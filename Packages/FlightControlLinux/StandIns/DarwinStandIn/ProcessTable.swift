@@ -15,6 +15,9 @@ public struct darwin_proc {
 public struct darwin_eproc {
     public var e_ppid: pid_t = 0
     public var e_pgid: pid_t = 0
+    /// A C struct is as long as its place in an array, and callers rely on that: they offer room for one by its
+    /// stride. Swift counts no padding at the end, and `sysctl` then wrote 4 bytes past the caller's variable.
+    private var padding: Int32 = 0
 }
 public struct kinfo_proc {
     public var kp_proc = darwin_proc()
@@ -158,12 +161,15 @@ public struct pipe_info {
     public var pipe_handle: UInt64 = 0
     public var pipe_peerhandle: UInt64 = 0
     public var pipe_status: Int32 = 0
+    private var padding: Int32 = 0
 }
 public struct pipe_fdinfo {
     public var pipeinfo = pipe_info()
     public init() {}
 }
-public let PROC_PIDLISTFDS: Int32 = 1, PROC_PIDVNODEPATHINFO: Int32 = 9, PROC_PIDFDPIPEINFO: Int32 = 6
+public let PROC_PIDLISTFDS: Int32 = 1, PROC_PIDVNODEPATHINFO: Int32 = 9, PROC_PIDFDPIPEINFO: Int32 = 6, PROC_PIDTBSDINFO: Int32 = 3
+/// Only the parent, which is what is read of it.
+public struct proc_bsdinfo { public var pbi_ppid: UInt32 = 0; public init() {} }
 public let PROX_FDTYPE_VNODE: Int32 = 1, PROX_FDTYPE_PIPE: Int32 = 6
 
 public func proc_pidinfo(_ pid: pid_t, _ what: Int32, _ argument: UInt64, _ buffer: UnsafeMutableRawPointer?, _ size: Int32) -> Int32 {
@@ -185,6 +191,12 @@ public func proc_pidinfo(_ pid: pid_t, _ what: Int32, _ argument: UInt64, _ buff
         let fitting = found.prefix(Int(size) / stride)
         for (i, info) in fitting.enumerated() { buffer.storeBytes(of: info, toByteOffset: i * stride, as: proc_fdinfo.self) }
         return Int32(fitting.count * stride)
+    case PROC_PIDTBSDINFO:
+        guard let buffer, Int(size) >= MemoryLayout<proc_bsdinfo>.size, let found = information(pid) else { return 0 }
+        var info = proc_bsdinfo()
+        info.pbi_ppid = UInt32(bitPattern: found.kp_eproc.e_ppid)
+        buffer.copyMemory(from: &info, byteCount: MemoryLayout<proc_bsdinfo>.size)
+        return size
     case PROC_PIDVNODEPATHINFO:
         guard let buffer, Int(size) >= MemoryLayout<proc_vnodepathinfo>.size, let folder = link("/proc/\(pid)/cwd") else { return 0 }
         var info = proc_vnodepathinfo()
