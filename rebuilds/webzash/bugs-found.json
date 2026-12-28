@@ -691,5 +691,23 @@
     "what_happens": "The totals in the last row are 0.00: they are added as floating numbers and written with 14 digits. From a trillion on, cents are rounded.",
     "what_you_would_expect": "The exact total.",
     "severity": "medium"
+  },
+  {
+    "id": "reconile",
+    "title": "The reconciliation button says \"Reconile\"",
+    "where": "View/Reports/reconciliation.ctp",
+    "steps": "Reports, Reconciliation, choose a ledger.",
+    "what_happens": "The button below the list says Reconile.",
+    "what_you_would_expect": "Reconcile.",
+    "severity": "low"
+  },
+  {
+    "id": "changes-wait-for-next-sign-in",
+    "title": "A disabled, demoted or deleted user keeps working until they sign out",
+    "where": "Controller/WebzashAppController.php, beforeFilter and isAuthorized (the person is only read at sign-in)",
+    "steps": "Sign in as gus in one browser. As admin in another browser, disable gus, change his password, or delete him. Go on working in the first browser.",
+    "what_happens": "Every page goes on as before with the old role, for as long as the session lives. A deleted user is only noticed on the profile and password pages.",
+    "what_you_would_expect": "Losing access takes effect at the next click.",
+    "severity": "high"
   }
 ]

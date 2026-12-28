@@ -2,7 +2,7 @@
  "headline": "An old accounting program and its rebuild, side by side",
  "lead": "Webzash is a real open-source program from the CakePHP 2 days: 26,700 lines, double-entry books, no release since 2021. Both versions run in this page. Click in one and the other follows.",
  "score_title": "{pct}% of the recorded requests give the same answer",
- "score_text": "A judge sends the same recorded requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. Most of what is left sits in three screens that are not finished: ledger statements, reconciliation and entry types.",
+ "score_text": "A judge sends the same recorded requests to both programs and compares every page, redirect, download, stored row and mail. The old program is always right. All 18 areas are built. These are the recordings the builders could see, so this is not the exam: the locked recordings have not been played yet. Builders are now comparing old and new code line by line for cases no recording reaches.",
  "jumps": [
   [
    "Dashboard",
@@ -96,7 +96,7 @@
   "steps": [
    [
     "Swarm and landing: working, with crashes",
-    "Five builders work side by side and every piece is tested before it joins the rest. The program has crashed twice on this job. It carries on where it stopped, and now restarts by itself; the first crash cost 18 idle minutes. The cause is being looked for."
+    "Five builders worked side by side and every piece was tested before it joined the rest. The program crashed twice on this job, once with 18 idle minutes. The cause is known: it left pipes open until it ran out of room. It is restarted in time until the fix is in."
    ],
    [
     "Planning: runs, not used on this job",
