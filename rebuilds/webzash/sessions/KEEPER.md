@@ -15,6 +15,10 @@ SHA-256 of `hidden.enc`: `5e7d79248b7baa0c34c7f45b91a833b6a1f394d3df48a1fcf81395
 
 Every session here was replayed old against old and gave 0 differences before the split.
 
+The judge when the set was locked: `factory/judge/judge.py` 7a9a71d16ba555673ac261bc84be4c98dac6b896866200718a0658b65b5741ad, `judge.json` c2ea77106c813a6ca3eaece7c6b48f58e673393f3022195800598db96e1f4164.
+The keeper compares both with these before the exam and names every change since, and every rule in `explained.json`.
+The open sessions catch all 18 faults that `planted.py` puts into a copy of the old program.
+
 ## Coverage by controller
 
 A session counts for each controller it sent a request to. A request that was refused counts too.
