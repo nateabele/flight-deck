@@ -5,6 +5,23 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Found by running Flight Control on Linux (2026-12-28)
+Read in the shared code and seen in `fd-factory`, which works around both. Not tried on a Mac.
+- **Later work can go before a task that a landing sent back.** The lane's hold ends when the landing goes to `fixing`
+  (`LandingRun.holdsClaims`), and the reopened task waits for a fresh graph (`SwarmServiceLanes.codeUnread`). An independent
+  task of a later wave has no such wait, so with a cap of 1 it takes the only slot and the fix comes after it. Several agents
+  in one lane are meant, and the file locks are for that. Let the landing's `fixes` go first in the controller's order.
+- **`br graph --all` 0.7.6 leaves out edges to closed tasks.** `GraphReader` reads the edges from it alone, so
+  `LaneVisibility` may not see that a task builds on code which is closed in another lane, and may start it there too early.
+  `Factory.addClosedNeeds` reads the missing edges from `br show`.
+- **A command that leaves something behind seems to hang on Linux.** Foundation there reports the end of a process only when all
+  its descendants have ended (tried: `sleep 100 &` in a killed shell, reported after 100 s). A git that starts `gc` in the
+  background would keep `FlywheelProcessRunner` waiting, and past 60 s its command counts as timed out though it did its work.
+  Not seen in a real run yet.
+- **`fd-factory` grows slowly on Linux.** About 5 MB a minute with the task graph read again every second, which is far more often
+  than a real swarm does. The likely cause is that Foundation keeps the `Process` objects (see ARCHITECTURE.md, "Pipes must be
+  closed by hand"). A restart frees it, and the swarm goes on from its state. A run of many days should be watched.
+
 ## Phone lag while this Mac is busy: what is left (2026-12-23)
 A phone file open took about 10 s. On 2026-12-23 08:41-08:44, load reached 63 on 18 cores and local requests took 3-15 s, not 10 ms.
 macOS caps every Flight Deck thread at priority 28 when the app is not in front, and command-line work runs at 31. Phone file and

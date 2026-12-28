@@ -5547,6 +5547,54 @@ After a restart:
 2 · running tests", and whether it needs the person. `flightdeck landing status`, `log` and `retry` give the
 same in a terminal.
 
+## Flight Control on Linux (`Packages/FlightControlLinux/`, `fd-factory`)
+
+`fd-factory` runs an intent through the planning rounds, the task graph, the swarm and the landings on a Linux server,
+with no Mac and no window. It is the app's own code: the package links to `Sources/IntakeKit`, the swarm, lanes, landing
+and lock folders of `Sources/FlightDeck/FlightControl/`, and the few files of FleetKit that they use. It is a standalone
+SwiftPM package and is never in the Xcode project. `scripts/test-flight-control-linux.sh` builds and tests it.
+
+**What replaces the Mac.** `StandIns/` has small modules with Apple's names (CryptoKit, OSLog, SQLite3, Darwin's process
+table and others), so the shared files keep their imports. `Sources/FlightDeck/Linux/` has what the app is around the
+swarm: `Factory` is the loop, `FactoryHost` the swarm's agents, `FactoryIntegrator` who settles a conflict. Views and
+tabs stay out by the exclude list in `Package.swift`, or by `#if canImport(AppKit)` in a shared file.
+A new AppKit import in a shared folder breaks this build: guard it, or add the file to that list.
+
+**One lane for each worker.** A lane is a real swarm with a cap of 1, its own branch and its own worktree. The factory
+makes up an intake id for it, and gives it one task at a time. A paused swarm without tasks (`Factory.anchor`) holds the
+main checkout, so every worker's swarm gets a branch. A task is one wave, so `LandingService` lands each task by itself:
+it merges the branch with main in the landing folder, runs the project's gate command there, and moves main only when
+that passes. Work that fails is sent back: the task is open again, in the same lane.
+- A lane gets no new task before its last one is on main. A next task would take the slot that work which is sent back
+  needs, and two workers would be in one folder.
+- Landings go one after another. So that nobody waits for somebody else's, the factory makes one more lane when none is
+  free, up to twice the cap. The cap is how many tasks are worked on at once.
+- `br graph --all` (0.7.6) leaves out edges to closed tasks, and only those say which lane has the code that a task builds
+  on. `Factory.addClosedNeeds` reads them from `br show`.
+
+**Who does the work.** `--launcher mailbox`, the default, starts no agent. A job is a file that moves from `open/` to
+`taken/`, `finished/` and `archive/` by rename, so two workers never get the same one and a kill leaves a whole job.
+`worker next` takes one and prints it, `worker done|fail|heartbeat` answers, and `worker run --exec CMD` does all of it in a
+loop. A task that was sent back is kept 60 s for the worker that did it. Planning turns go the same way: `MailboxSeats`
+is a `CommandRunner` that takes the `claude` command which `HeadlessCommand` builds, posts it as a job, and answers in
+claude's stream format, so `RoundExecutor` is unchanged. `--launcher cli` starts `claude` or `codex` itself. Nothing on
+Linux confines them as `sandbox-exec` does, so it needs `--unconfined`.
+
+**State** is in `~/.local/state/fd-factory/<project>`: the app's swarm, landing, lock and log files, `factory.json`, and
+`factory.log` in plain words. One process works on a project (`lock`). It can be killed at any time, also during a
+landing, and goes on when it is started again. What `worker done` says of seconds, tokens and dollars is a `cost` line in
+the swarm log, next to the times that `TaskActuals` reads.
+
+**Pipes must be closed by hand.** Foundation on Linux keeps a finished `Process`, and its pipes, alive for as long as the
+thread that started it. Near 1,350 open descriptors `Process.run` crashes the whole program. A runner that a running swarm uses
+closes the pipe when it has read it (`DescriptorTests`), and never leaves that to deinit. Foundation there also calls a
+process ended only when everything that it started has ended: a command that leaves something behind seems to run on until then.
+
+**Known differences.** The gate command runs in `sh`. bash 5 and dash end a script by its own `trap "kill 0" EXIT`, where
+macOS's bash 3.2 keeps its result: such a gate reads as failed on Linux, never as passed. The release build of the FlightDeck target is not optimized
+(`-Onone`), because Swift 6.3.3's optimizer crashes on `SwarmService.chooseLane`. `Tests/fails-on-linux.txt` names each of
+the app's tests that cannot pass there, with why.
+
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 
 A provider is a folder with `provider.toml`. P3 core is the loader, trust, sandbox, checker and

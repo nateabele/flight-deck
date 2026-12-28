@@ -88,6 +88,12 @@ FD_INFRA_LIVE=1 ./scripts/test-infra-live.sh aws|gcp   # ends INFRA LIVE PASS
 # never run two at once, and never alongside test-hostd-linux.sh. serve and run publish 47410,
 # this Mac's own hostd port: turn Settings → Hosting off first.
 
+FD_BR=/path/to/linux/br ./scripts/test-flight-control-linux.sh   # Flight Control without a Mac (Packages/FlightControlLinux):
+                                # the app's own planning, swarm and landing tests in swift:6.3-noble, then a small project from
+                                # an intent to main with scripted agents; ends FLIGHT CONTROL LINUX PASS. Needs Docker, no model, no
+                                # tokens. FD_TEST_FILTER=ClassA,ClassB for some classes. Run it after touching IntakeKit or the
+                                # Swarm/Landing/Lanes/Locks folders
+
 ./scripts/build-ios.sh          # builds FleetKitiOS + FlightDeckMobile + its test bundle — run after touching Sources/FleetKit or Sources/FlightDeckMobile
 ./scripts/test-ios.sh           # runs FlightDeckMobileTests on a simulator this script creates and deletes
 FD_IOS_ONLY=ClassA,ClassB ./scripts/test-ios.sh   # only those FlightDeckMobileTests classes (RED/GREEN runs)
@@ -142,6 +148,7 @@ Releases go through `scripts/swap-release.sh`, run detached — see
 | `Sources/FleetKit/` | Wire types, event fold, pairing payload, and both socket halves — plus both platforms' pairing stores. Swift 6, `Foundation`, `Network`, and `Security` only — compiled for iOS too, which is what enforces that. |
 | `Sources/FlightDeck/Fleet/` | The desktop side: projection, replicator, arming window, and the service that binds the store to the socket. |
 | `Packages/HostKit/` | The host's brain, Foundation-only Swift 6, no Network/Security/CryptoKit so it builds on Linux: the host wire (`hello`, `host.info`), `HostServerCore`, `ControllerStore` (`controllers.json`, 0600), `HostInfoProbe`, `PairingWindow`, and the admin socket. Tested by `scripts/test-hostkit.sh`. |
+| `Packages/FlightControlLinux/` | `fd-factory`: planning, task graph, swarm and landing on a Linux server, for workers that take jobs from a mailbox. It symlinks into `Sources/IntakeKit` and `Sources/FlightDeck/FlightControl/`, so an AppKit import there needs `#if canImport(AppKit)`. **Never in the Xcode project.** See ARCHITECTURE.md, "Flight Control on Linux". |
 | `Packages/HostDaemonLinux/` | The Linux `flightdeck-hostd`: SwiftNIO + swift-nio-ssl transport, the SPAKE2 pairing responder, `main.swift` (`serve`, `pair`, `status`, `revoke`). **Never in the Xcode project** — it is a standalone SwiftPM package built in Docker, so Xcode never sees NIO. |
 | `Sources/HostDaemon/` | The macOS `flightdeck-hostd`: `DarwinHostServer` over `HostTransport`, and the LaunchAgent plist. Embedded in the app bundle. |
 | `Sources/FlightDeck/Hosts/` | The controller side: `HostRegistry` (`hosts.json`), `HostSecretStore` (Keychain), `HostLink` (one live link per host), `HostService`, and the Hosting tab's `HostAdminClient`. |
