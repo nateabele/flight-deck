@@ -49,6 +49,8 @@ struct Mailbox: Sendable {
         /// The agent that holds the task in br.
         var session: UUID?
         var agentName: String?
+        /// Who did this task before it was sent back.
+        var before: String?
         var worker: String?
         var takenAt: Date?
         var finishedAt: Date?
@@ -104,10 +106,26 @@ struct Mailbox: Sendable {
 
     // MARK: The worker's side
 
-    /// What `worker` holds already, for one that lost its answer, else the oldest open job. Nil: there is none.
-    func take(as worker: String, kinds: Set<Kind>? = nil) throws -> Job? {
+    /// How long a task that was sent back waits for the worker that did it, which knows the code.
+    static let keptFor: TimeInterval = 60
+
+    private func isKept(_ job: Job, now: Date) -> Bool {
+        // One that has other work would not come in time.
+        guard let before = job.before, now.timeIntervalSince(job.createdAt) < Self.keptFor else { return false }
+        return held(by: before).isEmpty
+    }
+
+    /// Who finished `task` last.
+    func lastWorker(on task: String) -> String? {
+        (jobs(.finished) + jobs(.archive)).filter { $0.task == task && $0.finishedAt != nil }.max { $0.finishedAt! < $1.finishedAt! }?.worker
+    }
+
+    /// What `worker` holds already, for one that lost its answer, else its own task that was sent back, else the
+    /// oldest open job. Nil: there is none.
+    func take(as worker: String, kinds: Set<Kind>? = nil, now: Date = Date()) throws -> Job? {
         if let mine = held(by: worker).first(where: { kinds?.contains($0.kind) ?? true }) { return mine }
-        for var job in jobs(.open) where kinds?.contains(job.kind) ?? true {
+        let open = jobs(.open).filter { kinds?.contains($0.kind) ?? true }
+        for var job in open.filter({ $0.before == worker }) + open.filter({ $0.before != worker && !isKept($0, now: now) }) {
             job.worker = worker
             job.takenAt = Date()
             if let taken = try move(job, .open, .taken) { return taken }

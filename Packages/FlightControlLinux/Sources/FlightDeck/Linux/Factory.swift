@@ -211,17 +211,26 @@ final class Factory {
         // Work that is not ready may become so. What is given up on, or waits for that, never does by itself.
         let mayComeMore = options.staysOpen || options.startsWork && open.contains { state.tasks[$0.id] == nil && !waitsForever($0.id, graph) }
 
-        for lane in state.lanes.prefix(options.cap) {
+        func holds(_ lane: FactoryState.Lane) -> [String] {
+            state.tasks.filter { $0.value.lane == lane.id }.sorted { $0.value.order < $1.value.order }.map(\.key)
+        }
+        func isAtWork(_ held: [String]) -> Bool { held.contains { !isClosed($0) && state.blocked[$0] == nil } }
+        var atWork = state.lanes.filter { isAtWork(holds($0)) }.count, isOneFree = false
+        for lane in state.lanes {
             let now = record(lane.id)
-            var held = state.tasks.filter { $0.value.lane == lane.id }.sorted { $0.value.order < $1.value.order }.map(\.key)
-            let isBusy = held.contains { !isClosed($0) && state.blocked[$0] == nil }
+            var held = holds(lane)
+            let isBusy = isAtWork(held)
+            // From the close on, not from when its landing begins: what is sent back needs the lane, and the slot
+            // that a next task would have.
             let isLanding = now.flatMap { landings.view($0.id) } != nil
-            if !isBusy, !isLanding, let i = ready.firstIndex(where: { mayTake($0.id, now, graph) }) {
+                || now.map { $0.state != .stopped } == true && held.contains { isClosed($0) && !state.landed.contains($0) && state.blocked[$0] == nil }
+            if !isBusy, !isLanding, atWork < options.cap, let i = ready.firstIndex(where: { mayTake($0.id, now, graph) }) {
                 let task = ready.remove(at: i).id
                 state.tasks[task] = .init(lane: lane.id, order: (state.tasks.values.filter { $0.lane == lane.id }.map(\.order).max() ?? 0) + 1)
                 save()
                 held.append(task)
-            }
+                atWork += 1
+            } else if !isBusy, !isLanding { isOneFree = true }
             var members = held.filter { state.blocked[$0] == nil }
             if mayComeMore || held.contains(where: { state.blocked[$0] != nil }) { members.append(Self.more) }
             let hasOpenTask = held.contains { !isClosed($0) && state.blocked[$0] == nil }
@@ -234,6 +243,12 @@ final class Factory {
             service.setMembers(swarm: now.id, tasks: members, waitingOn: [], autoCap: nil)
             // A parked lane ends or works only once it is awake.
             if now.state == .idle, hasOpenTask || !members.contains(Self.more) { service.wake(swarm: now.id) }
+        }
+        // Landings go one after another, so a lane may wait long for its own. Its worker does not: it gets a lane
+        // more, up to twice as many as there are workers.
+        if !isOneFree, atWork < options.cap, state.lanes.count < 2 * options.cap, ready.contains(where: { mayTake($0.id, nil, graph) }) {
+            state.lanes.append(.init(id: UUID(), number: state.lanes.count + 1))
+            save()
         }
     }
 
@@ -264,7 +279,8 @@ final class Factory {
         return .init(id: "\(task)-\(agent.name)", kind: .task, task: task, title: detail.title, project: project, worktree: agent.worktree, branch: branch,
                      prompt: FactoryPrompt.text(detail, worktree: agent.worktree, branch: branch, gate: settings()?.gate, comments: comments,
                                                 sentBack: state.sentBack[task] ?? 0),
-                     agent: block?.agent.rawValue, model: block?.model, knobs: block?.knobs, createdAt: Date(), session: session, agentName: agent.name)
+                     agent: block?.agent.rawValue, model: block?.model, knobs: block?.knobs, createdAt: Date(), session: session, agentName: agent.name,
+                     before: mailbox.lastWorker(on: task))
     }
 
     private func comments(on task: String) async -> [String] {
@@ -289,7 +305,7 @@ final class Factory {
            let anchor = service.launch(project: project, cap: 1, poolCaps: [:], filter: .intake(id: Self.anchor, tasks: [Self.more])) {
             service.pause(swarm: anchor.id)
         }
-        say("\(options.startsWork ? "working on" : "landing") \(project), \(options.cap) lanes, state in \(options.state.path)")
+        say("\(options.startsWork ? "working on" : "landing") \(project), \(options.cap) at once, state in \(options.state.path)")
         while true {
             if FactorySignals.isStopping { return await stop() }
             await step()

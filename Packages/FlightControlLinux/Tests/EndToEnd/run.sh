@@ -78,4 +78,30 @@ P
 # They end by themselves once all is done.
 for pid in "${workers[@]}"; do timeout 20 tail --pid="$pid" -f /dev/null || fail "a worker is still waiting"; done
 workers=()
+
+echo "== a task that is sent back keeps its lane"
+# One task at a time, two workers, and two tasks that need nothing. While the first is landing, the second
+# one is worked on: not in the first one's lane, which the first gets back when its tests fail.
+project=$work/one; mkdir -p "$project/lib"; cd "$project"
+git init -q -b main .; sed '2i sleep 4' ../calc/test.sh > test.sh; chmod +x test.sh; touch lib/.keep
+git add -A; git -c user.name=t -c user.email=t@localhost commit -qm start
+"$br" init > /dev/null 2>&1
+"$br" create --title sub --priority 1 > /dev/null; "$br" create --title mul --priority 2 > /dev/null
+git add -A; git -c user.name=t -c user.email=t@localhost commit -qm tasks
+export FD_FACTORY_STATE=$work/state-one FD_E2E_MEMORY=$work/memory-one; mkdir -p "$FD_E2E_MEMORY"
+for n in 1 2; do
+    "$factory" worker run --project "$project" --name "v$n" --exec "python3 $here/agent.py" > "$work/v$n.log" 2>&1 &
+    workers+=($!)
+done
+timeout 180 "$factory" swarm --project "$project" --gate ./test.sh --failure-pattern '^FAILED: (.*)$' --cap 1 --exit-when-stuck 2> "$work/one.log"
+line() { grep -nE "$1" "$work/one.log" | sed -n "${2:-1}p" | cut -d: -f1; }
+[ "$(line ' took .* mul$')" -lt "$(line 'sent back: ')" ] || fail "a worker waited for a landing that was not its own"
+[ "$(line ' took .* sub$' 2)" -gt "$(line 'sent back: ')" ] || fail "the task that was sent back was not taken again"
+python3 - "$FD_FACTORY_STATE/mailbox/archive" <<'P' || fail "two tasks shared a folder"
+import json, sys
+from pathlib import Path
+jobs = [json.loads(p.read_text()) for p in Path(sys.argv[1]).glob("*.json")]
+folders = {t: {j["worktree"] for j in jobs if j["title"] == t} for t in ["sub", "mul"]}
+sys.exit(0 if len(folders["sub"]) == len(folders["mul"]) == 1 and not folders["sub"] & folders["mul"] else 1)
+P
 echo "END TO END PASS"
