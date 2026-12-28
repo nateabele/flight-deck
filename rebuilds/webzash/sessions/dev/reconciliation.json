@@ -1,0 +1,1417 @@
+[
+ {
+  "id": "dev-reconciliation",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "0"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "1"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "4"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][showall]",
+      "1"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:4/options:1/showall:1/startdate:/enddate:"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:4/options:1/showall:1/startdate:/enddate:",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[ReportRec][0][id]",
+      "362"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "09-Feb-2026"
+     ],
+     [
+      "data[ReportRec][1][id]",
+      "333"
+     ],
+     [
+      "data[ReportRec][1][recdate]",
+      "nonsense"
+     ],
+     [
+      "data[ReportRec][2][id]",
+      "334"
+     ],
+     [
+      "data[ReportRec][2][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][3][id]",
+      "328"
+     ],
+     [
+      "data[ReportRec][3][recdate]",
+      "1970-01-01"
+     ],
+     [
+      "data[ReportRec][4][id]",
+      "280"
+     ],
+     [
+      "data[ReportRec][4][recdate]",
+      "tomorrow"
+     ],
+     [
+      "data[ReportRec][5][id]",
+      "266"
+     ],
+     [
+      "data[ReportRec][5][recdate]",
+      " 2026-03-01 "
+     ],
+     [
+      "data[ReportRec][6][id]",
+      "256"
+     ],
+     [
+      "data[ReportRec][6][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][7][id]",
+      "241"
+     ],
+     [
+      "data[ReportRec][7][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][8][id]",
+      "223"
+     ],
+     [
+      "data[ReportRec][8][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][9][id]",
+      "219"
+     ],
+     [
+      "data[ReportRec][9][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:4"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:4/options:1/showall:1/startdate:/enddate:"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:4/options:1/showall:1/startdate:/enddate:",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[ReportRec][0][id]",
+      "362"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "0"
+     ],
+     [
+      "data[ReportRec][1][id]",
+      "333"
+     ],
+     [
+      "data[ReportRec][1][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][2][id]",
+      "334"
+     ],
+     [
+      "data[ReportRec][2][recdate]",
+      "x"
+     ],
+     [
+      "data[ReportRec][3][id]",
+      "328"
+     ],
+     [
+      "data[ReportRec][3][recdate]",
+      "y"
+     ],
+     [
+      "data[ReportRec][4][id]",
+      "280"
+     ],
+     [
+      "data[ReportRec][4][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][5][id]",
+      "266"
+     ],
+     [
+      "data[ReportRec][5][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][6][id]",
+      "256"
+     ],
+     [
+      "data[ReportRec][6][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][7][id]",
+      "241"
+     ],
+     [
+      "data[ReportRec][7][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][8][id]",
+      "223"
+     ],
+     [
+      "data[ReportRec][8][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][9][id]",
+      "219"
+     ],
+     [
+      "data[ReportRec][9][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:4/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:4/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:4/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/page:2"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:1/page:2",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[ReportRec][0][id]",
+      "208"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][1][id]",
+      "204"
+     ],
+     [
+      "data[ReportRec][1][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][2][id]",
+      "196"
+     ],
+     [
+      "data[ReportRec][2][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][3][id]",
+      "189"
+     ],
+     [
+      "data[ReportRec][3][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][4][id]",
+      "186"
+     ],
+     [
+      "data[ReportRec][4][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][5][id]",
+      "184"
+     ],
+     [
+      "data[ReportRec][5][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][6][id]",
+      "179"
+     ],
+     [
+      "data[ReportRec][6][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][7][id]",
+      "143"
+     ],
+     [
+      "data[ReportRec][7][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][8][id]",
+      "110"
+     ],
+     [
+      "data[ReportRec][8][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][9][id]",
+      "102"
+     ],
+     [
+      "data[ReportRec][9][recdate]",
+      "31-Mar-2026"
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/page:2"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:1",
+    "form": [
+     [
+      "data[ReportRec][0][id]",
+      "9999"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "2"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][showall]",
+      "1"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ],
+    "token": "bad"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "2"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][showall]",
+      "1"
+     ],
+     [
+      "data[Report][startdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[Report][enddate]",
+      "nonsense"
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:2/options:1/showall:1/startdate:01-Jan-2026/enddate:nonsense"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:2/options:1/showall:0/startdate:x/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:2/options:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:2/showall:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:2/showall:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:2/options:1/opening:1/enddate:31-Dec-2025"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:6"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:6",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[ReportRec][0][id]",
+      "361"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][1][id]",
+      "350"
+     ],
+     [
+      "data[ReportRec][1][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][2][id]",
+      "340"
+     ],
+     [
+      "data[ReportRec][2][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][3][id]",
+      "318"
+     ],
+     [
+      "data[ReportRec][3][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][4][id]",
+      "304"
+     ],
+     [
+      "data[ReportRec][4][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][5][id]",
+      "301"
+     ],
+     [
+      "data[ReportRec][5][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][6][id]",
+      "269"
+     ],
+     [
+      "data[ReportRec][6][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][7][id]",
+      "244"
+     ],
+     [
+      "data[ReportRec][7][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][8][id]",
+      "199"
+     ],
+     [
+      "data[ReportRec][8][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][9][id]",
+      "191"
+     ],
+     [
+      "data[ReportRec][9][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:6"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:6/showall:1/sort:number/direction:desc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:6/showall:1/sort:tag_id"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1/page:3"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1/page:3/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1/download:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/page:99"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/limit:3/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:9999"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:13"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:abc"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "1"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:1",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[ReportRec][0][id]",
+      "360"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "01-Jan-2026"
+     ],
+     [
+      "data[ReportRec][1][id]",
+      "356"
+     ],
+     [
+      "data[ReportRec][1][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][2][id]",
+      "325"
+     ],
+     [
+      "data[ReportRec][2][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][3][id]",
+      "310"
+     ],
+     [
+      "data[ReportRec][3][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][4][id]",
+      "307"
+     ],
+     [
+      "data[ReportRec][4][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][5][id]",
+      "300"
+     ],
+     [
+      "data[ReportRec][5][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][6][id]",
+      "268"
+     ],
+     [
+      "data[ReportRec][6][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][7][id]",
+      "264"
+     ],
+     [
+      "data[ReportRec][7][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][8][id]",
+      "255"
+     ],
+     [
+      "data[ReportRec][8][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][9][id]",
+      "216"
+     ],
+     [
+      "data[ReportRec][9][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "id": "dev-reconciliation-roles",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:1",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[ReportRec][0][id]",
+      "360"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "05-Mar-2026"
+     ],
+     [
+      "data[ReportRec][1][id]",
+      "356"
+     ],
+     [
+      "data[ReportRec][1][recdate]",
+      "2026-03-06"
+     ],
+     [
+      "data[ReportRec][2][id]",
+      "325"
+     ],
+     [
+      "data[ReportRec][2][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][3][id]",
+      "310"
+     ],
+     [
+      "data[ReportRec][3][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][4][id]",
+      "307"
+     ],
+     [
+      "data[ReportRec][4][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][5][id]",
+      "300"
+     ],
+     [
+      "data[ReportRec][5][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][6][id]",
+      "268"
+     ],
+     [
+      "data[ReportRec][6][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][7][id]",
+      "264"
+     ],
+     [
+      "data[ReportRec][7][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][8][id]",
+      "255"
+     ],
+     [
+      "data[ReportRec][8][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][9][id]",
+      "216"
+     ],
+     [
+      "data[ReportRec][9][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/logout"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "gus"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "1"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/logout"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "dora"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[ReportRec][0][id]",
+      "89"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][1][id]",
+      "78"
+     ],
+     [
+      "data[ReportRec][1][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][2][id]",
+      "74"
+     ],
+     [
+      "data[ReportRec][2][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][3][id]",
+      "68"
+     ],
+     [
+      "data[ReportRec][3][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][4][id]",
+      "60"
+     ],
+     [
+      "data[ReportRec][4][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][5][id]",
+      "49"
+     ],
+     [
+      "data[ReportRec][5][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][6][id]",
+      "29"
+     ],
+     [
+      "data[ReportRec][6][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][7][id]",
+      "23"
+     ],
+     [
+      "data[ReportRec][7][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][8][id]",
+      "18"
+     ],
+     [
+      "data[ReportRec][8][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][9][id]",
+      "21"
+     ],
+     [
+      "data[ReportRec][9][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation/ledgerid:1/showall:1",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[ReportRec][0][id]",
+      "50"
+     ],
+     [
+      "data[ReportRec][0][recdate]",
+      "01-Mar-2026"
+     ],
+     [
+      "data[ReportRec][1][id]",
+      "23"
+     ],
+     [
+      "data[ReportRec][1][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][2][id]",
+      "19"
+     ],
+     [
+      "data[ReportRec][2][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][3][id]",
+      "16"
+     ],
+     [
+      "data[ReportRec][3][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][4][id]",
+      "10"
+     ],
+     [
+      "data[ReportRec][4][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][5][id]",
+      "5"
+     ],
+     [
+      "data[ReportRec][5][recdate]",
+      ""
+     ],
+     [
+      "data[ReportRec][submitrec]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/reconciliation",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "1"
+     ],
+     [
+      "data[Report][showall]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ],
+     [
+      "data[Report][submitledger]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/reconciliation/ledgerid:1"
+   }
+  ]
+ }
+]
