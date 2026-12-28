@@ -116,6 +116,7 @@ async function once(method, path, headers, body) {
   const opt = { scriptPath: pack.docroot + '/index.php', relativeUri: path, method, headers: h, protocol: 'http',
     $_SERVER: { DOCUMENT_ROOT: pack.docroot, SCRIPT_NAME: '/index.php', PHP_SELF: '/index.php', SCRIPT_FILENAME: pack.docroot + '/index.php',
       REQUEST_URI: path, QUERY_STRING: path.split('?')[1] || '', REMOTE_ADDR: '127.0.0.1', SERVER_NAME: 'app.local', SERVER_PORT: '80', SERVER_PROTOCOL: 'HTTP/1.1' } };
+  if (pack.env) opt.env = pack.env;
   if (body) opt.body = typeof body === 'string' ? enc.encode(body) : body;
   let r;
   try { r = await php.run(opt); }
