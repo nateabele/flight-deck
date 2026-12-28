@@ -1,0 +1,715 @@
+[
+ {
+  "id": "dev-browser-changes",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index"
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "alan"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/tags/add"
+   },
+   {
+    "method": "POST",
+    "path": "/tags/add",
+    "form": [
+     [
+      "data[Tag][title]",
+      "Übertrag"
+     ],
+     [
+      "data[Tag][color]",
+      "112233"
+     ],
+     [
+      "data[Tag][background]",
+      "ffffff"
+     ]
+    ],
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/admin/index",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/admin/index",
+    "headers": {
+     "User-Agent": "MOZILLA/5.0 (ANOTHER BROWSER)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/admin/index",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-at-0",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/nothing/at/all",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-at-1",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "gus"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/accounts/none",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-at-2",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "dora"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/none",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-at-3",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "admin"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-half-signed-in",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/tags/index"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)",
+     "X-Requested-With": "XMLHttpRequest"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "X-Requested-With": "XMLHttpRequest"
+    }
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-unnamed-0",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": ""
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "headers": {
+     "User-Agent": ""
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": ""
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index",
+    "headers": {
+     "User-Agent": ""
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account",
+    "headers": {
+     "User-Agent": ""
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-no-name-or-0",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": ""
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "headers": {
+     "User-Agent": ""
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account",
+    "headers": {
+     "User-Agent": "0"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ],
+    "headers": {
+     "User-Agent": "0"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "User-Agent": ""
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "User-Agent": " "
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "User-Agent": "00"
+    }
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-odd-names",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<b>é</b>"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ],
+    "headers": {
+     "User-Agent": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<b>é</b>"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account",
+    "headers": {
+     "User-Agent": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<b>é</b>"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ],
+    "headers": {
+     "User-Agent": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<b>é</b>"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "User-Agent": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<b>é</b>"
+    }
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "headers": {
+     "User-Agent": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<b>é</b"
+    }
+   }
+  ]
+ },
+ {
+  "id": "dev-browser-time",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "dt": 7200
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "dt": 7000
+   },
+   {
+    "method": "GET",
+    "path": "/tags/index",
+    "dt": 300
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login",
+    "headers": {
+     "User-Agent": "Mozilla/5.0 (another browser)"
+    },
+    "dt": 20000
+   }
+  ]
+ }
+]
