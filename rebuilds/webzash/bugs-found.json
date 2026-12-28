@@ -504,11 +504,101 @@
     "severity": "medium"
   },
   {
+    "id": "empty-entry",
+    "title": "An entry without any line can be stored",
+    "where": "Entries / Add and Edit",
+    "steps": "Submit the form with a date and without choosing a ledger.",
+    "what_happens": "An entry of 0.00 without lines is stored and counted.",
+    "what_you_would_expect": "A message that an entry needs at least two lines.",
+    "severity": "medium"
+  },
+  {
+    "id": "edit-forgets-reconciliation",
+    "title": "Editing an entry undoes its reconciliation",
+    "where": "Entries / Edit",
+    "steps": "Reconcile a bank line, then open its entry and submit it unchanged.",
+    "what_happens": "The lines are deleted and written anew; the day each was reconciled is lost without a word.",
+    "what_you_would_expect": "Lines that did not change keep their day, or the person is warned.",
+    "severity": "high"
+  },
+  {
+    "id": "entry-changes-type",
+    "title": "An entry takes the type in the address",
+    "where": "Entries / Edit and Delete",
+    "steps": "Open /entries/edit/journal/1 for an entry that is a receipt, and submit it.",
+    "what_happens": "The entry becomes a journal entry, with the rules of that type. Deleting under another type names the wrong type in the message and the log.",
+    "what_you_would_expect": "'Entry not found' for an entry of another type.",
+    "severity": "medium"
+  },
+  {
+    "id": "number-emptied-on-edit",
+    "title": "A required entry number can be emptied",
+    "where": "Entries / Edit",
+    "steps": "Edit a sales invoice, whose number is required, and empty the number.",
+    "what_happens": "The entry is stored without a number.",
+    "what_you_would_expect": "'Entry number cannot be empty.' as when adding.",
+    "severity": "medium"
+  },
+  {
+    "id": "entry-number-zero",
+    "title": "The entry number 0 counts as none",
+    "where": "Entries / Add",
+    "steps": "Add a journal entry with the number 0.",
+    "what_happens": "It gets the next free number in place of 0, and types with a required number refuse it.",
+    "what_you_would_expect": "0 is stored or refused with a message that says so.",
+    "severity": "low"
+  },
+  {
+    "id": "entry-number-escaped-twice",
+    "title": "Prefixes with & or < are shown garbled",
+    "where": "Messages and log lines about entries",
+    "steps": "Give an entry type the prefix 'A&B-' and add an entry.",
+    "what_happens": "The message reads 'numbered \"A&amp;B-0001\" created', and so does the log.",
+    "what_you_would_expect": "The prefix as it was typed.",
+    "severity": "low"
+  },
+  {
+    "id": "empty-side-words",
+    "title": "A line without a side offers other words",
+    "where": "Entries / Add on a site that says By and To",
+    "steps": "Send the form with an empty side in a line and an error elsewhere.",
+    "what_happens": "The line offers Dr and Cr where the others offer By and To.",
+    "what_you_would_expect": "The same words in every line.",
+    "severity": "low"
+  },
+  {
+    "id": "refused-line-said-twice",
+    "title": "'Access denied.' is said twice for a new line",
+    "where": "Entries / Add, new line",
+    "steps": "As a guest open /entries/addrow/1.",
+    "what_happens": "The message appears twice on the next page.",
+    "what_you_would_expect": "Once.",
+    "severity": "low"
+  },
+  {
+    "id": "postgres-opening-balance-decimals",
+    "title": "In Postgres, opening balances always have two decimal places",
+    "where": "Config/Schema.Postgres.sql, table ledgers",
+    "steps": "Create or carry forward books with 3 decimal places into a Postgres database.",
+    "what_happens": "ledgers.op_balance is numeric(25,2), so the third decimal of an opening balance is rounded away. Found by reading; the lab has no Postgres.",
+    "what_you_would_expect": "As many places as the books have, as in MySQL.",
+    "severity": "high"
+  },
+  {
+    "id": "setup-open-with-capital",
+    "title": "Anybody can install the site again through /Wzsetups",
+    "where": "/Wzsetups/index, /Wzsetups/install, /Wzsetups/upgrade",
+    "steps": "Without signing in, open /Wzsetups/install on an installed site.",
+    "what_happens": "With the capital letter the check for an installed site fails, so the installation form opens to everybody. The rebuild does not repeat this: it says that the application is already installed, as /wzsetups does.",
+    "what_you_would_expect": "The same refusal as at /wzsetups/install.",
+    "severity": "high"
+  },
+  {
     "id": "letter-case-of-addresses",
     "title": "Addresses with other capitals half work",
     "where": "Every page",
     "steps": "Open /tags/INDEX, /wzusers/LOGIN and /Wzusers/register.",
-    "what_happens": "The first sends you on as usual, the second answers error 500, the third works. The rebuild answers the third as before and says 'not found' to the other two.",
+    "what_happens": "The first lets only administrators in and sends them on, the second answers error 500, the third works. The rebuild does the same for now.",
     "what_you_would_expect": "One rule for all: either the page or 'not found'.",
     "severity": "low"
   }

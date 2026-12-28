@@ -1,0 +1,6 @@
+[
+ {"id": "setup-open-with-capital",
+  "path": "^/Wzsetups(/(index|install|upgrade))?(/|\\?|$)",
+  "match": ".",
+  "why": "On an installed site the old program shows its installation form to anybody who writes the address with a capital W. The rebuild refuses there, as both do at /wzsetups. Reported to the owner as an old bug, who decides."}
+]
