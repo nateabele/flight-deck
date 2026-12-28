@@ -1,0 +1,1711 @@
+{
+ "id": "dev-entry-forms",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "dora"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/nosuch"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/0"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/edit"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/edit/journal"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/edit/journal/0"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/edit/journal/99999"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/edit/no/1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/addrow/1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/addrow/4"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/addrow/5"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "100.5"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "60.25"
+    ],
+    [
+     "data[Entryitem][1734567890][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1734567890][ledger_id]",
+     "8"
+    ],
+    [
+     "data[Entryitem][1734567890][cr_amount]",
+     "40.25"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "Zoë <b>& co</b>\r\nline 2"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "100"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "100"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "100"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "99.99"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "0"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "-5"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "-5"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1.005"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1.005"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1,000"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1,000"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "9999"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "X"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "30-Feb-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "nonsense"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "abc"
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "99"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "1"
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "7000"
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     " 5"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "5."
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "7001"
+    ],
+    [
+     "data[Entry][date]",
+     ""
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "no lines"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/receipt"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/receipt",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "10"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "10"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/receipt",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "10"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "10"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/payment"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/payment",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][cr_amount]",
+     "10"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "10"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/contra"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/contra",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "10"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "10"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/salesinv"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/salesinv",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "10"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "10"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/salesinv",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     "9001"
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "10"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "10"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/memo"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/memo",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "10"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "10"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/journal"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/add/journal",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "05-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "1"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/delete/journal/5",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "alan"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/edit/journal/24"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/edit/journal/24",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "07-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "3.30"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "3.30"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "4"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     "new"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/edit/journal/24"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/edit/journal/24",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entry][number]",
+     "1"
+    ],
+    [
+     "data[Entry][date]",
+     "07-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "3.30"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "3"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "POST",
+   "path": "/entries/edit/journal/24",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "07-Mar-2020"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "18"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "3"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "7"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "3"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/edit/salesinv/1"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/edit/salesinv/1",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entry][number]",
+     "77"
+    ],
+    [
+     "data[Entry][date]",
+     "07-Mar-2026"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "3"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "13"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "3"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/delete/journal/24"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/delete"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/delete/zz/1"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/view/journal/24"
+  },
+  {
+   "method": "POST",
+   "path": "/entries/delete/journal/24",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "referer": "/entries/view/journal/24"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/entries/add/journal",
+   "referer": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/entries/addrow/1",
+   "referer": "/entries/index"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  }
+ ]
+}
