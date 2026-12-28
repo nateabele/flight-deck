@@ -754,5 +754,41 @@
     "what_happens": "The program checks a secret code in its forms, but not when the request calls itself HEAD, so the record is deleted.",
     "what_you_would_expect": "No change without the secret code.",
     "severity": "high"
+  },
+  {
+    "id": "entry-line-as-text",
+    "title": "Plain text sent for a line of an entry is read as a ledger number",
+    "where": "/entries/add, /entries/edit",
+    "steps": "Send data[Entryitem][x]=18 beside two good lines, by hand.",
+    "what_happens": "The first character counts as the ledger and as the side: 'Invalid Dr/Cr option selected.' or 'Invalid ledger selected.'. A text that starts with a letter is left out silently.",
+    "what_you_would_expect": "One message that the line is not a line.",
+    "severity": "low"
+  },
+  {
+    "id": "amount-as-list",
+    "title": "A list sent for an amount empties the total",
+    "where": "/entries/add, /entries/edit",
+    "steps": "Send data[Entryitem][0][dr_amount][]=1 by hand.",
+    "what_happens": "The total so far is forgotten, so the message says that debit and credit do not match, or names the amount only when both sides are empty.",
+    "what_you_would_expect": "'Invalid amount specified.'",
+    "severity": "low"
+  },
+  {
+    "id": "list-in-large-text",
+    "title": "A list sent for a large text comes back as pieces of a tag",
+    "where": "every form with a large text: notes, narration, address, description",
+    "steps": "Send data[Ledger][notes][x]=1 with a mistake elsewhere in the form, by hand.",
+    "what_happens": "The box shows x=\"1\".",
+    "what_you_would_expect": "An empty box, or a message.",
+    "severity": "low"
+  },
+  {
+    "id": "print-address-escaped-twice",
+    "title": "The PRINT link of a report is wrong when its address has a quote or &",
+    "where": "all reports",
+    "steps": "Open /reports/trialbalance/a:'b' and press PRINT.",
+    "what_happens": "The link leads to an address with &#039; in place of the quote.",
+    "what_you_would_expect": "The same address as the two download links have.",
+    "severity": "low"
   }
 ]
