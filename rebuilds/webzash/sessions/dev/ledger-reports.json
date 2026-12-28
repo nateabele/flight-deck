@@ -1,0 +1,1722 @@
+[
+ {
+  "id": "dev-ledgerstatement",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      ""
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "1"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      "01-Oct-2025"
+     ],
+     [
+      "data[Report][enddate]",
+      "31-Dec-2025"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:3/options:1/startdate:01-Oct-2025/enddate:31-Dec-2025"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      "31/12"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:3/options:1/startdate:/enddate:31%2F12"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "5"
+     ],
+     [
+      "data[Report][startdate]",
+      "x y"
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/options:1/startdate:x%20y/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/options:1/startdate:/enddate:nonsense"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/options:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/options:1/opening:1/enddate:31-Oct-2025"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/startdate:01-Oct-2025"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/page:3/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/page:3"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/page:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/page:x"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/page:999"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/page:2/limit:20"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/limit:4/page:12"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/limit:500"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/sort:number/direction:desc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/sort:tag_id/direction:asc/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/sort:Entryitem.amount"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/download:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/print:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:13/downloadcsv:true/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:4/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:4/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:4/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:6/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:6/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:6"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:13/options:1/startdate:01-Jan-2026/enddate:/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:13/options:1/startdate:01-Jan-2026/enddate:/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:9999"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:abc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1abc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:-1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1.0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid[]:1"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "2"
+     ],
+     [
+      "data[Report][startdate]",
+      "05-Apr-2025"
+     ],
+     [
+      "data[Report][enddate]",
+      "x"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "2"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ],
+    "token": "bad"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement/ledgerid:1/page:2",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerstatement",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "<b>"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:%3Cb%3E"
+   }
+  ]
+ },
+ {
+  "id": "dev-ledgerentries",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "0"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      ""
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "1"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      "01-Oct-2025"
+     ],
+     [
+      "data[Report][enddate]",
+      "31-Dec-2025"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:3/options:1/startdate:01-Oct-2025/enddate:31-Dec-2025"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      "31/12"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:3/options:1/startdate:/enddate:31%2F12"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "5"
+     ],
+     [
+      "data[Report][startdate]",
+      "x y"
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/options:1/startdate:x%20y/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/options:1/startdate:/enddate:nonsense"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/options:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/options:1/opening:1/enddate:31-Oct-2025"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/startdate:01-Oct-2025"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/page:3/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/page:3"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/page:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/page:x"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/page:999"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/page:2/limit:20"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/limit:4/page:12"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/limit:500"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/sort:number/direction:desc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/sort:tag_id/direction:asc/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/sort:Entryitem.amount"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/download:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/print:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:13/downloadcsv:true/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:4/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:4/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:4/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:6/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:6/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:6"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:13/options:1/startdate:01-Jan-2026/enddate:/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:13/options:1/startdate:01-Jan-2026/enddate:/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:9999"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:abc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1abc"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:-1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1.0"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid[]:1"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "2"
+     ],
+     [
+      "data[Report][startdate]",
+      "05-Apr-2025"
+     ],
+     [
+      "data[Report][enddate]",
+      "x"
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "2"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ],
+    "token": "bad"
+   },
+   {
+    "method": "GET",
+    "path": "/dashboard/index"
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries/ledgerid:1/page:2",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "3"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/reports/ledgerentries",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Report][ledger_id]",
+      "<b>"
+     ],
+     [
+      "data[Report][startdate]",
+      ""
+     ],
+     [
+      "data[Report][enddate]",
+      ""
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:%3Cb%3E"
+   }
+  ]
+ },
+ {
+  "id": "dev-ledger-reports-roles",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "gus"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/logout"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "dora"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:1/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "gus"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/logout"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "dora"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "3"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:1/downloadxls:true"
+   }
+  ]
+ },
+ {
+  "id": "dev-ledger-reports-amounts",
+  "start": "2026-03-16 09:00:00",
+  "kind": "scripted",
+  "steps": [
+   {
+    "method": "GET",
+    "path": "/wzusers/login"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/login",
+    "form": [
+     [
+      "data[Wzuser][username]",
+      "mary"
+     ],
+     [
+      "data[Wzuser][password]",
+      "demo1234"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/wzusers/account"
+   },
+   {
+    "method": "POST",
+    "path": "/wzusers/account",
+    "form": [
+     [
+      "data[Wzuser][wzaccount_id]",
+      "1"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/entries/add/journal"
+   },
+   {
+    "method": "POST",
+    "path": "/entries/add/journal",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Entry][number]",
+      ""
+     ],
+     [
+      "data[Entry][date]",
+      "05-Mar-2026"
+     ],
+     [
+      "data[Entryitem][0][dc]",
+      "D"
+     ],
+     [
+      "data[Entryitem][0][ledger_id]",
+      "18"
+     ],
+     [
+      "data[Entryitem][0][dr_amount]",
+      "12345678901234.56"
+     ],
+     [
+      "data[Entryitem][1][dc]",
+      "C"
+     ],
+     [
+      "data[Entryitem][1][ledger_id]",
+      "5"
+     ],
+     [
+      "data[Entryitem][1][cr_amount]",
+      "12345678901234.56"
+     ],
+     [
+      "data[Entry][narration]",
+      "नमस्ते नमस्ते नमस्ते नमस्ते नमस्ते नमस्ते नमस्ते नमस्ते नमस्ते "
+     ],
+     [
+      "data[Entry][tag_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/entries/add/journal"
+   },
+   {
+    "method": "POST",
+    "path": "/entries/add/journal",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Entry][number]",
+      ""
+     ],
+     [
+      "data[Entry][date]",
+      "05-Mar-2026"
+     ],
+     [
+      "data[Entryitem][0][dc]",
+      "D"
+     ],
+     [
+      "data[Entryitem][0][ledger_id]",
+      "18"
+     ],
+     [
+      "data[Entryitem][0][dr_amount]",
+      "99999999999999999999.99"
+     ],
+     [
+      "data[Entryitem][1][dc]",
+      "C"
+     ],
+     [
+      "data[Entryitem][1][ledger_id]",
+      "5"
+     ],
+     [
+      "data[Entryitem][1][cr_amount]",
+      "99999999999999999999.99"
+     ],
+     [
+      "data[Entry][narration]",
+      "\"q\" & <i>\"q\" & <i>\"q\" & <i>\"q\" & <i>\"q\" & <i>\"q\" & <i>\"q\" & <i>\"q\" & <i>"
+     ],
+     [
+      "data[Entry][tag_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/entries/add/journal"
+   },
+   {
+    "method": "POST",
+    "path": "/entries/add/journal",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Entry][number]",
+      ""
+     ],
+     [
+      "data[Entry][date]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Entryitem][0][dc]",
+      "D"
+     ],
+     [
+      "data[Entryitem][0][ledger_id]",
+      "5"
+     ],
+     [
+      "data[Entryitem][0][dr_amount]",
+      "0.01"
+     ],
+     [
+      "data[Entryitem][1][dc]",
+      "C"
+     ],
+     [
+      "data[Entryitem][1][ledger_id]",
+      "18"
+     ],
+     [
+      "data[Entryitem][1][cr_amount]",
+      "0.01"
+     ],
+     [
+      "data[Entry][narration]",
+      ""
+     ],
+     [
+      "data[Entry][tag_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/entries/add/journal"
+   },
+   {
+    "method": "POST",
+    "path": "/entries/add/journal",
+    "form": [
+     [
+      "_method",
+      "POST"
+     ],
+     [
+      "data[Entry][number]",
+      ""
+     ],
+     [
+      "data[Entry][date]",
+      "05-Mar-2026"
+     ],
+     [
+      "data[Entryitem][0][dc]",
+      "D"
+     ],
+     [
+      "data[Entryitem][0][ledger_id]",
+      "18"
+     ],
+     [
+      "data[Entryitem][0][dr_amount]",
+      "7.5"
+     ],
+     [
+      "data[Entryitem][1][dc]",
+      "C"
+     ],
+     [
+      "data[Entryitem][1][ledger_id]",
+      "18"
+     ],
+     [
+      "data[Entryitem][1][cr_amount]",
+      "7.5"
+     ],
+     [
+      "data[Entry][narration]",
+      "both sides"
+     ],
+     [
+      "data[Entry][tag_id]",
+      "2"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:18"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:18/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:18/options:1/startdate:01-Mar-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:18"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:18/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:18/options:1/startdate:01-Mar-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/settings/account"
+   },
+   {
+    "method": "POST",
+    "path": "/settings/account",
+    "form": [
+     [
+      "_method",
+      "PUT"
+     ],
+     [
+      "data[Setting][name]",
+      "A <b>&</b> \"B\""
+     ],
+     [
+      "data[Setting][address]",
+      ""
+     ],
+     [
+      "data[Setting][email]",
+      ""
+     ],
+     [
+      "data[Setting][currency_symbol]",
+      "<b>€</b>&"
+     ],
+     [
+      "data[Setting][currency_format]",
+      "##,##.##"
+     ],
+     [
+      "data[Setting][date_format]",
+      "M-d-Y|M-dd-yy"
+     ],
+     [
+      "data[Setting][fy_start]",
+      "01-Apr-2025"
+     ],
+     [
+      "data[Setting][fy_end]",
+      "31-Mar-2026"
+     ]
+    ]
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:5/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:18"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:18/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerstatement/ledgerid:18/options:1/startdate:01-Mar-2026/enddate:"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/page:2"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/downloadcsv:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:5/downloadxls:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:18"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:18/print:true"
+   },
+   {
+    "method": "GET",
+    "path": "/reports/ledgerentries/ledgerid:18/options:1/startdate:01-Mar-2026/enddate:"
+   }
+  ]
+ }
+]
