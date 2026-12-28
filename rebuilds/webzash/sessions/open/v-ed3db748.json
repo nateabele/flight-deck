@@ -1,0 +1,245 @@
+{
+ "id": "v-ed3db748",
+ "kind": "agent-played",
+ "user": "visitor",
+ "start": "2026-03-06 21:12:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/wzusers/resend"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/resend",
+   "referer": "/wzusers/resend",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "newbie"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 86,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/resend"
+  },
+  {
+   "dt": 18,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "union27"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw-Star63"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<script>alert(1)</script>"
+    ],
+    [
+     "data[Wzuser][email]",
+     "garden86@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 117,
+   "method": "POST",
+   "path": "/wzusers/register",
+   "referer": "/wzusers/register",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "summit63"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw88198"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Metro Deposit 57"
+    ],
+    [
+     "data[Wzuser][email]",
+     "summit63@example.com"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/register"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/resend"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/wzusers/resend",
+   "referer": "/wzusers/resend",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][userinfo]",
+     "summit63"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 4787,
+   "method": "GET",
+   "path": "/wzusers/verify?u=summit63&k={{mail:2:0}}"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/verify?u=summit63&k={{mail:2:0}}"
+  },
+  {
+   "dt": 277,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "summit63"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw88198x"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "summit63"
+    ],
+    [
+     "data[Wzuser][password]",
+     "pw88198"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  }
+ ]
+}

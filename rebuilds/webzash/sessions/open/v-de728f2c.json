@@ -1,0 +1,182 @@
+{
+ "id": "v-de728f2c",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-07 13:59:00",
+ "steps": [
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 19,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1009,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Mary Person"
+    ],
+    [
+     "data[Wzuser][email]",
+     "mary@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 4,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Mary Person"
+    ],
+    [
+     "data[Wzuser][email]",
+     "mary@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 142,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/account"
+  }
+ ]
+}

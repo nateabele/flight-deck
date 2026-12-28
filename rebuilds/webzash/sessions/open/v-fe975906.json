@@ -1,0 +1,218 @@
+{
+ "id": "v-fe975906",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2025-11-06 18:23:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/reports/trialbalance/downloadxls:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance/print:true",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:3",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/lock"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/settings/lock",
+   "referer": "/settings/lock",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "0"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/lock"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/logs/clear"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/logs/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/lock"
+  },
+  {
+   "dt": 1137,
+   "method": "POST",
+   "path": "/settings/lock",
+   "referer": "/settings/lock",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/lock"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/entrytypes/index/sort:prefix/direction:asc",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 69,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entrytypes/index/sort:prefix/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entrytypes/index/sort:prefix/direction:asc"
+  }
+ ]
+}

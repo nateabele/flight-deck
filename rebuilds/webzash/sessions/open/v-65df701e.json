@@ -1,0 +1,520 @@
+{
+ "id": "v-65df701e",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-28 14:14:00",
+ "steps": [
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search"
+  },
+  {
+   "dt": 163,
+   "method": "POST",
+   "path": "/search",
+   "referer": "/search",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "5"
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "6"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "C"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     ""
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "3"
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "2"
+    ],
+    [
+     "data[Search][narration]",
+     "_"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:5%2C6/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:_",
+   "referer": "/search"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:5%2C6/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:_",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:5%2C6/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:_",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "D"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     ""
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "3"
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "2"
+    ],
+    [
+     "data[Search][narration]",
+     "monthly order"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:5%2C6/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:C/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:_"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order/sort:entrytype_id/direction:asc",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order"
+  },
+  {
+   "dt": 371,
+   "method": "POST",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order/sort:entrytype_id/direction:asc",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order/sort:entrytype_id/direction:asc",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "4"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     "34"
+    ],
+    [
+     "data[Search][entrynumber2]",
+     "24"
+    ],
+    [
+     "data[Search][amount_dc]",
+     "C"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     ""
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "3"
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "2"
+    ],
+    [
+     "data[Search][narration]",
+     "monthly order"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:4/entrynumber1:34/entrynumber2:24/amount_dc:C/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order/sort:entrytype_id/direction:asc"
+  },
+  {
+   "dt": 139,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:4/entrynumber1:34/entrynumber2:24/amount_dc:C/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order/sort:entrytype_id/direction:asc",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:4/entrynumber1:34/entrynumber2:24/amount_dc:C/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:1/entrynumber_restriction:4/entrynumber1:34/entrynumber2:24/amount_dc:C/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:monthly%20order/sort:entrytype_id/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/edit/20",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/groups/edit/20",
+   "referer": "/groups/edit/20",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Office"
+    ],
+    [
+     "data[Group][code]",
+     "OFF"
+    ],
+    [
+     "data[Group][parent_id]",
+     "4"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/edit/20"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/groups/edit/20",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/groups/edit/20",
+   "referer": "/groups/edit/20",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Group][name]",
+     "Office"
+    ],
+    [
+     "data[Group][code]",
+     "OFF"
+    ],
+    [
+     "data[Group][parent_id]",
+     "4"
+    ],
+    [
+     "data[Group][affects_gross]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/groups/edit/20"
+  },
+  {
+   "dt": 74,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/sort:date/direction:asc",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/entries/index/tag:1",
+   "referer": "/entries/index/sort:date/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/delete/receipt/137",
+   "referer": "/entries/index/tag:1",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    4
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/tag:1",
+   "referer": "/entries/index/tag:1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index/tag:1"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index/tag:1"
+  }
+ ]
+}

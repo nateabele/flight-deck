@@ -1,0 +1,541 @@
+{
+ "id": "v-6a00a3f4",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-03 10:54:00",
+ "steps": [
+  {
+   "dt": 55,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 170,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 21,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Acme & Co"
+    ],
+    [
+     "data[Setting][address]",
+     "12 Harbour St, Springfield"
+    ],
+    [
+     "data[Setting][email]",
+     "mary@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "$"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "###,###.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "01-Apr-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "31-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 159,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Acme & Co"
+    ],
+    [
+     "data[Setting][address]",
+     "12 Harbour St, Springfield"
+    ],
+    [
+     "data[Setting][email]",
+     "ü@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "$"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "none"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "01-Apr-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "31-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Quick Deposit"
+    ],
+    [
+     "data[Setting][address]",
+     "12 Harbour St, Springfield"
+    ],
+    [
+     "data[Setting][email]",
+     "delta34@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "$"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "none"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "01-Apr-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "31-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/sort:date/direction:asc",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 39,
+   "method": "GET",
+   "path": "/entries/edit/payment/5",
+   "referer": "/entries/index/sort:date/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=12",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/5"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=20",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/5"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/5"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/edit/payment/5"
+  },
+  {
+   "dt": 169,
+   "method": "POST",
+   "path": "/entries/edit/payment/5",
+   "referer": "/entries/edit/payment/5",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entry][number]",
+     "2"
+    ],
+    [
+     "data[Entry][date]",
+     "19-Apr-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "12"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1025.87"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "20"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "512.93"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "1538.80"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][4][dr_amount]",
+     ""
+    ],
+    [
+     "data[Entryitem][5][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][5][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entries/edit/payment/5",
+   "referer": "/entries/edit/payment/5",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entry][number]",
+     "2"
+    ],
+    [
+     "data[Entry][date]",
+     "19-Apr-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "12"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "1025.87"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "20"
+    ],
+    [
+     "data[Entryitem][1][dr_amount]",
+     "512.93"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "1538.80"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Entryitem][4][dr_amount]",
+     ""
+    ],
+    [
+     "data[Entryitem][5][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][5][ledger_id]",
+     "0"
+    ],
+    [
+     "data[Entry][narration]",
+     ""
+    ],
+    [
+     "data[Entry][tag_id]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/entries/edit/payment/5"
+  },
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/dashboard/index"
+  }
+ ]
+}

@@ -1,0 +1,193 @@
+{
+ "id": "dev-basics",
+ "start": "2026-03-16 09:00:00",
+ "kind": "scripted",
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/login",
+   "form": [
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/admin/index"
+  },
+  {
+   "method": "GET",
+   "path": "/admin"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "3"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "4"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/dashboard/index"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "0"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "POST",
+   "path": "/wzusers/account",
+   "form": [
+    [
+     "data[Wzuser][wzaccount_id]",
+     "99"
+    ]
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/logout"
+  },
+  {
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "method": "GET",
+   "path": "/accounts/show"
+  }
+ ]
+}

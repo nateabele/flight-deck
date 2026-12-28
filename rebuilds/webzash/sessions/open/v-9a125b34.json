@@ -1,0 +1,491 @@
+{
+ "id": "v-9a125b34",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-03-09 13:28:00",
+ "steps": [
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 28,
+   "method": "GET",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 14,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     ""
+    ],
+    [
+     "data[Entrytype][name]",
+     ""
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     ""
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "garden63"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Oak Rent"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "2"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "6"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "garden63"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Oak Rent"
+    ],
+    [
+     "data[Entrytype][description]",
+     ""
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "2"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "/26"
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "6"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "5"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/entrytypes/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/addrow/2",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=1",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/receipt",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=12",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/receipt",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=9",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/receipt",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=20",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/receipt",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=4",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/receipt",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/cl?id=15",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/add/receipt",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 176,
+   "method": "POST",
+   "path": "/entries/add/receipt",
+   "referer": "/entries/add/receipt",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][number]",
+     ""
+    ],
+    [
+     "data[Entry][date]",
+     "24-Jun-2025"
+    ],
+    [
+     "data[Entryitem][0][dc]",
+     "D"
+    ],
+    [
+     "data[Entryitem][0][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Entryitem][0][dr_amount]",
+     "30061.16"
+    ],
+    [
+     "data[Entryitem][1][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][1][ledger_id]",
+     "12"
+    ],
+    [
+     "data[Entryitem][1][cr_amount]",
+     "4705.83"
+    ],
+    [
+     "data[Entryitem][2][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][2][ledger_id]",
+     "9"
+    ],
+    [
+     "data[Entryitem][2][cr_amount]",
+     "2297.99"
+    ],
+    [
+     "data[Entryitem][3][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][3][ledger_id]",
+     "20"
+    ],
+    [
+     "data[Entryitem][3][cr_amount]",
+     "4057"
+    ],
+    [
+     "data[Entryitem][3436973915][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][3436973915][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Entryitem][3436973915][cr_amount]",
+     "3977"
+    ],
+    [
+     "data[Entryitem][4][dc]",
+     "C"
+    ],
+    [
+     "data[Entryitem][4][ledger_id]",
+     "15"
+    ],
+    [
+     "data[Entryitem][4][cr_amount]",
+     "15023.34"
+    ],
+    [
+     "data[Entry][narration]",
+     "Correction of wrong posting"
+    ],
+    [
+     "data[Entry][tag_id]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/add/receipt"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}

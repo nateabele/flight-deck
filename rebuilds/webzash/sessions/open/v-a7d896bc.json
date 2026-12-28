@@ -1,0 +1,244 @@
+{
+ "id": "v-a7d896bc",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-08 21:54:00",
+ "steps": [
+  {
+   "dt": 56,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 86,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 28,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "1"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_protocol]",
+     "Mail"
+    ],
+    [
+     "data[Setting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Setting][email_port]",
+     "25"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Setting][email_username]",
+     "books@example.com"
+    ],
+    [
+     "data[Setting][email_password]",
+     "secret"
+    ],
+    [
+     "data[Setting][email_from]",
+     "Books"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 131,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Setting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Setting][email_port]",
+     "25"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Setting][email_username]",
+     "harbour59@example.com"
+    ],
+    [
+     "data[Setting][email_password]",
+     "pw-Garden"
+    ],
+    [
+     "data[Setting][email_from]",
+     "Union Deposit 54"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  }
+ ]
+}

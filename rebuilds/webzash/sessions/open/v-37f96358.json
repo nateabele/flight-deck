@@ -1,0 +1,331 @@
+{
+ "id": "v-37f96358",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-29 19:31:00",
+ "steps": [
+  {
+   "dt": 14,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 130,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/wzusers/delete/6",
+   "referer": "/wzusers/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    6
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/lock"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/settings/lock",
+   "referer": "/settings/lock",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "0"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/lock"
+  },
+  {
+   "dt": 91,
+   "method": "GET",
+   "path": "/tags/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/tags/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "dt": 874,
+   "method": "GET",
+   "path": "/settings/lock"
+  },
+  {
+   "dt": 1401,
+   "method": "POST",
+   "path": "/settings/lock",
+   "referer": "/settings/lock",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][account_locked]",
+     "0"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/lock"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/wzusers/delete/7",
+   "referer": "/wzusers/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    6
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/reports/reconciliation"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "4"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     ""
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    22,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:4",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:4",
+   "referer": "/reports/reconciliation/ledgerid:4",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "70"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "43"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][2][id]",
+     "7"
+    ],
+    [
+     "data[ReportRec][2][recdate]",
+     "23-Feb-2026"
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    24,
+    1
+   ]
+  },
+  {
+   "dt": 4,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:4/downloadxls:true",
+   "referer": "/reports/reconciliation/ledgerid:4"
+  },
+  {
+   "dt": 72,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/reconciliation/ledgerid:4"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/reconciliation/ledgerid:4"
+  }
+ ]
+}

@@ -1,0 +1,312 @@
+{
+ "id": "v-a052edaa",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-28 07:26:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 18,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/delete/6",
+   "referer": "/wzusers/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    6
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzaccounts/delete/4",
+   "referer": "/wzaccounts/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    2
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzaccounts/index",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/wzusers/profile",
+   "referer": "/wzaccounts/index"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<b>bold</b>"
+    ],
+    [
+     "data[Wzuser][email]",
+     "two@example.com, three@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<b>bold</b>"
+    ],
+    [
+     "data[Wzuser][email]",
+     "nobody"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 17,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "River Services"
+    ],
+    [
+     "data[Wzuser][email]",
+     "oak72@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "River Services"
+    ],
+    [
+     "data[Wzuser][email]",
+     "oak72@example.com"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/profile",
+   "referer": "/wzusers/profile",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "<b>bold</b>"
+    ],
+    [
+     "data[Wzuser][email]",
+     "nobody"
+    ],
+    [
+     "data[Wzuser][default_account]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/profile"
+  },
+  {
+   "dt": 229,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/dashboard/index"
+  }
+ ]
+}

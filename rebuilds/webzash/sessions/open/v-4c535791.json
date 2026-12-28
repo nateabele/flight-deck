@@ -1,0 +1,572 @@
+{
+ "id": "v-4c535791",
+ "kind": "agent-played",
+ "user": "mary",
+ "start": "2026-05-04 12:30:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/logs"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/logs/index/sort:message/direction:asc",
+   "referer": "/logs"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/logs/index/sort:message/direction:asc"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/search",
+   "referer": "/search",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     "18"
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "0"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][amount1]",
+     ""
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][narration]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    10,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:18/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:",
+   "referer": "/search"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:0/entrynumber_restriction:1/entrynumber1:18/entrynumber2:/amount_dc:0/amount_restriction:1/amount1:/amount2:/fromdate:/todate:/tag_ids:0/narration:"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/reports/reconciliation",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/reconciliation",
+   "referer": "/reports/reconciliation",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "2"
+    ],
+    [
+     "data[Report][showall]",
+     "0"
+    ],
+    [
+     "data[Report][showall]",
+     "1"
+    ],
+    [
+     "data[Report][startdate]",
+     "Jan-04-2026"
+    ],
+    [
+     "data[Report][enddate]",
+     "Jan-22-2026"
+    ],
+    [
+     "data[Report][submitledger]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    14,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:1/startdate:Jan-04-2026/enddate:Jan-22-2026",
+   "referer": "/reports/reconciliation"
+  },
+  {
+   "dt": 63,
+   "method": "POST",
+   "path": "/reports/reconciliation/ledgerid:2/options:1/showall:1/startdate:Jan-04-2026/enddate:Jan-22-2026",
+   "referer": "/reports/reconciliation/ledgerid:2/options:1/showall:1/startdate:Jan-04-2026/enddate:Jan-22-2026",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[ReportRec][0][id]",
+     "24"
+    ],
+    [
+     "data[ReportRec][0][recdate]",
+     "Feb-25-2026"
+    ],
+    [
+     "data[ReportRec][1][id]",
+     "13"
+    ],
+    [
+     "data[ReportRec][1][recdate]",
+     ""
+    ],
+    [
+     "data[ReportRec][submitrec]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    1
+   ]
+  },
+  {
+   "dt": 53,
+   "method": "GET",
+   "path": "/search"
+  },
+  {
+   "dt": 621,
+   "method": "POST",
+   "path": "/search",
+   "referer": "/search",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Search][ledger_ids]",
+     ""
+    ],
+    [
+     "data[Search][ledger_ids][]",
+     "0"
+    ],
+    [
+     "data[Search][entrytype_ids]",
+     ""
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "5"
+    ],
+    [
+     "data[Search][entrytype_ids][]",
+     "6"
+    ],
+    [
+     "data[Search][entrynumber_restriction]",
+     "1"
+    ],
+    [
+     "data[Search][entrynumber1]",
+     ""
+    ],
+    [
+     "data[Search][entrynumber2]",
+     ""
+    ],
+    [
+     "data[Search][amount_dc]",
+     "D"
+    ],
+    [
+     "data[Search][amount_restriction]",
+     "3"
+    ],
+    [
+     "data[Search][amount1]",
+     "3532.54"
+    ],
+    [
+     "data[Search][amount2]",
+     ""
+    ],
+    [
+     "data[Search][fromdate]",
+     ""
+    ],
+    [
+     "data[Search][todate]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids]",
+     ""
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "3"
+    ],
+    [
+     "data[Search][tag_ids][]",
+     "2"
+    ],
+    [
+     "data[Search][narration]",
+     "none of these"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:5%2C6/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:3/amount1:3532.54/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:none%20of%20these",
+   "referer": "/search"
+  },
+  {
+   "dt": 106,
+   "method": "GET",
+   "path": "/search/index/search:1/ledger_ids:0/entrytype_ids:5%2C6/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:3/amount1:3532.54/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:none%20of%20these/sort:entrytype_id/direction:asc",
+   "referer": "/search/index/search:1/ledger_ids:0/entrytype_ids:5%2C6/entrynumber_restriction:1/entrynumber1:/entrynumber2:/amount_dc:D/amount_restriction:3/amount1:3532.54/amount2:/fromdate:/todate:/tag_ids:3%2C2/narration:none%20of%20these"
+  },
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/wzsetups/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/entrytypes/edit/3",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 5,
+   "method": "POST",
+   "path": "/entrytypes/edit/3",
+   "referer": "/entrytypes/edit/3",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Entrytype][label]",
+     "contra"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Contra"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Transfer between Bank account and Cash account"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "0"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "4"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    26,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/edit/3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/changepass",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/changepass",
+   "referer": "/wzusers/changepass",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][existing_password]",
+     "demo1234"
+    ],
+    [
+     "data[Wzuser][new_password]",
+     "<b>x</b>"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    29,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/changepass"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "mary"
+    ],
+    [
+     "data[Wzuser][password]",
+     "<b>x</b>"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    33,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/account"
+  }
+ ]
+}

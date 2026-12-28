@@ -326,12 +326,12 @@ class Worker {
 
 // job: who does it (a admin, m manager, c accountant, e data entry, g guest, - nobody signed in), how often
 const JOBS = {
-  addEntry: ['amce', 14], editEntry: ['amce', 9], deleteEntry: ['amc', 5], viewEntries: ['amceg', 7], rowTools: ['amceg', 4], listEntries: ['amceg', 4], twoTabs: ['amc', 2], chart: ['amceg', 3], ledger: ['amce', 7], group: ['amc', 6], tags: ['amc', 5], entrytypes: ['am', 5], useNewType: ['am', 2],
-  statement: ['amc', 7], trial: ['amc', 4], ledgerReport: ['amc', 6], reconcile: ['amc', 7], search: ['amce', 7], accountSettings: ['am', 4], mailSettings: ['am', 4], printer: ['am', 3], lock: ['am', 4], backup: ['am', 1], newYear: ['am', 4], logs: ['am', 4],
-  users: ['a', 9], books: ['a', 9], site: ['a', 5], sysinfo: ['a', 2], setupAgain: ['amceg', .5], profile: ['amceg', 3], changePassword: ['amceg', 2], register: ['-', 5], resend: ['-', 3], forgot: ['-', 4], wrongLogins: ['-', 4],
+  addEntry: ['amce', 14], editEntry: ['amce', 9], deleteEntry: ['amc', 7], viewEntries: ['amceg', 7], rowTools: ['amceg', 4], listEntries: ['amceg', 4], twoTabs: ['amc', 2], chart: ['amceg', 3], ledger: ['amce', 9], group: ['amc', 6], tags: ['amc', 6], entrytypes: ['am', 5], useNewType: ['am', 2],
+  statement: ['amc', 7], trial: ['amc', 4], ledgerReport: ['amc', 6], reconcile: ['amc', 7], search: ['amce', 7], accountSettings: ['am', 6], mailSettings: ['am', 4], printer: ['am', 3], lock: ['am', 4], backup: ['am', 1], newYear: ['am', 6], logs: ['am', 4],
+  users: ['a', 14], books: ['a', 15], site: ['a', 7], sysinfo: ['a', 2], setupAgain: ['amceg', 1.6], profile: ['amceg', 3], changePassword: ['amceg', 2], register: ['-', 5], resend: ['-', 3], forgot: ['-', 4], wrongLogins: ['-', 4],
   trespass: ['amceg', 4], stale: ['amceg', 4], wander: ['amceg', 4], dashboard: ['amceg', 2], lunch: ['amceg', 1.5], switchBooks: ['amcg', 2],
 };
-const WHO = { admin: ['a', 34, [1, 1, 2, 2, 3]], mary: ['m', 26, [1, 1, 1, 2, 3]], alan: ['c', 20, [1, 1, 2]], dora: ['e', 12, [1]], gus: ['g', 9, [1, 1, 3]], '': ['-', 9, []] };
+const WHO = { admin: ['a', 40, [1, 1, 2, 2, 3]], mary: ['m', 26, [1, 1, 1, 2, 3]], alan: ['c', 20, [1, 1, 2]], dora: ['e', 12, [1]], gus: ['g', 9, [1, 1, 3]], '': ['-', 9, []] };
 
 // One visit: somebody signs in and gets on with it until they have done enough.
 async function visit(p, dice, used = {}) {

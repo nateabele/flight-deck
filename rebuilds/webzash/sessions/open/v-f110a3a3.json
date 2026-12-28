@@ -1,0 +1,316 @@
+{
+ "id": "v-f110a3a3",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-12 07:04:00",
+ "steps": [
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/delete/9",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    10
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 158,
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:13",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/search/index",
+   "referer": "/reports/ledgerstatement/ledgerid:13"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/search/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/edit/18",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/edit/18",
+   "referer": "/ledgers/edit/18",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Ledger][name]",
+     "Coral Deposit"
+    ],
+    [
+     "data[Ledger][code]",
+     "6000"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "20"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "0.000"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][notes]",
+     "50% advance"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    13,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/edit/18"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/add",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "Metro Fees 44"
+    ],
+    [
+     "data[Ledger][code]",
+     "S001"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "14"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "C"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "4183"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "Correction of wrong posting"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/ledgers/add"
+  },
+  {
+   "dt": 268,
+   "method": "GET",
+   "path": "/reports/ledgerentries"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/reports/ledgerentries",
+   "referer": "/reports/ledgerentries",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Report][ledger_id]",
+     "1"
+    ],
+    [
+     "data[Report][startdate]",
+     ""
+    ],
+    [
+     "data[Report][enddate]",
+     "Mar-19-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    19,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:1/options:1/startdate:/enddate:Mar-19-2026",
+   "referer": "/reports/ledgerentries"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerentries/ledgerid:1/options:1/startdate:/enddate:Mar-19-2026/page:2",
+   "referer": "/reports/ledgerentries/ledgerid:1/options:1/startdate:/enddate:Mar-19-2026"
+  },
+  {
+   "dt": 1086,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/ledgerentries/ledgerid:1/options:1/startdate:/enddate:Mar-19-2026/page:2"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/ledgerentries/ledgerid:1/options:1/startdate:/enddate:Mar-19-2026/page:2"
+  }
+ ]
+}

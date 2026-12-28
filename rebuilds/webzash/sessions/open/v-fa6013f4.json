@@ -1,0 +1,445 @@
+{
+ "id": "v-fa6013f4",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-07 11:12:00",
+ "steps": [
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 10,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 905,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 11,
+   "method": "GET",
+   "path": "/reports/balancesheet",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 25,
+   "method": "POST",
+   "path": "/reports/balancesheet",
+   "referer": "/reports/balancesheet",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Balancesheet][opening]",
+     "0"
+    ],
+    [
+     "data[Balancesheet][startdate]",
+     "Mar-03-2026"
+    ],
+    [
+     "data[Balancesheet][enddate]",
+     "Mar-05-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/balancesheet/options:1/opening:0/startdate:Mar-03-2026/enddate:Mar-05-2026",
+   "referer": "/reports/balancesheet"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/ledgers/add"
+  },
+  {
+   "dt": 13,
+   "method": "GET",
+   "path": "/entrytypes/index"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "oak49"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Blue Fees"
+    ],
+    [
+     "data[Entrytype][description]",
+     "Fuel and tolls"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "8"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "2"
+    ]
+   ],
+   "token": "bad"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/entrytypes/add"
+  },
+  {
+   "dt": 9,
+   "method": "GET",
+   "path": "/entrytypes/add"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     ""
+    ],
+    [
+     "data[Entrytype][name]",
+     ""
+    ],
+    [
+     "data[Entrytype][description]",
+     "😀 smile"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     ""
+    ],
+    [
+     "data[Entrytype][suffix]",
+     ""
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     ""
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    15,
+    0
+   ]
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/entrytypes/add",
+   "referer": "/entrytypes/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entrytype][label]",
+     "north86"
+    ],
+    [
+     "data[Entrytype][name]",
+     "Metro Trading 40"
+    ],
+    [
+     "data[Entrytype][description]",
+     "नमस्ते payment"
+    ],
+    [
+     "data[Entrytype][numbering]",
+     "1"
+    ],
+    [
+     "data[Entrytype][prefix]",
+     "No. "
+    ],
+    [
+     "data[Entrytype][suffix]",
+     "R-"
+    ],
+    [
+     "data[Entrytype][zero_padding]",
+     "1"
+    ],
+    [
+     "data[Entrytype][restriction_bankcash]",
+     "2"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    16,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entrytypes/index",
+   "referer": "/entrytypes/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 30,
+   "method": "GET",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/edit/5",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Harbour Sales 30"
+    ],
+    [
+     "data[Wzuser][email]",
+     "star62@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "1"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/edit/5",
+   "referer": "/wzusers/edit/5",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Wzuser][username]",
+     "gus"
+    ],
+    [
+     "data[Wzuser][fullname]",
+     "Harbour Sales 30"
+    ],
+    [
+     "data[Wzuser][email]",
+     "star62@example.com"
+    ],
+    [
+     "data[Wzuser][status]",
+     "1"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][email_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "0"
+    ],
+    [
+     "data[Wzuser][admin_verified]",
+     "1"
+    ],
+    [
+     "data[Wzuser][role]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids]",
+     ""
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "1"
+    ],
+    [
+     "data[Wzuser][wzaccount_ids][]",
+     "3"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    20,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/edit/5"
+  }
+ ]
+}

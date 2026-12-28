@@ -1,0 +1,440 @@
+{
+ "id": "v-30cb2e71",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-04-02 10:39:00",
+ "steps": [
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/dashboard"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    1,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 16,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    4,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 137,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Setting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Setting][email_port]",
+     "25"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Setting][email_username]",
+     "star53@example.com"
+    ],
+    [
+     "data[Setting][email_password]",
+     "pw-Harbou"
+    ],
+    [
+     "data[Setting][email_from]",
+     "&amp; &lt;"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 180,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_protocol]",
+     "Mail"
+    ],
+    [
+     "data[Setting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Setting][email_port]",
+     "25"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Setting][email_username]",
+     "union45@example.com"
+    ],
+    [
+     "data[Setting][email_password]",
+     "pw-Summit"
+    ],
+    [
+     "data[Setting][email_from]",
+     "Delta Loan"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    12,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/ledgerstatement/ledgerid:6",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/reports/ledgerstatement/ledgerid:6"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/page:6",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/entries/printpreview/107",
+   "referer": "/entries/index/page:6"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/download/107",
+   "referer": "/entries/index/page:6"
+  },
+  {
+   "dt": 138,
+   "method": "POST",
+   "path": "/entries/email/107",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index/page:6",
+   "form": [
+    [
+     "data[email]",
+     "a@b"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 73,
+   "method": "POST",
+   "path": "/entries/email/107",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/index/page:6",
+   "form": [
+    [
+     "data[email]",
+     "client@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/groups/edit/0"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show"
+  },
+  {
+   "dt": 8,
+   "method": "GET",
+   "path": "/reports/reconciliation/ledgerid:0"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/edit/payment/0"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 20,
+   "method": "POST",
+   "path": "/reports/profitloss",
+   "referer": "/reports/profitloss",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    28,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:1",
+   "referer": "/reports/profitloss"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/reports/profitloss/options:1/opening:1",
+   "referer": "/reports/profitloss/options:1/opening:1",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][startdate]",
+     "08-Aug-2025"
+    ],
+    [
+     "data[Profitloss][enddate]",
+     "21-Dec-2025"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    30,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:08-Aug-2025/enddate:21-Dec-2025",
+   "referer": "/reports/profitloss/options:1/opening:1"
+  },
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:08-Aug-2025/enddate:21-Dec-2025/downloadxls:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:08-Aug-2025/enddate:21-Dec-2025"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:08-Aug-2025/enddate:21-Dec-2025",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:08-Aug-2025/enddate:21-Dec-2025",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Profitloss][opening]",
+     "0"
+    ],
+    [
+     "data[Profitloss][startdate]",
+     "31-Jan-2026"
+    ],
+    [
+     "data[Profitloss][enddate]",
+     "06-Mar-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    32,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:31-Jan-2026/enddate:06-Mar-2026",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:08-Aug-2025/enddate:21-Dec-2025"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:31-Jan-2026/enddate:06-Mar-2026/print:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:31-Jan-2026/enddate:06-Mar-2026"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/profitloss/options:1/opening:0/startdate:31-Jan-2026/enddate:06-Mar-2026/downloadxls:true",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:31-Jan-2026/enddate:06-Mar-2026"
+  },
+  {
+   "dt": 20,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:31-Jan-2026/enddate:06-Mar-2026"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/reports/profitloss/options:1/opening:0/startdate:31-Jan-2026/enddate:06-Mar-2026"
+  }
+ ]
+}

@@ -8,10 +8,10 @@ the seeds were not kept, so nobody can play a visit again from the code.
 
 | | sessions | requests |
 |---|---|---|
-| open (`open/*.json`) | 34 | 1063 |
-| hidden (`hidden.enc`) | 14 | 385 |
+| open (`open/*.json`) | 70 | 2053 |
+| hidden (`hidden.enc`) | 29 | 844 |
 
-SHA-256 of `hidden.enc`: `03f10b90846aa2c86e46ccb289bb7d5c0649a2ba541a5218fa4e972ab2412645`
+SHA-256 of `hidden.enc`: `44f15bdb1a71d700eb4db455f642acad94db13ff1a78fcf3dc6efc71026a5c78`
 
 Every session here was replayed old against old and gave 0 differences before the split.
 
@@ -21,23 +21,23 @@ A session counts for each controller it sent a request to. A request that was re
 
 | controller | open sessions | open requests | hidden sessions | hidden requests |
 |---|---|---|---|---|
-| accounts | 11 | 21 | 3 | 7 |
-| admin | 7 | 12 | 5 | 10 |
-| dashboard | 34 | 119 | 14 | 55 |
-| entries | 26 | 225 | 9 | 41 |
-| entrytypes | 6 | 28 | 2 | 8 |
-| groups | 2 | 9 | 2 | 9 |
-| help | 1 | 3 | 1 | 1 |
-| ledgers | 20 | 96 | 4 | 18 |
-| logs | 1 | 4 | 2 | 6 |
-| reports | 19 | 136 | 5 | 37 |
-| search | 11 | 65 | 2 | 7 |
-| settings | 11 | 32 | 5 | 20 |
-| tags | 4 | 14 | 2 | 6 |
-| wzaccounts | 1 | 1 | 3 | 4 |
-| wzsettings | 1 | 1 | 2 | 5 |
-| wzsetups | 0 | 0 | 0 | 0 |
-| wzusers | 34 | 296 | 14 | 151 |
+| accounts | 21 | 49 | 8 | 21 |
+| admin | 22 | 28 | 13 | 19 |
+| dashboard | 70 | 237 | 29 | 108 |
+| entries | 48 | 385 | 23 | 130 |
+| entrytypes | 12 | 52 | 4 | 22 |
+| groups | 8 | 24 | 5 | 12 |
+| help | 3 | 5 | 3 | 3 |
+| ledgers | 35 | 149 | 11 | 54 |
+| logs | 4 | 10 | 5 | 10 |
+| reports | 35 | 226 | 11 | 55 |
+| search | 16 | 92 | 3 | 16 |
+| settings | 24 | 110 | 13 | 60 |
+| tags | 6 | 19 | 6 | 33 |
+| wzaccounts | 7 | 33 | 6 | 18 |
+| wzsettings | 1 | 1 | 3 | 6 |
+| wzsetups | 2 | 2 | 3 | 4 |
+| wzusers | 70 | 630 | 29 | 273 |
 
 Not covered: a fresh install (`wzsetups` is only visited when already installed), Postgres, third-party
 login, and what happens inside a page's own scripts beyond the requests they send.

@@ -1,0 +1,756 @@
+{
+ "id": "v-2563f0fc",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-04-02 18:12:00",
+ "steps": [
+  {
+   "dt": 5,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 393,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 6,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Audited"
+    ],
+    [
+     "data[Setting][address]",
+     "  spaces around  "
+    ],
+    [
+     "data[Setting][email]",
+     "delta93@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "€"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "##,##.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "19-Mar-2026"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "16/03/2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    7,
+    0
+   ]
+  },
+  {
+   "dt": 6,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Setting][name]",
+     "Star Loan"
+    ],
+    [
+     "data[Setting][address]",
+     ""
+    ],
+    [
+     "data[Setting][email]",
+     "star92@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     ""
+    ],
+    [
+     "data[Setting][currency_format]",
+     "none"
+    ],
+    [
+     "data[Setting][date_format]",
+     "Y-M-d|yy-M-dd"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "13-Jun-2025"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "30-Jan-2026"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    8,
+    0
+   ]
+  },
+  {
+   "dt": 7,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 3,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/reports/trialbalance"
+  },
+  {
+   "dt": 19,
+   "method": "POST",
+   "path": "/entries/index",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Entry][show]",
+     "contra"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    11,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index/show:contra",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 839,
+   "method": "GET",
+   "path": "/entries/view/contra/95",
+   "referer": "/entries/index/show:contra"
+  },
+  {
+   "dt": 3,
+   "method": "POST",
+   "path": "/entries/email/95",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/view/contra/95",
+   "form": [
+    [
+     "data[email]",
+     "nobody"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 12,
+   "method": "POST",
+   "path": "/entries/email/95",
+   "headers": {
+    "X-Requested-With": "XMLHttpRequest"
+   },
+   "referer": "/entries/view/contra/95",
+   "form": [
+    [
+     "data[email]",
+     "client@example.com"
+    ]
+   ],
+   "token": "missing"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/view/contra/95"
+  },
+  {
+   "dt": 23,
+   "method": "POST",
+   "path": "/entries/delete/memo/158",
+   "referer": "/entries/index",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    3
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings"
+  },
+  {
+   "dt": 75,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     "Delta Trading"
+    ],
+    [
+     "data[Setting][address]",
+     "नमस्ते payment"
+    ],
+    [
+     "data[Setting][email]",
+     "blue1@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     ""
+    ],
+    [
+     "data[Setting][currency_format]",
+     "##,###.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "27-Feb-2026"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "12-Oct-2025"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    21,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/reports/trialbalance",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/settings/cf",
+   "referer": "/settings"
+  },
+  {
+   "dt": 9,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     ""
+    ],
+    [
+     "data[Wzaccount][name]",
+     ""
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     ""
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    25,
+    0
+   ]
+  },
+  {
+   "dt": 11,
+   "method": "POST",
+   "path": "/settings/cf",
+   "referer": "/settings/cf",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzaccount][label]",
+     "next46"
+    ],
+    [
+     "data[Wzaccount][name]",
+     "Metro Repairs"
+    ],
+    [
+     "data[Wzaccount][date_format]",
+     "M-d-Y|M-dd-yy"
+    ],
+    [
+     "data[Wzaccount][fy_start]",
+     "01-Apr-2026"
+    ],
+    [
+     "data[Wzaccount][fy_end]",
+     "31-Mar-2027"
+    ],
+    [
+     "data[Wzaccount][db_datasource]",
+     "Database/Mysql"
+    ],
+    [
+     "data[Wzaccount][db_database]",
+     "fresh2"
+    ],
+    [
+     "data[Wzaccount][db_schema]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_host]",
+     "db"
+    ],
+    [
+     "data[Wzaccount][db_port]",
+     "3306"
+    ],
+    [
+     "data[Wzaccount][db_login]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_password]",
+     "webzash"
+    ],
+    [
+     "data[Wzaccount][db_prefix]",
+     ""
+    ],
+    [
+     "data[Wzaccount][db_persistent]",
+     "0"
+    ],
+    [
+     "data[Wzaccount][db_settings]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    26,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/account",
+   "referer": "/settings/cf"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 16,
+   "method": "GET",
+   "path": "/settings/email",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/email",
+   "referer": "/settings/email",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][email_use_default]",
+     "0"
+    ],
+    [
+     "data[Setting][email_protocol]",
+     "Smtp"
+    ],
+    [
+     "data[Setting][email_host]",
+     "mail"
+    ],
+    [
+     "data[Setting][email_port]",
+     "25"
+    ],
+    [
+     "data[Setting][email_tls]",
+     "0"
+    ],
+    [
+     "data[Setting][email_username]",
+     "garden17@example.com"
+    ],
+    [
+     "data[Setting][email_password]",
+     "pw-Oak902"
+    ],
+    [
+     "data[Setting][email_from]",
+     "Union Services"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    30,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/email"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/printer",
+   "referer": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "11.69"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     "11.69"
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     ""
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "0.25"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "1.5"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     "8.27"
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "P"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    34,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/printer",
+   "referer": "/settings/printer",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Setting][print_paper_height]",
+     "8.27"
+    ],
+    [
+     "data[Setting][print_paper_width]",
+     "11.69"
+    ],
+    [
+     "data[Setting][print_margin_top]",
+     "1.5"
+    ],
+    [
+     "data[Setting][print_margin_bottom]",
+     "11.69"
+    ],
+    [
+     "data[Setting][print_margin_left]",
+     "0.25"
+    ],
+    [
+     "data[Setting][print_margin_right]",
+     "0"
+    ],
+    [
+     "data[Setting][print_orientation]",
+     "L"
+    ],
+    [
+     "data[Setting][print_page_format]",
+     "H"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    35,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/index",
+   "referer": "/settings/printer"
+  },
+  {
+   "dt": 45,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/settings/index"
+  },
+  {
+   "dt": 17,
+   "method": "GET",
+   "path": "/entries/index/page:3",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 21,
+   "method": "POST",
+   "path": "/entries/delete/receipt/137",
+   "referer": "/entries/index/page:3",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    39,
+    3
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index",
+   "referer": "/entries/index/page:3"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/entries/index"
+  }
+ ]
+}

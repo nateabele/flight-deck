@@ -1,0 +1,317 @@
+{
+ "id": "v-8df4e274",
+ "kind": "agent-played",
+ "user": "admin",
+ "start": "2026-03-07 09:08:00",
+ "steps": [
+  {
+   "dt": 15,
+   "method": "GET",
+   "path": "/wzusers/login"
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/wzusers/login",
+   "referer": "/wzusers/login",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][username]",
+     "admin"
+    ],
+    [
+     "data[Wzuser][password]",
+     "demo1234"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    0,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/admin/index",
+   "referer": "/wzusers/login"
+  },
+  {
+   "dt": 19,
+   "method": "GET",
+   "path": "/wzusers/account"
+  },
+  {
+   "dt": 8,
+   "method": "POST",
+   "path": "/wzusers/account",
+   "referer": "/wzusers/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Wzuser][wzaccount_id]",
+     "1"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    3,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/dashboard/index",
+   "referer": "/wzusers/account"
+  },
+  {
+   "dt": 1043,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/dashboard/index"
+  },
+  {
+   "dt": 10,
+   "method": "POST",
+   "path": "/ledgers/delete/21",
+   "referer": "/accounts/show",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    6,
+    31
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 12,
+   "method": "GET",
+   "path": "/ledgers/add",
+   "referer": "/accounts/show"
+  },
+  {
+   "dt": 15,
+   "method": "POST",
+   "path": "/ledgers/add",
+   "referer": "/ledgers/add",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Ledger][name]",
+     "North Travel"
+    ],
+    [
+     "data[Ledger][code]",
+     "S4924"
+    ],
+    [
+     "data[Ledger][group_id]",
+     "21"
+    ],
+    [
+     "data[Ledger][op_balance_dc]",
+     "D"
+    ],
+    [
+     "data[Ledger][op_balance]",
+     "17018.01"
+    ],
+    [
+     "data[Ledger][type]",
+     "0"
+    ],
+    [
+     "data[Ledger][type]",
+     "1"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "0"
+    ],
+    [
+     "data[Ledger][reconciliation]",
+     "1"
+    ],
+    [
+     "data[Ledger][notes]",
+     "line one\r\nline two\r\nline three"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    9,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/accounts/show",
+   "referer": "/ledgers/add"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/index/sort:role/direction:asc",
+   "referer": "/wzusers/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/entries/index"
+  },
+  {
+   "dt": 1154,
+   "method": "GET",
+   "path": "/entries/printpreview/151",
+   "referer": "/entries/index"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/settings/account",
+   "referer": "/settings"
+  },
+  {
+   "dt": 99,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "PUT"
+    ],
+    [
+     "data[Setting][name]",
+     ""
+    ],
+    [
+     "data[Setting][address]",
+     ""
+    ],
+    [
+     "data[Setting][email]",
+     ""
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     ""
+    ],
+    [
+     "data[Setting][currency_format]",
+     "###,###.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "d-M-Y|dd-M-yy"
+    ],
+    [
+     "data[Setting][fy_start]",
+     ""
+    ],
+    [
+     "data[Setting][fy_end]",
+     ""
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    17,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "POST",
+   "path": "/settings/account",
+   "referer": "/settings/account",
+   "form": [
+    [
+     "_method",
+     "POST"
+    ],
+    [
+     "data[Setting][name]",
+     "Delta Rent"
+    ],
+    [
+     "data[Setting][address]",
+     "Rent for March"
+    ],
+    [
+     "data[Setting][email]",
+     "prime21@example.com"
+    ],
+    [
+     "data[Setting][currency_symbol]",
+     "£"
+    ],
+    [
+     "data[Setting][currency_format]",
+     "##,##.##"
+    ],
+    [
+     "data[Setting][date_format]",
+     "Y-M-d|yy-M-dd"
+    ],
+    [
+     "data[Setting][fy_start]",
+     "22-Mar-2026"
+    ],
+    [
+     "data[Setting][fy_end]",
+     "16-Aug-2025"
+    ]
+   ],
+   "token": "ok",
+   "token_from": [
+    18,
+    0
+   ]
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/logout",
+   "referer": "/settings/account"
+  },
+  {
+   "dt": 1,
+   "method": "GET",
+   "path": "/wzusers/login",
+   "referer": "/settings/account"
+  }
+ ]
+}
